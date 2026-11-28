@@ -1,7 +1,7 @@
 # Shadow Snapshot Report
 
 Snapshot id: `shadow-20261128`  
-Generated: 2026-11-28T05:45:46.146019+00:00  
+Generated: 2026-11-28T13:13:41.128756+00:00  
 Generator: `python -m benchmark.report_reconciliation`
 
 ## What a shadow snapshot is

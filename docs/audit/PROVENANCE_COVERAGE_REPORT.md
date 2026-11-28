@@ -1,7 +1,7 @@
 # Provenance Coverage Report
 
 Snapshot: `shadow-20261128`  
-Generated: 2026-11-28T05:45:46.182865+00:00
+Generated: 2026-11-28T13:13:41.181127+00:00
 
 ## Origin taxonomy
 
@@ -27,16 +27,16 @@ only the annual layer would overstate the result.
 
 | Ticker | Layer | Period | company_reported | vendor_reported | unknown_legacy |
 |---|---|---|---|---|---|
-| AMD | golden | unavailable (FrozenSnapshotMissError) | — | — | — |
+| AMD | golden | TTM(2026-09-30) | 0 | 0 | 9 |
 | AMD | shadow annual | 2025-12-31 | 11 | 8 | 0 |
 | AMD | shadow TTM | 2026-09-30 | 0 | 19 | 0 |
-| BAC | golden | TTM(2026-09-30) | 0 | 0 | 9 |
+| BAC | golden | TTM(2026-03-31) | 0 | 0 | 6 |
 | BAC | shadow annual | 2025-12-31 | 9 | 6 | 0 |
 | BAC | shadow TTM | 2026-09-30 | 0 | 15 | 0 |
-| JPM | golden | TTM(2026-09-30) | 0 | 0 | 9 |
+| JPM | golden | TTM(2026-09-30) | 0 | 0 | 6 |
 | JPM | shadow annual | 2025-12-31 | 10 | 4 | 0 |
 | JPM | shadow TTM | 2026-09-30 | 0 | 14 | 0 |
-| MSFT | golden | TTM(2026-09-30) | 0 | 0 | 9 |
+| MSFT | golden | TTM(2026-09-30) | 0 | 0 | 4 |
 | MSFT | shadow annual | 2026-06-30 | 12 | 7 | 0 |
 | MSFT | shadow TTM | 2026-09-30 | 0 | 19 | 0 |
 

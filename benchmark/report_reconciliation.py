@@ -215,7 +215,14 @@ def build_reconciliation_report(snapshot_id: str, tickers: List[str]) -> str:
             "",
             f"Golden period: `{golden.get('_period_end')}`  ",
             f"Shadow period: `{shadow.get('_period_end')}`  ",
-            f"Material changes: **{s['material']}** of {s['total_rows']}",
+            f"Material changes: **{s['material']}** of {s['total_rows']}"
+            + (f"  \n**These two statements cover different periods "
+               f"({rows[0].period_gap_days}d apart). Every row below compares "
+               f"different points in time, so a value that moved may have moved "
+               f"because the period moved -- not because the data or the "
+               f"algorithm changed. Read this section as a period comparison, "
+               f"not a restatement check.**"
+               if rows and rows[0].period_mismatch else ""),
             "",
             "| Field | Golden | Shadow | Δ% | Golden origin | Shadow origin | Reason |",
             "|---|---|---|---|---|---|---|",
