@@ -61,6 +61,41 @@ _QUARTER_DAYS_MIN = 84
 _QUARTER_DAYS_MAX = 99
 
 
+def _partial_ttm_fields(ttm: "FinancialStatement") -> List[str]:
+    """TTM fields summed over fewer than four quarters.
+
+    ``stamp`` stores only a hash of ``input_values``, not the dict itself, so
+    ``missing_quarters`` cannot be read back. The surviving signal is
+    ``origin_type=IMPUTED``, which ``_stamp_ttm_sums`` sets exactly when a sum
+    skipped a missing quarter.
+    """
+    from data.provenance import DataOriginType
+
+    out = []
+    for name, prov in (getattr(ttm, "field_provenance", None) or {}).items():
+        if getattr(prov, "origin_type", None) is DataOriginType.IMPUTED:
+            out.append(name)
+    return sorted(out)
+
+
+def _dropped_quarters(q_stmts: List["FinancialStatement"],
+                      built: "FinancialStatement") -> List[str]:
+    """Quarter ends newer than the built window, i.e. ones the gap excluded.
+
+    Named in the note so a reader can see *which* recent filings did not make it
+    into the TTM, rather than only that the window was stepped back.
+    """
+    end = str(built.period_end)
+    if end.startswith("TTM(") and end.endswith(")"):
+        end = end[4:-1]
+    newer = []
+    for s in q_stmts:
+        pe = str(s.period_end)[:10]
+        if pe > end:
+            newer.append(pe)
+    return sorted(newer)
+
+
 def _latest_contiguous_window(ordered_desc: List["FinancialStatement"]):
     """Return four consecutive quarters, newest-first, or ``None``.
 
@@ -242,77 +277,127 @@ class FinancialNormalizer:
             if old_end != new_end:
                 # The carried window does not match the latest contiguous
                 # twelve months, so it spans a gap. Rebuild.
-                data.notes.append(
-                    f"TTM recomputed: carried TTM ended {old_end} but the "
-                    f"latest contiguous four-quarter window ends {new_end}.")
+                note = (f"TTM recomputed: carried TTM ended {old_end} but the "
+                        f"latest contiguous four-quarter window ends {new_end}.")
+                dropped = _dropped_quarters(data.quarterly_income, rebuilt)
+                if dropped:
+                    note += (f" Newer quarters {', '.join(dropped)} were not "
+                             "used: they are separated from that window by a "
+                             "gap.")
+                data.notes.append(note)
                 data.ttm = rebuilt
+                partial = _partial_ttm_fields(rebuilt)
+                if partial:
+                    data.notes.append(
+                        "TTM understated for "
+                        f"{', '.join(partial)}: one or more of the four quarters "
+                        "had no value for that line, so it was summed over fewer "
+                        "periods than a full year.")
                 if _reapply_bank_suppression(data):
                     data.notes.append(
                         "bank fields suppressed again after TTM recomputation")
             return data
 
-        if data.ttm is None:
-            built = None
-            if data.quarterly_income and len(data.quarterly_income) >= 4:
-                built = FinancialNormalizer.compute_ttm_from_quarters(
-                    data.quarterly_income)
-                if built is not None:
-                    data.ttm = built
+        if data.ttm is not None:
+            # A carried TTM with no quarterly rows to check against. It is not
+            # rebuilt, but an unverifiable TTM must say so rather than pass as
+            # measured -- the same reasoning as the gapped-carried case above.
+            data.notes.append(
+                f"TTM NOT VERIFIED: carried TTM "
+                f"{getattr(data.ttm, 'period_end', '')} has no quarterly rows "
+                "to check it against.")
+            return data
+
+        n_q = len(data.quarterly_income or [])
+        built = None
+        if n_q >= 4:
+            built = FinancialNormalizer.compute_ttm_from_quarters(
+                data.quarterly_income)
+            if built is not None:
+                data.ttm = built
+                note = "TTM computed from the latest contiguous four quarters."
+                dropped = _dropped_quarters(data.quarterly_income, built)
+                if dropped:
+                    note += (
+                        f" Newer quarters {', '.join(dropped)} were not used: "
+                        "the newest quarter is separated from them by a gap, so "
+                        "a window including them would span more than twelve "
+                        "months.")
+                data.notes.append(note)
+                partial = _partial_ttm_fields(built)
+                if partial:
+                    # A field present in only some of the four quarters is summed
+                    # over fewer periods, so it is understated by construction.
+                    # The provenance layer stamps it IMPUTED, but that is invisible
+                    # in notes -- and the number still looks ordinary.
                     data.notes.append(
-                        "TTM computed from the latest contiguous four quarters.")
-                else:
-                    # Four or more rows exist but none of them form four
-                    # consecutive quarters, so no TTM can be measured. Saying
-                    # "TTM computed" here would be a false provenance claim.
-                    data.notes.append(
-                        "TTM not computed: the quarterly series has no "
-                        "contiguous four-quarter window; falling back to the "
-                        "latest annual statement if one is available.")
-            if built is None and data.annual_income:
-                latest = data.annual_income[0]
-                data.ttm = FinancialStatement(
-                    period_end=f"TTM(approx from {latest.period_end})",
-                    period_type="ttm",
-                    currency=latest.currency,
-                    revenue=latest.revenue,
-                    gross_profit=latest.gross_profit,
-                    operating_income=latest.operating_income,
-                    ebit=latest.ebit,
-                    ebitda=latest.ebitda,
-                    net_income=latest.net_income,
-                    depreciation_amortization=latest.depreciation_amortization,
-                    capex=latest.capex,
-                    operating_cash_flow=latest.operating_cash_flow,
-                    free_cash_flow=latest.free_cash_flow,
-                    change_in_nwc=latest.change_in_nwc,
-                    interest_expense=latest.interest_expense,
-                    income_tax=latest.income_tax,
-                    stock_based_compensation=latest.stock_based_compensation,
-                    shares_outstanding=latest.shares_outstanding,
-                    eps=latest.eps,
-                )
-                data.notes.append("TTM approximated from latest annual report (not true TTM).")
-                # A TTM copied from an annual report is not a TTM: it is a
-                # stand-in whose figures belong to a different period. Marking
-                # it ESTIMATED keeps "we approximated" from reading as "we
-                # measured" downstream.
-                _fields = (
-                    "revenue", "gross_profit", "operating_income", "ebit",
-                    "ebitda", "net_income", "depreciation_amortization",
-                    "capex", "operating_cash_flow", "free_cash_flow",
-                    "change_in_nwc", "interest_expense", "income_tax",
-                    "stock_based_compensation", "shares_outstanding", "eps",
-                )
-                for _name in _fields:
-                    if getattr(data.ttm, _name, None) is None:
-                        continue
-                    stamp(data.ttm, _name, _ESTIMATED,
-                          derivation_method="TTM_FROM_LATEST_ANNUAL",
-                          source_fields=[f"annual_income[0].{_name}"],
-                          input_fields=[f"annual_income[0].{_name}"],
-                          input_values={_name: getattr(data.ttm, _name),
-                                        "source_period": latest.period_end},
-                          source_provider="normalizer")
+                        "TTM understated for "
+                        f"{', '.join(partial)}: one or more of the four quarters "
+                        "had no value for that line, so it was summed over fewer "
+                        "periods than a full year.")
+            else:
+                # Four or more rows exist but none of them form four
+                # consecutive quarters, so no TTM can be measured. Saying
+                # "TTM computed" here would be a false provenance claim.
+                data.notes.append(
+                    "TTM not computed: the quarterly series has no contiguous "
+                    "four-quarter window; falling back to the latest annual "
+                    "statement if one is available.")
+        elif n_q:
+            data.notes.append(
+                f"TTM not computed: only {n_q} quarterly period(s) available, "
+                "four consecutive quarters are required; falling back to the "
+                "latest annual statement if one is available.")
+
+        if built is None and data.annual_income:
+            latest = data.annual_income[0]
+            data.ttm = FinancialStatement(
+                period_end=f"TTM(approx from {latest.period_end})",
+                period_type="ttm",
+                currency=latest.currency,
+                revenue=latest.revenue,
+                gross_profit=latest.gross_profit,
+                operating_income=latest.operating_income,
+                ebit=latest.ebit,
+                ebitda=latest.ebitda,
+                net_income=latest.net_income,
+                depreciation_amortization=latest.depreciation_amortization,
+                capex=latest.capex,
+                operating_cash_flow=latest.operating_cash_flow,
+                free_cash_flow=latest.free_cash_flow,
+                change_in_nwc=latest.change_in_nwc,
+                interest_expense=latest.interest_expense,
+                income_tax=latest.income_tax,
+                stock_based_compensation=latest.stock_based_compensation,
+                shares_outstanding=latest.shares_outstanding,
+                eps=latest.eps,
+            )
+            data.notes.append("TTM approximated from latest annual report (not true TTM).")
+            # A TTM copied from an annual report is not a TTM: it is a
+            # stand-in whose figures belong to a different period. Marking
+            # it ESTIMATED keeps "we approximated" from reading as "we
+            # measured" downstream.
+            _fields = (
+                "revenue", "gross_profit", "operating_income", "ebit",
+                "ebitda", "net_income", "depreciation_amortization",
+                "capex", "operating_cash_flow", "free_cash_flow",
+                "change_in_nwc", "interest_expense", "income_tax",
+                "stock_based_compensation", "shares_outstanding", "eps",
+            )
+            for _name in _fields:
+                if getattr(data.ttm, _name, None) is None:
+                    continue
+                stamp(data.ttm, _name, _ESTIMATED,
+                      derivation_method="TTM_FROM_LATEST_ANNUAL",
+                      source_fields=[f"annual_income[0].{_name}"],
+                      input_fields=[f"annual_income[0].{_name}"],
+                      input_values={_name: getattr(data.ttm, _name),
+                                    "source_period": latest.period_end},
+                      source_provider="normalizer")
+        elif n_q == 0:
+            data.notes.append(
+                "TTM absent: no quarterly and no annual statement was available, "
+                "so no trailing-twelve-month figure could be built or approximated.")
         return data
 
     @staticmethod

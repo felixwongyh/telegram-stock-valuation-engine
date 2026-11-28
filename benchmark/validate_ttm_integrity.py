@@ -131,13 +131,16 @@ def validate_ticker(ticker: str) -> Dict[str, Any]:
 
     ttm = getattr(data, "ttm", None)
     ttm_period = getattr(ttm, "period_end", None) if ttm else None
+    # ``stamp`` keeps only a hash of the input values, so ``missing_quarters``
+    # is not readable back from provenance. IMPUTED is the surviving signal that
+    # a sum skipped a quarter (see normalizer._stamp_ttm_sums).
+    from data.provenance import DataOriginType
+
     incomplete = []
     for f in _STMT_FIELDS:
         prov = (getattr(ttm, "field_provenance", None) or {}).get(f) if ttm else None
-        if prov is not None:
-            iv = getattr(prov, "input_values", None) or {}
-            if isinstance(iv, dict) and iv.get("missing_quarters"):
-                incomplete.append(f)
+        if prov is not None and prov.origin_type is DataOriginType.IMPUTED:
+            incomplete.append(f)
 
     return {
         "ticker": ticker,
@@ -167,6 +170,28 @@ def run(tickers: List[str]) -> Dict[str, Any]:
     }
 
 
+def _reason_cell(d: Dict[str, Any]) -> str:
+    """One-line reason for a field's verdict, taken from its findings.
+
+    The JSON already carries the full findings; this makes the markdown say *why*
+    rather than leaving a bare BLOCKED that a reader must cross-reference.
+    """
+    status = d.get("status")
+    if status == "ABSENT":
+        return d.get("reason") or "no quarterly rows"
+    findings = d.get("findings") or []
+    errors = [f for f in findings if f.get("severity") == "error"]
+    chosen = errors or findings
+    if not chosen:
+        return "—"
+    # Keep the table readable: first error plus a count of the rest.
+    first = str(chosen[0].get("message") or chosen[0].get("code") or "")
+    first = first.replace("|", "\\|")
+    if len(chosen) > 1:
+        return f"{first} (+{len(chosen) - 1} more)"
+    return first
+
+
 def _md_table(report: Dict[str, Any]) -> str:
     lines = [
         "# Cross-Company TTM Validation",
@@ -189,15 +214,15 @@ def _md_table(report: Dict[str, Any]) -> str:
         "",
         "## Field verdicts",
         "",
-        "| Ticker | Field | Class | TTM method | Qtrs | Window | Status |",
-        "|---|---|---|---|---|---|---|",
+        "| Ticker | Field | Class | TTM method | Qtrs | Window | Status | Reason |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     blocked = 0
     absent = 0
     for r in report["results"]:
         if not r.get("available"):
             lines.append(f"| {r['ticker']} | — | — | — | — | — | **ABSENT** "
-                         f"({r.get('reason', '')}) |")
+                         f"({r.get('reason', '')}) | — |")
             continue
         for f, d in r["fields"].items():
             if d["status"] == "BLOCKED":
@@ -209,7 +234,8 @@ def _md_table(report: Dict[str, Any]) -> str:
             lines.append(
                 f"| {r['ticker']} | {f} | {d['classification']} "
                 f"| {d['ttm_method'] or 'refused'} | {d['quarter_count']} "
-                f"| {window} | {d['status']} |"
+                f"| {window} | {d['status']} "
+                f"| {_reason_cell(d)} |"
             )
 
     lines += [

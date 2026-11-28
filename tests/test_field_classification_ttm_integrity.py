@@ -471,3 +471,165 @@ def test_gapped_ttm_never_reaches_solved_status():
         facts["fetch_error"] = "no TTM could be constructed"
     entry = build_entry("SYNTH", facts)
     assert entry.final_status != SOLVED
+
+
+# --------------------------------------------------------------------------
+# Diagnostic completeness: every TTM outcome must be explainable
+# --------------------------------------------------------------------------
+# A BLOCKED field with no note is a dead end for a reader: the number is
+# missing or wrong and nothing says why. These tests pin the rule that *every*
+# path through ensure_ttm leaves a note, so "no TTM" and "understated TTM" can
+# never again be silent.
+
+def _annual(period_end="2024-12-31", revenue=400.0):
+    from data.models import FinancialStatement
+    return FinancialStatement(
+        period_end=period_end, period_type="annual", revenue=revenue,
+        operating_income=revenue * 0.3, shares_outstanding=1e9)
+
+
+def _note_paths():
+    """One case per branch of ensure_ttm, as (name, kwargs, expect_ttm)."""
+    return [
+        ("empty", dict(quarterly_income=[]), False),
+        ("one_quarter", dict(quarterly_income=_healthy_quarters()[:1]), False),
+        ("three_quarters", dict(quarterly_income=_healthy_quarters()[:3]), False),
+        ("three_plus_annual", dict(quarterly_income=_healthy_quarters()[:3],
+                                   annual_income=[_annual()]), True),
+        ("four_contiguous", dict(quarterly_income=_healthy_quarters()), True),
+        ("gapped_five", dict(quarterly_income=_five_quarters_with_a_hole()), True),
+        ("carried_unverifiable", dict(
+            ttm=_carried_ttm("TTM(X)"),
+            quarterly_income=_five_quarters_with_a_hole()), True),
+    ]
+
+
+def _carried_ttm(period_end):
+    from data.models import FinancialStatement
+    return FinancialStatement(period_end=period_end, period_type="ttm",
+                              revenue=1.0)
+
+
+def test_every_no_ttm_path_explains_itself():
+    """No branch may leave ttm=None without saying why."""
+    from data.models import FinancialData
+    from data.normalizer import FinancialNormalizer
+
+    silent = []
+    for name, kw, expect_ttm in _note_paths():
+        if expect_ttm:
+            continue
+        out = FinancialNormalizer.ensure_ttm(FinancialData(ticker="T", **kw))
+        assert out.ttm is None, f"{name}: expected no TTM"
+        if not out.notes:
+            silent.append(name)
+    assert not silent, f"these branches produced no TTM with no explanation: {silent}"
+
+
+def test_every_ttm_path_explains_itself():
+    """A TTM that is present must carry a note saying how it was obtained."""
+    from data.models import FinancialData
+    from data.normalizer import FinancialNormalizer
+
+    silent = []
+    for name, kw, expect_ttm in _note_paths():
+        if not expect_ttm:
+            continue
+        out = FinancialNormalizer.ensure_ttm(FinancialData(ticker="T", **kw))
+        assert out.ttm is not None, f"{name}: expected a TTM"
+        if not out.notes:
+            silent.append(name)
+    assert not silent, f"these branches built a TTM with no explanation: {silent}"
+
+
+def test_empty_company_says_no_data_rather_than_nothing():
+    from data.models import FinancialData
+    from data.normalizer import FinancialNormalizer
+
+    out = FinancialNormalizer.ensure_ttm(FinancialData(ticker="T",
+                                                       quarterly_income=[]))
+    assert out.ttm is None
+    assert any("no quarterly and no annual" in n for n in out.notes)
+
+
+def test_too_few_quarters_names_the_count():
+    from data.models import FinancialData
+    from data.normalizer import FinancialNormalizer
+
+    out = FinancialNormalizer.ensure_ttm(
+        FinancialData(ticker="T", quarterly_income=_healthy_quarters()[:2]))
+    assert out.ttm is None
+    assert any("only 2 quarterly period" in n for n in out.notes)
+
+
+def test_stepped_back_window_names_the_quarters_it_dropped():
+    """The reader must see *which* filing was excluded, not just that one was."""
+    from data.models import FinancialData
+    from data.normalizer import FinancialNormalizer
+
+    out = FinancialNormalizer.ensure_ttm(
+        FinancialData(ticker="T", quarterly_income=_five_quarters_with_a_hole()))
+    assert out.ttm is not None
+    joined = " ".join(out.notes)
+    assert "were not used" in joined
+    # _five_quarters_with_a_hole has 2026-09-30 isolated by the missing 06-30.
+    assert "2026-09-30" in joined
+
+
+def test_understated_ttm_names_the_fields_that_were_short_summed():
+    """A quarter with a missing value is skipped, so that field is a 3-quarter
+    sum wearing a 12-month label. It must be named, not merely stamped."""
+    from data.models import FinancialData, FinancialStatement
+    from data.normalizer import FinancialNormalizer
+
+    quarters = [
+        _q("2026-09-30", 120.0),
+        FinancialStatement(period_end="2026-06-30", period_type="quarterly",
+                           revenue=None, shares_outstanding=1e9),
+        _q("2026-03-31", 110.0),
+        _q("2025-12-31", 105.0),
+    ]
+    out = FinancialNormalizer.ensure_ttm(FinancialData(ticker="T",
+                                                       quarterly_income=quarters))
+    assert out.ttm is not None
+    # 335, not 450: the missing quarter is skipped, not imputed.
+    assert out.ttm.revenue == 335.0
+    joined = " ".join(out.notes)
+    assert "understated" in joined
+    assert "revenue" in joined
+
+
+def test_understated_field_is_stamped_imputed():
+    """The note and the provenance stamp must agree, not diverge."""
+    from data.models import FinancialData, FinancialStatement
+    from data.normalizer import FinancialNormalizer
+    from data.provenance import DataOriginType
+
+    quarters = [
+        _q("2026-09-30", 120.0),
+        FinancialStatement(period_end="2026-06-30", period_type="quarterly",
+                           revenue=None, shares_outstanding=1e9),
+        _q("2026-03-31", 110.0),
+        _q("2025-12-31", 105.0),
+    ]
+    out = FinancialNormalizer.ensure_ttm(FinancialData(ticker="T",
+                                                       quarterly_income=quarters))
+    prov = out.ttm.field_provenance["revenue"]
+    assert prov.origin_type is DataOriginType.IMPUTED
+
+
+def test_rebuilt_carried_ttm_names_the_dropped_quarter_too():
+    """The carried-TTM rebuild path must name the excluded filing, same as the
+    fresh-build path -- otherwise the two paths explain themselves differently."""
+    from data.models import FinancialData, FinancialStatement
+    from data.normalizer import FinancialNormalizer
+
+    carried = FinancialStatement(period_end="TTM(2026-09-30)",
+                                 period_type="ttm", revenue=1.0)
+    out = FinancialNormalizer.ensure_ttm(
+        FinancialData(ticker="T", ttm=carried,
+                      quarterly_income=_five_quarters_with_a_hole()))
+    joined = " ".join(out.notes)
+    assert "TTM recomputed" in joined
+    assert "were not used" in joined
+    assert "2026-09-30" in joined

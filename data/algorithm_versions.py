@@ -95,9 +95,11 @@ ALGORITHM_VERSIONS: Dict[str, AlgorithmSpec] = {
         "TTM field := sum of the 4 latest *contiguous* quarters; a window that "
         "spans a gap is refused rather than summed (None-skipping within it)"),
     "TTM_FROM_LATEST_ANNUAL": AlgorithmSpec(
-        "2", "data.normalizer:FinancialNormalizer.ensure_ttm",
+        "3", "data.normalizer:FinancialNormalizer.ensure_ttm",
         "TTM := latest annual statement, relabelled (not a true TTM); a carried "
-        "TTM is verified against the quarters and rebuilt when it spans a gap"),
+        "TTM is verified against the quarters and rebuilt when it spans a gap; "
+        "every path that leaves no TTM, steps the window back, or sums a field "
+        "over fewer than four quarters records why in notes"),
     "TTM_EPS_SUM_4Q": AlgorithmSpec(
         "1", "data.normalizer:_ttm_eps",
         "TTM eps := sum of 4 quarterly eps, else NI / shares"),
