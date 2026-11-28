@@ -57,6 +57,55 @@ def _ttm_eps(
     return None
 
 
+_QUARTER_DAYS_MIN = 84
+_QUARTER_DAYS_MAX = 99
+
+
+def _latest_contiguous_window(ordered_desc: List["FinancialStatement"]):
+    """Return four consecutive quarters, newest-first, or ``None``.
+
+    "Consecutive" means adjacent period ends are one quarter apart (84-99 days,
+    which absorbs 52/53-week fiscal calendars). Scanning from the newest end and
+    stepping forward until a run of four is found gives the most recent complete
+    twelve months; a gap causes the window to start later rather than span it.
+    """
+    from datetime import datetime
+
+    def _d(s):
+        try:
+            return datetime.strptime(str(s.period_end)[:10], "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            return None
+
+    dated = [( _d(s), s) for s in ordered_desc]
+    dated = [(d, s) for d, s in dated if d is not None]
+    if len(dated) < 4:
+        return None
+
+    for start in range(len(dated) - 3):
+        run = dated[start:start + 4]
+        ok = True
+        for i in range(1, 4):
+            gap = (run[i - 1][0] - run[i][0]).days
+            if not (_QUARTER_DAYS_MIN <= gap <= _QUARTER_DAYS_MAX):
+                ok = False
+                break
+        if ok:
+            return [s for _, s in run]
+    return None
+
+
+def _reapply_bank_suppression(data) -> bool:
+    """Re-apply bank field suppression after a TTM rebuild.
+
+    The rebuild starts from raw quarterly rows, so a bank's ``operating_income``
+    / ``ebit`` / ``ebitda`` come back. The provider suppressed only the *carried*
+    TTM, which was just replaced, so the rule has to run again here.
+    """
+    from data.bank_suppression import apply_to_financial_data
+    return apply_to_financial_data(data)
+
+
 def _stamp_ttm_sums(ttm, quarters, partial_fields) -> None:
     """Stamp every summed TTM field with how it was built.
 
@@ -101,10 +150,28 @@ class FinancialNormalizer:
 
     @staticmethod
     def compute_ttm_from_quarters(q_stmts: List[FinancialStatement]) -> Optional[FinancialStatement]:
-        """Compute Trailing-Twelve-Month from 4 latest quarterly statements."""
-        if not q_stmts or len(q_stmts) < 4:
+        """Compute Trailing-Twelve-Month from 4 *contiguous* quarterly statements.
+
+        Taking the first four rows blindly is wrong when the vendor's series has a
+        hole. AMZN, BA and BAC all arrive with 2026-06-30 absent, so the naive
+        first-four sum silently mixes four rows spanning fifteen months, so
+        every flow field is wrong - over- or understated depending on which
+        quarters are in the window. The figure looks ordinary, which is what
+        makes it dangerous.
+
+        So the window is now the most recent run of four *consecutive* quarters.
+        If the newest quarter is isolated by a gap, the window steps back to the
+        last complete twelve months rather than averaging over a hole, and the
+        result says which period it actually covers. If no contiguous run of four
+        exists, this returns ``None``: a missing TTM is recoverable, a quietly
+        understated one is not.
+        """
+        if not q_stmts:
             return None
-        last4 = q_stmts[:4]
+        ordered = sorted(q_stmts, key=lambda s: str(s.period_end), reverse=True)
+        last4 = _latest_contiguous_window(ordered)
+        if last4 is None:
+            return None
         # Design §7.2: a quarter with a missing value is *skipped* by the sum,
         # which silently understates the TTM (4 quarters, one op_inc=None ->
         # 75% of the true figure, looking like an ordinary number). Track which
@@ -149,12 +216,59 @@ class FinancialNormalizer:
 
     @staticmethod
     def ensure_ttm(data: FinancialData) -> FinancialData:
-        """Ensure TTM is populated. If missing, approximate from latest annual."""
+        """Ensure TTM is populated, and that a carried TTM is internally valid.
+
+        A cached ``FinancialData`` arrives with a TTM already computed by an
+        older build. That TTM is not automatically trusted: AMZN, BA and BAC were
+        frozen with a 2026-06-30 hole in their quarterly series, so the sum spans
+        fifteen months and understates revenue. Recomputing from the quarterly
+        rows is cheap and turns a silently wrong figure into a correct one, so a
+        carried TTM is *verified* against the quarters and rebuilt when its
+        window is not contiguous.
+        """
+        if data.ttm is not None and data.quarterly_income:
+            rebuilt = FinancialNormalizer.compute_ttm_from_quarters(
+                data.quarterly_income)
+            old_end = str(getattr(data.ttm, "period_end", ""))
+            if rebuilt is None:
+                # No four consecutive quarters exist. The carried TTM cannot be
+                # verified, so it is kept but flagged: silently trusting it is
+                # how a fifteen-month sum passes as a year.
+                data.notes.append(
+                    f"TTM NOT VERIFIED: carried TTM {old_end} could not be "
+                    "checked against a contiguous four-quarter window.")
+                return data
+            new_end = str(rebuilt.period_end)
+            if old_end != new_end:
+                # The carried window does not match the latest contiguous
+                # twelve months, so it spans a gap. Rebuild.
+                data.notes.append(
+                    f"TTM recomputed: carried TTM ended {old_end} but the "
+                    f"latest contiguous four-quarter window ends {new_end}.")
+                data.ttm = rebuilt
+                if _reapply_bank_suppression(data):
+                    data.notes.append(
+                        "bank fields suppressed again after TTM recomputation")
+            return data
+
         if data.ttm is None:
+            built = None
             if data.quarterly_income and len(data.quarterly_income) >= 4:
-                data.ttm = FinancialNormalizer.compute_ttm_from_quarters(data.quarterly_income)
-                data.notes.append("TTM computed from 4 most recent quarters.")
-            elif data.annual_income:
+                built = FinancialNormalizer.compute_ttm_from_quarters(
+                    data.quarterly_income)
+                if built is not None:
+                    data.ttm = built
+                    data.notes.append(
+                        "TTM computed from the latest contiguous four quarters.")
+                else:
+                    # Four or more rows exist but none of them form four
+                    # consecutive quarters, so no TTM can be measured. Saying
+                    # "TTM computed" here would be a false provenance claim.
+                    data.notes.append(
+                        "TTM not computed: the quarterly series has no "
+                        "contiguous four-quarter window; falling back to the "
+                        "latest annual statement if one is available.")
+            if built is None and data.annual_income:
                 latest = data.annual_income[0]
                 data.ttm = FinancialStatement(
                     period_end=f"TTM(approx from {latest.period_end})",

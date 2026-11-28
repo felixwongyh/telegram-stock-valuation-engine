@@ -34,9 +34,12 @@ class TestNormalizer:
     def test_ttm_sums_change_in_nwc_from_quarters(self):
         from data.models import FinancialStatement
 
-        def q(rev: float, nwc: float) -> FinancialStatement:
+        # Four *consecutive* quarter ends. The earlier fixture stamped all four
+        # rows with the same date, which is a duplicate period - the very defect
+        # the TTM builder now refuses.
+        def q(rev: float, nwc: float, period_end: str) -> FinancialStatement:
             return FinancialStatement(
-                period_end="2024-03-31",
+                period_end=period_end,
                 period_type="quarterly",
                 revenue=rev,
                 operating_income=rev * 0.2,
@@ -46,7 +49,8 @@ class TestNormalizer:
                 change_in_nwc=nwc,
             )
 
-        quarters = [q(100.0, 1.0), q(110.0, 2.0), q(105.0, 1.5), q(115.0, 2.5)]
+        quarters = [q(100.0, 1.0, "2025-06-30"), q(110.0, 2.0, "2025-09-30"),
+                    q(105.0, 1.5, "2025-12-31"), q(115.0, 2.5, "2026-03-31")]
         ttm = FinancialNormalizer.compute_ttm_from_quarters(quarters)
         assert ttm is not None
         assert ttm.change_in_nwc == pytest.approx(7.0)

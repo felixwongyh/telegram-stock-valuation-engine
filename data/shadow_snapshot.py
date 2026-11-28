@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from config import get_logger
+from data.field_classification import TemporalType, classify, ttm_method
 
 log = get_logger("data.shadow_snapshot")
 
@@ -538,20 +539,6 @@ def corroborate(
     return rec
 
 
-#: Fields that are *stocks* (a point-in-time balance), not *flows* (a period
-#: total). A TTM figure for a stock is the latest quarter's balance, never the
-#: sum of four quarters.
-#:
-#: Summing these produced obviously absurd numbers — MSFT share count came out
-#: at 29.7B (four quarters of ~7.4B added together) and equity at 1.7 trillion.
-#: The check that caught it is simple: a balance-sheet line cannot grow 4x by
-#: being measured over a year. Any field not proven to be a flow is treated as a
-#: stock, so a new field fails safe.
-STOCK_FIELDS: frozenset = frozenset({
-    "cash", "total_debt", "stockholders_equity", "shares_outstanding",
-    "total_assets", "total_liabilities",
-})
-
 #: Vendor timeseries name -> statement field. :data:`VENDOR_FIELD_MAP` is already
 #: keyed by vendor name, so this is a copy, not an inversion. (An earlier version
 #: unpacked ``items()`` the wrong way round and produced a field->vendor map,
@@ -559,25 +546,9 @@ STOCK_FIELDS: frozenset = frozenset({
 _VENDOR_TO_FIELD: Dict[str, str] = dict(VENDOR_FIELD_MAP)
 
 
-def _is_stock_field(vendor_base: str) -> bool:
-    """True for balance-sheet items. Fails safe *only* for unknown names.
-
-    A known vendor line is classified solely by :data:`STOCK_FIELDS`. The
-    substring heuristic runs only for names absent from the map, because it is
-    otherwise wrong in exactly the case that matters: ``FreeCashFlow`` contains
-    "cash" and was summed as if it were a balance, turning MSFT's TTM FCF
-    (59.96B) into a single quarter (18.63B).
-    """
-    if vendor_base in _VENDOR_TO_FIELD:
-        return _VENDOR_TO_FIELD[vendor_base] in STOCK_FIELDS
-    lowered = vendor_base.lower()
-    return any(w in lowered for w in (
-        "assets", "liabilities", "equity", "cash", "debt", "shares",
-    ))
-
-
 def build_ttm_from_quarters(
     ts: Dict[str, List[Dict[str, Any]]], period_end: str,
+    *, refused: Optional[List[str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Build a twelve-month view ending at ``period_end``.
 
@@ -589,9 +560,11 @@ def build_ttm_from_quarters(
     fabricated conclusion, so the shadow is built at the same cadence as the
     thing it is compared against.
 
-    Flow fields are summed over four quarters; stock fields take the latest
-    quarter unchanged (see :data:`STOCK_FIELDS`). Mixing the two rules is how a
-    share count silently quadruples.
+    The construction rule comes from :mod:`data.field_classification`, which is
+    closed-world: a field whose temporal type is unstated is **refused** and
+    reported through ``refused``. It is never summed by default. Defaulting an
+    unknown line to "flow" is how a share count became 29.7B; defaulting it to
+    "stock" would be the same guess in the other direction.
 
     A quarter that is missing makes a flow sum *understated* rather than absent,
     so such a field is returned with ``complete=False`` and must be reported as
@@ -602,6 +575,12 @@ def build_ttm_from_quarters(
         if not vendor_type.startswith("quarterly"):
             continue
         base = vendor_type[len("quarterly"):]
+        field_name = _VENDOR_TO_FIELD.get(base, base)
+        method = ttm_method(field_name)
+        if method is None:
+            if refused is not None:
+                refused.append(field_name)
+            continue
         if not rows:
             continue
         ordered = sorted(rows, key=lambda r: r["period_end"])
@@ -610,21 +589,22 @@ def build_ttm_from_quarters(
             continue
         window = upto[-4:]
         present = [r for r in window if r.get("value") is not None]
-        if _is_stock_field(base):
+
+        if method == "LATEST_QUARTER_BALANCE":
             latest_present = [r for r in upto if r.get("value") is not None]
             if not latest_present:
                 continue
             value = latest_present[-1]["value"]
             complete = True
-            method = "LATEST_QUARTER_BALANCE"
         else:
             value = sum(r["value"] for r in present)
             complete = len(window) == 4 and len(present) == 4
-            method = "SUM_4Q"
+
         out[base] = {
             "value": value,
             "complete": complete,
             "basis": method,
+            "temporal_type": classify(field_name).value,
             "quarters": [r["period_end"] for r in window],
             "missing_quarters": [r["period_end"] for r in window
                                  if r.get("value") is None],

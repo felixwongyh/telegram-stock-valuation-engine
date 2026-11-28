@@ -1081,23 +1081,9 @@ class SyntheticDataProvider:
 
 
 def _record_suppressed_ebitda(stmt, audit: Dict[str, Any]) -> None:
-    """Record where a bank's ``ebitda`` came from before discarding it.
-
-    For JPM the value was exactly the pre-U-1 synthesized EBIT plus D&A, i.e.
-    derived from a field that no longer exists. Deleting the number without
-    noting that turns an auditable defect into a silent one, so the value and
-    its inputs are kept here - as an audit record, never as a valuation input.
-    """
-    if stmt.ebitda is None:
-        return
-    audit["ebitda"] = {
-        "availability": "NOT_APPLICABLE",
-        "origin_type": "DERIVED",
-        "derivation_status": "INVALID_INPUT",
-        "reason": "EBITDA derived from invalid bank EBIT",
-        "input_fields": ["ebit", "depreciation_amortization"],
-        "suppressed_value": float(stmt.ebitda),
-    }
+    """Delegate to the shared implementation (one rule, one place)."""
+    from data.bank_suppression import _record_suppressed_ebitda as _impl
+    return _impl(stmt, audit)
 
 
 _REPORTED_NUMERIC_FIELDS = (
@@ -1179,37 +1165,9 @@ def _stamp_statement_provenance(stmt, ebit_method, ebit_inputs, da_method,
 
 
 def _stamp_bank_suppression(stmt) -> None:
-    """Mark the three suppressed fields ``NOT_APPLICABLE`` for a bank.
-
-    ``ebit``/``operating_income`` do not exist for a bank, so no origin applies
-    (design §2). ``ebitda`` is the U-8 case: the vendor value was a *derived*
-    orphan whose only input is now gone, so it is recorded as ``INVALID`` - not
-    ``MISSING`` (nothing was lacking) and not ``NOT_APPLICABLE`` (the vendor did
-    send a number; it was simply not usable).
-    """
-    from data.provenance import (DataAvailability, DataOriginType, FieldProvenance)
-
-    prov_map = getattr(stmt, "field_provenance", None)
-    if prov_map is None:
-        prov_map = {}
-        stmt.field_provenance = prov_map
-
-    for name in ("operating_income", "ebit"):
-        prov_map[name] = FieldProvenance(
-            availability=DataAvailability.NOT_APPLICABLE,
-            origin_type=None,
-            source_provider="yahoo",
-            source_field=name,
-        )
-
-    prov_map["ebitda"] = FieldProvenance(
-        availability=DataAvailability.INVALID,
-        origin_type=None,
-        source_provider="yahoo",
-        source_field="ebitda",
-        derivation_method="EBIT_PLUS_DA",
-        input_fields=["ebit", "depreciation_amortization"],
-    )
+    """Delegate to the shared implementation."""
+    from data.bank_suppression import _stamp_bank_suppression as _impl
+    return _impl(stmt)
 
 
 def _backfill_legacy_provenance(data: FinancialData) -> None:

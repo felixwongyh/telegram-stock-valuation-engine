@@ -91,11 +91,13 @@ ALGORITHM_VERSIONS: Dict[str, AlgorithmSpec] = {
         "change_in_nwc := NOPAT + D&A + capex - FCF"),
     # --- data.normalizer TTM construction --------------------------------
     "TTM_SUM_4Q": AlgorithmSpec(
-        "1", "data.normalizer:FinancialNormalizer.compute_ttm_from_quarters",
-        "TTM field := sum of the 4 most recent quarters (None-skipping)"),
+        "2", "data.normalizer:FinancialNormalizer.compute_ttm_from_quarters",
+        "TTM field := sum of the 4 latest *contiguous* quarters; a window that "
+        "spans a gap is refused rather than summed (None-skipping within it)"),
     "TTM_FROM_LATEST_ANNUAL": AlgorithmSpec(
-        "1", "data.normalizer:FinancialNormalizer.ensure_ttm",
-        "TTM := latest annual statement, relabelled (not a true TTM)"),
+        "2", "data.normalizer:FinancialNormalizer.ensure_ttm",
+        "TTM := latest annual statement, relabelled (not a true TTM); a carried "
+        "TTM is verified against the quarters and rebuilt when it spans a gap"),
     "TTM_EPS_SUM_4Q": AlgorithmSpec(
         "1", "data.normalizer:_ttm_eps",
         "TTM eps := sum of 4 quarterly eps, else NI / shares"),

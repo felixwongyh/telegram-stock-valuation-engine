@@ -359,13 +359,15 @@ def test_drift_is_detected_when_a_value_moves_without_a_new_stamp():
 def test_partial_quarter_ttm_is_imputed_not_derived():
     """Design §7.2: a skipped missing quarter understates the total. The TTM
     must say IMPUTED, not DERIVED."""
+    # Four consecutive *quarters*; the fourth carries no operating_income.
+    # (The old fixture used month ends 01/02/03/04, which are not a fiscal year.)
     q = [
-        FinancialStatement(period_end=f"2026-0{i}-30", period_type="quarterly",
+        FinancialStatement(period_end=pe, period_type="quarterly",
                            revenue=10.0, operating_income=5.0, net_income=2.0,
                            shares_outstanding=10.0, eps=0.2)
-        for i in (1, 2, 3)
+        for pe in ("2025-06-30", "2025-09-30", "2025-12-31")
     ]
-    q.append(FinancialStatement(period_end="2026-04-30",
+    q.append(FinancialStatement(period_end="2026-03-31",
                                 period_type="quarterly", revenue=10.0,
                                 operating_income=None, net_income=2.0,
                                 shares_outstanding=10.0, eps=0.2))
@@ -377,10 +379,10 @@ def test_partial_quarter_ttm_is_imputed_not_derived():
 
 def test_complete_quarter_ttm_is_derived():
     q = [
-        FinancialStatement(period_end=f"2026-0{i}-30", period_type="quarterly",
+        FinancialStatement(period_end=pe, period_type="quarterly",
                            revenue=10.0, operating_income=5.0, net_income=2.0,
                            shares_outstanding=10.0, eps=0.2)
-        for i in (1, 2, 3, 4)
+        for pe in ("2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31")
     ]
     ttm = FinancialNormalizer.compute_ttm_from_quarters(q)
     assert ttm.field_provenance["operating_income"].origin_type is (

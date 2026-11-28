@@ -202,7 +202,8 @@ def build_one(
         (r["period_end"] for v in ts.values() if v for r in v),
         default=period_end,
     )
-    ttm_raw = build_ttm_from_quarters(ts, ttm_period)
+    ttm_refused: List[str] = []
+    ttm_raw = build_ttm_from_quarters(ts, ttm_period, refused=ttm_refused)
     ttm_fields: Dict[str, Any] = {}
     ttm_provenance: Dict[str, Dict[str, Any]] = {}
     for vendor_type, agg in ttm_raw.items():
@@ -222,6 +223,7 @@ def build_one(
             "raw_sha256": art_ts.sha256,
         })
         rec["ttm_complete"] = agg["complete"]
+        rec["ttm_temporal_type"] = agg["temporal_type"]
         rec["ttm_basis"] = agg["basis"]
         rec["ttm_missing_quarters"] = agg["missing_quarters"]
         rec["period_end"] = agg["period_end"]
@@ -243,7 +245,8 @@ def build_one(
                    "ttm_period_end": ttm_period,
                    "ttm_fields": ttm_fields,
                    "ttm_incomplete": [k for k, v in ttm_raw.items()
-                                      if not v["complete"]]},
+                                      if not v["complete"]],
+                   "ttm_refused_unclassified": sorted(set(ttm_refused))},
         notes=notes,
         ttm={"period_end": ttm_period, "fields": ttm_fields},
         ttm_provenance=ttm_provenance,
