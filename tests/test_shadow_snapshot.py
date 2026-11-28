@@ -239,3 +239,166 @@ def test_no_shadow_writes_outside_its_own_directory(sid):
     """A shadow must never touch .cache or a golden file."""
     root = Path(__file__).resolve().parent.parent
     assert (root / "data" / "shadow_snapshots" / sid).is_dir()
+
+
+# ------------------------------------------------- 200 is not the same as data
+# Yahoo answers a failed call with a 200 and an error envelope:
+#   {"finance":{"result":null,"error":{"code":"Unauthorized",
+#    "description":"Invalid Crumb"}}}
+# Checking only the status stored that envelope as a good artefact, so four
+# different companies ended up with byte-identical "evidence".
+
+def test_error_envelope_under_200_is_recognised():
+    from data.shadow_snapshot import payload_error
+
+    err = payload_error(
+        b'{"finance":{"result":null,"error":{"code":"Unauthorized",'
+        b'"description":"Invalid Crumb"}}}')
+    assert err == {"code": "Unauthorized", "description": "Invalid Crumb"}
+
+
+def test_a_real_payload_has_no_vendor_error():
+    from data.shadow_snapshot import payload_error
+
+    assert payload_error(b'{"finance":{"result":[{"meta":{"symbol":"AMD"}}]}}') is None
+    assert payload_error(b"") is None
+    assert payload_error(b"not json at all") is None
+
+
+def test_artifact_with_an_error_envelope_is_not_payload_ok():
+    from data.shadow_snapshot import payload_error
+
+    raw = b'{"finance":{"result":null,"error":{"code":"Unauthorized"}}}'
+    a = RawArtifact(
+        name="quote_summary", url="test://x", http_status=200,
+        fetched_at="2026-11-28T00:00:00Z", sha256=sha256_bytes(raw),
+        byte_length=len(raw), vendor="yahoo_finance", body=raw,
+        vendor_error=payload_error(raw),
+    )
+    assert a.http_status == 200
+    assert a.payload_ok is False
+
+
+def test_manifest_records_the_vendor_error():
+    raw = b'{"finance":{"result":null,"error":{"code":"Unauthorized",' \
+          b'"description":"Invalid Crumb"}}}'
+    a = RawArtifact(
+        name="quote_summary", url="test://x", http_status=200,
+        fetched_at="2026-11-28T00:00:00Z", sha256=sha256_bytes(raw),
+        byte_length=len(raw), vendor="yahoo_finance", body=raw,
+        vendor_error={"code": "Unauthorized", "description": "Invalid Crumb"},
+    )
+    d = a.to_dict()
+    assert d["payload_ok"] is False
+    assert d["vendor_error"]["description"] == "Invalid Crumb"
+
+
+def test_verify_reports_stored_vendor_errors(tmp_path):
+    """An intact digest over an error body is still not evidence of data."""
+    import json as _json
+
+    from data.shadow_snapshot import verify_shadow
+
+    body = b'{"finance":{"result":null,"error":{"code":"Unauthorized"}}}'
+    tdir = tmp_path / "shadow-test" / "AMD" / "raw"
+    tdir.mkdir(parents=True)
+    (tdir / "quote_summary.json").write_bytes(body)
+    (tmp_path / "shadow-test" / "AMD" / "manifest.json").write_text(_json.dumps({
+        "snapshot_id": "shadow-test", "ticker": "AMD",
+        "artifacts": [{"name": "quote_summary", "sha256": sha256_bytes(body),
+                       "http_status": 200, "payload_ok": False,
+                       "vendor_error": {"code": "Unauthorized"}}],
+    }))
+    r = verify_shadow("shadow-test", "AMD", root=tmp_path)
+    assert r["ok"] is True, "the digest is intact"
+    assert [e["name"] for e in r["vendor_errors"]] == ["quote_summary"]
+
+
+def test_old_manifest_without_payload_ok_still_verifies(tmp_path):
+    """Manifests written before this field existed must not start failing."""
+    import json as _json
+
+    from data.shadow_snapshot import verify_shadow
+
+    body = b'{"chart":{"result":[{"meta":{"symbol":"AMD"}}]}}'
+    tdir = tmp_path / "shadow-old" / "AMD" / "raw"
+    tdir.mkdir(parents=True)
+    (tdir / "quote_summary.json").write_bytes(body)
+    (tmp_path / "shadow-old" / "AMD" / "manifest.json").write_text(_json.dumps({
+        "snapshot_id": "shadow-old", "ticker": "AMD",
+        "artifacts": [{"name": "quote_summary", "sha256": sha256_bytes(body),
+                       "http_status": 200}],
+    }))
+    r = verify_shadow("shadow-old", "AMD", root=tmp_path)
+    assert r["ok"] is True
+    assert r["vendor_errors"] == []
+
+
+def test_old_manifest_with_an_error_body_is_flagged_on_fallback(tmp_path):
+    """No payload_ok key, but the stored body is an error: the fallback catches it."""
+    import json as _json
+
+    from data.shadow_snapshot import verify_shadow
+
+    body = b'{"finance":{"result":null,"error":{"code":"Unauthorized"}}}'
+    tdir = tmp_path / "shadow-old2" / "AMD" / "raw"
+    tdir.mkdir(parents=True)
+    (tdir / "quote_summary.json").write_bytes(body)
+    (tmp_path / "shadow-old2" / "AMD" / "manifest.json").write_text(_json.dumps({
+        "snapshot_id": "shadow-old2", "ticker": "AMD",
+        "artifacts": [{"name": "quote_summary", "sha256": sha256_bytes(body),
+                       "http_status": 200}],
+    }))
+    r = verify_shadow("shadow-old2", "AMD", root=tmp_path)
+    assert r["ok"] is True
+    assert [e["name"] for e in r["vendor_errors"]] == ["quote_summary"]
+
+
+def test_fetch_artifact_marks_a_200_error_body_as_not_ok():
+    """Covers the wiring, not just the detector: fetch_artifact must record the
+    envelope it received. Without this, dropping vendor_error= at the call site
+    would go unnoticed."""
+    from data.shadow_snapshot import fetch_artifact
+
+    class _Resp:
+        def __init__(self, body):
+            self.content = body
+            self.status_code = 200
+            self.url = "https://query1.finance.yahoo.com/v10/finance/quoteSummary/AMD"
+
+    class _Session:
+        def __init__(self, body):
+            self._body = body
+
+        def get(self, *a, **kw):
+            return _Resp(self._body)
+
+    body = b'{"finance":{"result":null,"error":{"code":"Unauthorized",' \
+           b'"description":"Invalid Crumb"}}}'
+    art = fetch_artifact(_Session(body), "quote_summary", "https://x")
+    assert art is not None
+    assert art.http_status == 200
+    assert art.payload_ok is False
+    assert art.vendor_error["code"] == "Unauthorized"
+
+
+def test_fetch_artifact_accepts_a_real_payload():
+    from data.shadow_snapshot import fetch_artifact
+
+    class _Resp:
+        def __init__(self, body):
+            self.content = body
+            self.status_code = 200
+            self.url = "https://x"
+
+    class _Session:
+        def __init__(self, body):
+            self._body = body
+
+        def get(self, *a, **kw):
+            return _Resp(self._body)
+
+    art = fetch_artifact(_Session(b'{"chart":{"result":[{"meta":{}}]}}'),
+                         "chart", "https://x")
+    assert art.payload_ok is True
+    assert art.vendor_error is None

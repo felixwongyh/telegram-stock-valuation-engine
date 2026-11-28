@@ -19,6 +19,9 @@ class TickerFacts:
     ticker: str
     fetch_ok: bool = False
     fetch_error: Optional[str] = None
+    #: Why the fetch failed, kept apart from the message: "vendor_error",
+    #: "missing", "provider_unavailable", "frozen_miss" or "unknown".
+    failure_kind: Optional[str] = None
 
     # ---- raw inputs ----
     price: Optional[float] = None
@@ -180,7 +183,10 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     try:
         data = await YahooFinanceProvider().get_financial_data(ticker)
     except Exception as e:  # noqa: BLE001 - a fetch failure is a result
+        from data.providers import classify_failure
+
         facts.fetch_error = f"{type(e).__name__}: {e}"
+        facts.failure_kind = getattr(e, "kind", None) or classify_failure(e)
         return facts
 
     facts.fetch_ok = True

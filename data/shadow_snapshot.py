@@ -189,6 +189,17 @@ class RawArtifact:
     vendor: str
     #: Written to disk next to the manifest; not serialised into JSON twice.
     body: bytes = field(default=b"", repr=False)
+    #: Vendor error envelope found in the body despite a 200 status, if any.
+    vendor_error: Optional[Dict[str, str]] = None
+
+    @property
+    def payload_ok(self) -> bool:
+        """True when the body carries data rather than a vendor error.
+
+        ``http_status == 200`` is not enough: Yahoo returns error envelopes with
+        a 200, and a consumer that checks only the status reads them as data.
+        """
+        return self.http_status == 200 and not self.vendor_error
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -199,7 +210,51 @@ class RawArtifact:
             "sha256": self.sha256,
             "byte_length": self.byte_length,
             "vendor": self.vendor,
+            "payload_ok": self.payload_ok,
+            "vendor_error": self.vendor_error,
         }
+
+
+def payload_error(body: bytes) -> Optional[Dict[str, str]]:
+    """Return the vendor error carried in a response body, or None.
+
+    Yahoo signals failure two ways: a non-200 status, and a 200 whose body is an
+    error envelope such as
+    ``{"finance":{"result":null,"error":{"code":"Unauthorized",
+    "description":"Invalid Crumb"}}}``.
+
+    Only the status was ever checked, so that second shape was stored as a
+    perfectly good artefact -- hashed, manifested, and counted as evidence. A
+    consumer that trusts ``http_status == 200`` then reads an error object where
+    it expects numbers. Recording the envelope keeps "the request succeeded at
+    the transport layer" separate from "the vendor returned data".
+    """
+    if not body:
+        return None
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    def _err(node: Any) -> Optional[Dict[str, str]]:
+        if not isinstance(node, dict):
+            return None
+        e = node.get("error")
+        if isinstance(e, dict) and e:
+            return {"code": str(e.get("code") or ""),
+                    "description": str(e.get("description") or "")}
+        return None
+
+    found = _err(data)
+    if found:
+        return found
+    for key in ("finance", "quoteSummary"):
+        found = _err(data.get(key) or {})
+        if found:
+            return found
+    return None
 
 
 def fetch_artifact(session: Any, name: str, url: str, *,
@@ -224,6 +279,7 @@ def fetch_artifact(session: Any, name: str, url: str, *,
         name=name, url=str(r.url), http_status=int(r.status_code),
         fetched_at=_utc_now(), sha256=sha256_bytes(body),
         byte_length=len(body), vendor=vendor, body=body,
+        vendor_error=payload_error(body),
     )
 
 
@@ -354,6 +410,7 @@ def verify_shadow(snapshot_id: str, ticker: str,
         return {"ticker": ticker, "present": False, "mismatches": []}
     manifest = json.loads(manifest_path.read_text())
     mismatches: List[Dict[str, str]] = []
+    vendored_errors: List[Dict[str, Any]] = []
     checked = 0
     for entry in manifest.get("artifacts", []):
         p = d / "raw" / f"{entry['name']}.json"
@@ -367,9 +424,22 @@ def verify_shadow(snapshot_id: str, ticker: str,
                 "name": entry["name"], "reason": "digest changed",
                 "expected": entry["sha256"], "actual": actual,
             })
+        # A stored artefact whose payload is a vendor error is intact evidence
+        # of a failed call, not evidence of data. Older manifests predate this
+        # field, so fall back to inspecting the stored body.
+        if "payload_ok" in entry:
+            ok = bool(entry["payload_ok"])
+            err = entry.get("vendor_error")
+        else:
+            err = payload_error(p.read_bytes())
+            ok = not err
+        if not ok:
+            vendored_errors.append({"name": entry["name"],
+                                    "vendor_error": err})
     return {
         "ticker": ticker, "present": True, "artifacts_checked": checked,
         "mismatches": mismatches, "ok": not mismatches,
+        "vendor_errors": vendored_errors,
         "has_company_filing_evidence": bool(
             manifest.get("has_company_filing_evidence")),
     }
@@ -386,7 +456,7 @@ def load_sec_ticker_map(session: Any) -> Dict[str, str]:
     """ticker -> zero-padded 10-digit CIK, from SEC's public mapping."""
     art = fetch_artifact(session, "sec_tickers", _SEC_TICKERS_URL,
                          vendor=VENDOR_SEC, user_agent=_UA_SEC, timeout=30.0)
-    if art is None or art.http_status != 200:
+    if art is None or not art.payload_ok:
         return {}
     try:
         raw = json.loads(art.body)
@@ -499,7 +569,7 @@ def corroborate(
     concepts = SEC_CONCEPT_MAP.get(field_name) or []
     for tag in concepts:
         art = fetch_company_concept(session, cik, tag)
-        if art is None or art.http_status != 200:
+        if art is None or not art.payload_ok:
             continue
         unit = CONCEPT_UNITS.get(tag, "USD")
         fact = annual_facts_from_concept(art, period_end, unit=unit)

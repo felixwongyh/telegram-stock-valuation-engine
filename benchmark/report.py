@@ -120,7 +120,9 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
     raw = facts.get("rd_status")
 
     if facts.get("fetch_error"):
-        return DATA_ERROR, f"fetch failed: {facts['fetch_error']}"
+        kind = facts.get("failure_kind")
+        label = f"[{kind}] " if kind else ""
+        return DATA_ERROR, f"fetch failed: {label}{facts['fetch_error']}"
 
     if raw is None:
         # Router declined. This is the §1.1 hole: None must not be reported as

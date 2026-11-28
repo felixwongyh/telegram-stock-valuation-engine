@@ -4,6 +4,7 @@ data/providers.py - Data Providers (Yahoo Finance; optional explicit synthetic f
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
 from datetime import datetime, timedelta
@@ -33,6 +34,39 @@ def _safe_err(e: Exception) -> str:
         return s
     except (UnicodeEncodeError, UnicodeDecodeError):
         return s.encode("ascii", "replace").decode("ascii")
+
+
+#: Substrings that identify a vendor saying "no" rather than "here is data".
+_VENDOR_REFUSAL_MARKERS = (
+    "invalid crumb", "unauthorized", "forbidden", "too many requests",
+    "rate limit", "401", "403", "429", "consent", "not authorized",
+)
+
+
+def classify_failure(exc: Optional[BaseException]) -> str:
+    """Map an exception to a FailureKind value.
+
+    The three cases are separated because they call for different responses:
+    a vendor refusal may succeed on retry with a fresh crumb, an empty payload
+    should not be retried blindly, and a transport failure says nothing about
+    the ticker. Recording all three as "fetch failed" made them
+    indistinguishable after the fact, which is exactly what an audit needs to
+    tell apart.
+    """
+    from data.errors import FailureKind
+
+    if exc is None:
+        return FailureKind.UNKNOWN.value
+    if isinstance(exc, FrozenSnapshotMissError):
+        return FailureKind.FROZEN_MISS.value
+    text = _safe_err(exc).lower()
+    if any(m in text for m in _VENDOR_REFUSAL_MARKERS):
+        return FailureKind.VENDOR_ERROR.value
+    if isinstance(exc, (KeyError, IndexError, TypeError, ValueError,
+                        AttributeError, json.JSONDecodeError)):
+        # The response arrived but did not have the shape data needs.
+        return FailureKind.MISSING.value
+    return FailureKind.PROVIDER_UNAVAILABLE.value
 
 
 # ---------------------------------------------------------------------------
@@ -1570,12 +1604,17 @@ class YahooFinanceProvider:
             if self.cache_enabled:
                 self._cache_write(ticker_u, data)
             return data
+        except FrozenSnapshotMissError:
+            # A frozen run hitting an absent ticker is a snapshot defect, not a
+            # vendor problem. Re-raising untouched keeps that distinction.
+            raise
         except Exception as e:
             log.warning(f"Yahoo Finance failed for {ticker.upper()}: {_safe_err(e)}")
             if self.use_fallback:
                 return self._fallback_to_synthetic(ticker_u, _safe_err(e))
             raise YahooFinanceUnavailableError(
-                f"Yahoo Finance failed for {ticker_u}: {_safe_err(e)}"
+                f"Yahoo Finance failed for {ticker_u}: {_safe_err(e)}",
+                kind=classify_failure(e),
             ) from e
 
     def _fallback_to_synthetic(self, ticker_u: str, reason: str) -> FinancialData:
@@ -1591,7 +1630,8 @@ class YahooFinanceProvider:
         except UnknownSyntheticTickerError as e:
             raise YahooFinanceUnavailableError(
                 f"Yahoo failed for {ticker_u} ({reason}); "
-                f"no synthetic fixture — {e}"
+                f"no synthetic fixture — {e}",
+                kind="provider_unavailable",
             ) from e
         data.notes.insert(
             0,
@@ -2952,7 +2992,8 @@ class YahooFinanceProvider:
             if self.use_fallback:
                 return self._fallback_to_synthetic(ticker_u, _safe_err(e))
             raise YahooFinanceUnavailableError(
-                f"Yahoo Finance failed for {ticker_u}: {_safe_err(e)}"
+                f"Yahoo Finance failed for {ticker_u}: {_safe_err(e)}",
+                kind=classify_failure(e),
             ) from e
 
 
