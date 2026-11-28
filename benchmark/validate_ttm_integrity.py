@@ -142,12 +142,39 @@ def validate_ticker(ticker: str) -> Dict[str, Any]:
         if prov is not None and prov.origin_type is DataOriginType.IMPUTED:
             incomplete.append(f)
 
+    # How the TTM was obtained decides how much it can be trusted, so it is
+    # recorded per ticker rather than left to be inferred from the label. The
+    # annual fallback is a relabelled fiscal year, not a trailing twelve months,
+    # and a report that does not say which tickers took that path invites the
+    # reader to assume all of them are true TTM.
+    if ttm is None:
+        construction = "NONE"
+    elif "approx" in str(ttm_period):
+        construction = "ANNUAL_FALLBACK"
+    elif str(ttm_period).startswith("TTM("):
+        construction = "SUM_4Q"
+    else:
+        construction = "OTHER"
+
+    # Fields the classifier gives no TTM method for, and fields whose class
+    # forbids summing at all. Both are properties of the field, not of this
+    # company, but a reader auditing one ticker cannot see that from a single
+    # row, so the counts are carried through.
+    flow_fields = [f for f in _STMT_FIELDS if classify(f).value == "FLOW"]
+    stock_fields = [f for f in _STMT_FIELDS if classify(f).value == "STOCK"]
+
     return {
         "ticker": ticker,
         "available": True,
         "ttm_period": str(ttm_period) if ttm_period else None,
+        "ttm_construction": construction,
         "fields": fields,
         "ttm_incomplete_fields": sorted(incomplete),
+        "field_classes": {
+            "FLOW": len(flow_fields),
+            "STOCK": len(stock_fields),
+            "by_field": {f: classify(f).value for f in _STMT_FIELDS},
+        },
         "summary": summarise([]),           # placeholder; filled by caller
     }
 
@@ -240,10 +267,86 @@ def _md_table(report: Dict[str, Any]) -> str:
 
     lines += [
         "",
+        "## How each TTM was built",
+        "",
+        "A trailing-twelve-month figure can be summed from four quarters or "
+        "approximated by relabelling one fiscal year. Only the first is a true "
+        "TTM, so the construction is reported rather than left to be inferred "
+        "from the period label.",
+        "",
+    ]
+    by_construction: Dict[str, List[str]] = {}
+    for r in report["results"]:
+        key = r.get("ttm_construction") or "UNAVAILABLE"
+        by_construction.setdefault(key, []).append(r["ticker"])
+    lines += ["| Construction | Tickers | Count |", "|---|---|---|"]
+    for key in ("SUM_4Q", "ANNUAL_FALLBACK", "OTHER", "NONE", "UNAVAILABLE"):
+        names = by_construction.get(key)
+        if not names:
+            continue
+        lines.append(f"| {key} | {', '.join(sorted(names))} | {len(names)} |")
+    for key in sorted(by_construction):
+        if key not in ("SUM_4Q", "ANNUAL_FALLBACK", "OTHER", "NONE",
+                       "UNAVAILABLE"):
+            lines.append(f"| {key} | {', '.join(sorted(by_construction[key]))} "
+                         f"| {len(by_construction[key])} |")
+
+    fallback = by_construction.get("ANNUAL_FALLBACK") or []
+    lines += [
+        "",
+        f"**Annual fallback used by {len(fallback)} ticker(s).** "
+        + ("A ticker on that path has no contiguous four-quarter window, so its "
+           "\"TTM\" is a fiscal year wearing a twelve-month label. Its valuation "
+           "cover is a whole fiscal year off the current date."
+           if fallback else
+           "No ticker needed it: every available company supplied four "
+           "contiguous quarters, so each TTM covers the twelve months it claims."),
+        "",
+    ]
+
+    imputed = [(r["ticker"], r["ttm_incomplete_fields"])
+               for r in report["results"] if r.get("ttm_incomplete_fields")]
+    lines += [
+        "## Fields summed over fewer than four quarters",
+        "",
+        "A quarter with no value is skipped by the sum, so that field becomes a "
+        "partial total that still carries a twelve-month label. Provenance stamps "
+        "such a field IMPUTED; these are the fields that carry it.",
+        "",
+    ]
+    if imputed:
+        lines += ["| Ticker | Understated fields |", "|---|---|"]
+        for t, fs in imputed:
+            lines.append(f"| {t} | {', '.join(fs)} |")
+    else:
+        lines.append(f"No field in any available ticker was short-summed "
+                     f"(0 of {report['n_available']} tickers).")
+    lines.append("")
+
+    lines += [
+        "## Field classification",
+        "",
+        "A STOCK field is a balance at one instant and must never be summed over "
+        "four quarters; a FLOW field is a quantity over a period and must be. "
+        "The registry below is the rule the per-field verdicts are checked "
+        "against, so a misclassification is visible rather than silent.",
+        "",
+        "| Field | Class | TTM method |",
+        "|---|---|---|",
+    ]
+    registry = report.get("classification_registry") or {}
+    for f in REPORT_FIELDS:
+        cls = registry.get(f) or "—"
+        lines.append(f"| {f} | {cls} | {ttm_method(f) or 'refused'} |")
+
+    lines += [
+        "",
         "## Totals",
         "",
         f"- Fields blocked by an integrity error: **{blocked}**",
         f"- Fields absent from the quarterly data: **{absent}**",
+        f"- Tickers whose TTM is a relabelled fiscal year: **{len(fallback)}**",
+        f"- Tickers with a short-summed field: **{len(imputed)}**",
         "",
     ]
 

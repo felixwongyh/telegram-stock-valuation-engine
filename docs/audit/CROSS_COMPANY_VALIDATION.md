@@ -1,6 +1,6 @@
 # Cross-Company TTM Validation
 
-Generated: 2026-11-28T13:06:42.185220+00:00  
+Generated: 2026-11-28T13:11:58.211644+00:00  
 Frozen snapshot: `20261123`  
 Tickers requested: **50**, with a frozen baseline: **49**
 
@@ -457,10 +457,45 @@ Per ticker and per field: the temporal classification, the TTM method it implies
 | VICI | stockholders_equity | STOCK | LATEST_QUARTER_BALANCE | 0 | — | ABSENT | no quarterly rows carried this field |
 | VICI | shares_outstanding | STOCK | LATEST_QUARTER_BALANCE | 5 | 2025-12-31..2026-09-30 | OK | — |
 
+## How each TTM was built
+
+A trailing-twelve-month figure can be summed from four quarters or approximated by relabelling one fiscal year. Only the first is a true TTM, so the construction is reported rather than left to be inferred from the period label.
+
+| Construction | Tickers | Count |
+|---|---|---|
+| SUM_4Q | AMT, AMZN, AVGO, BA, BAC, BKNG, BRK-B, CAT, CB, CEG, COP, COST, CRM, CVX, DUK, FCX, GE, GOOGL, GS, ISRG, JNJ, JPM, KO, LIN, LLY, MCD, META, MRNA, MSFT, NEE, NFLX, NKE, NUE, NVDA, O, ORCL, PFE, PG, PLD, SLB, SO, TSLA, UNP, UPS, V, VICI, VZ, WMT, XOM | 49 |
+| UNAVAILABLE | AMD | 1 |
+
+**Annual fallback used by 0 ticker(s).** No ticker needed it: every available company supplied four contiguous quarters, so each TTM covers the twelve months it claims.
+
+## Fields summed over fewer than four quarters
+
+A quarter with no value is skipped by the sum, so that field becomes a partial total that still carries a twelve-month label. Provenance stamps such a field IMPUTED; these are the fields that carry it.
+
+No field in any available ticker was short-summed (0 of 49 tickers).
+
+## Field classification
+
+A STOCK field is a balance at one instant and must never be summed over four quarters; a FLOW field is a quantity over a period and must be. The registry below is the rule the per-field verdicts are checked against, so a misclassification is visible rather than silent.
+
+| Field | Class | TTM method |
+|---|---|---|
+| revenue | FLOW | SUM_4Q |
+| ebitda | FLOW | SUM_4Q |
+| ebit | FLOW | SUM_4Q |
+| net_income | FLOW | SUM_4Q |
+| free_cash_flow | FLOW | SUM_4Q |
+| cash | STOCK | LATEST_QUARTER_BALANCE |
+| total_debt | STOCK | LATEST_QUARTER_BALANCE |
+| stockholders_equity | STOCK | LATEST_QUARTER_BALANCE |
+| shares_outstanding | STOCK | LATEST_QUARTER_BALANCE |
+
 ## Totals
 
 - Fields blocked by an integrity error: **16**
 - Fields absent from the quarterly data: **155**
+- Tickers whose TTM is a relabelled fiscal year: **0**
+- Tickers with a short-summed field: **0**
 
 ## Tickers with no frozen baseline
 
