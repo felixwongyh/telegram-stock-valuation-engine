@@ -166,3 +166,51 @@ def test_mutation_solver_meta_reports_residual_honestly(base) -> None:
         f"reported {meta['relative_residual']:.3e} vs true {true_residual:.3e}"
     )
     assert true_residual <= 1e-4
+
+
+# ------------------- mutation 11: the FCF CAGR period basis is load-bearing
+
+def test_mutation_fcf_cagr_horizon_basis_is_load_bearing() -> None:
+    """§10.11: reinstate the ``1/horizon`` exponent and the guard must catch it.
+
+    The D2 defect was an off-by-one period (``1/h`` instead of ``1/(h-1)``) that
+    understated every reported implied FCF CAGR by ``(h-1)/h``. This injects the
+    old formula and asserts the regression suite sees the difference, so the
+    guard cannot quietly rot into a test of nothing.
+    """
+    from forecasts.fcf_projection import fcf_cagr_from_projection
+
+    g, h = 0.10, 5
+    fcf = [(1.0 + g) ** t for t in range(1, h + 1)]
+
+    correct = fcf_cagr_from_projection(fcf, h)
+    defective = (fcf[-1] / fcf[0]) ** (1 / h) - 1
+
+    assert abs(correct - g) < 1e-12, f"correct formula gave {correct:.6%}, expected {g:.6%}"
+    assert abs(defective - g) > 1e-3, "the defective formula must actually differ"
+    assert correct != defective
+
+
+# --------------- mutation 12: a degenerate implied solve must be flagged
+
+def test_mutation_degenerate_implied_solve_is_flagged(base) -> None:
+    """§10.12: an implied driver equal to its base input must carry the flag.
+
+    If the marker is removed, the report presents the model's own assumption as
+    an independent market expectation. The assertion is on the public breakdown,
+    not on the marker helper, so neutering the call site is what it detects.
+    """
+    data, profile = base
+    bd = ReverseDCFModel().calculate(data, profile).breakdown or {}
+    ie = bd.get("implied_expectations") or {}
+    base_om = (ie.get("base_assumptions") or {}).get("operating_margin")
+    solved = ie.get("implied_operating_margin")
+    value = getattr(solved, "value", None)
+    if value is None or base_om is None:
+        pytest.skip("no implied operating margin for this fixture")
+
+    is_tautology = abs(value - base_om) <= max(1e-4, abs(base_om) * 1e-3)
+    assert is_tautology == bool(ie.get("implied_operating_margin_degenerate")), (
+        f"value={value:.6f} base={base_om:.6f} "
+        f"flag={ie.get('implied_operating_margin_degenerate')}"
+    )

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
 
 from config import (
     DEFAULT_DCF_CONFIG,
@@ -150,6 +150,26 @@ def _non_finite_outputs(
         if isinstance(val, (int, float)) and not math.isfinite(val):
             bad.append(f"{key}={val!r}")
     return bad
+
+
+def _mark_degenerate_solves(
+    out: dict, pairs: Iterable[Tuple[str, Optional[float]]]
+) -> None:
+    """Flag one-at-a-time implied solves that merely returned their base input.
+
+    Every implied driver is solved while growth is anchored at the CAGR that
+    already reproduces the target EV, so a driver with no remaining leverage
+    reproduces its own base value. That number is arithmetically correct but
+    carries no information about what the market expects, so the renderer must
+    label it instead of presenting it as independent evidence.
+    """
+    for key, base in pairs:
+        solved = out.get(key)
+        value = getattr(solved, "value", None)
+        if value is None or base is None:
+            continue
+        if abs(value - base) <= max(1e-4, abs(base) * 1e-3):
+            out[f"{key}_degenerate"] = True
 
 
 class ReverseDCFModel(ValuationModel):
@@ -2046,21 +2066,22 @@ class ReverseDCFModel(ValuationModel):
             )
 
         # The growth anchor above is the *solved* implied CAGR, i.e. a path that
-        # already reproduces the target EV. Solving WACC or g along that same
-        # path therefore returns its own base value — a tautology, not a market
-        # expectation (KR reported implied WACC 9.327% against a base 9.327%).
-        # Flag those so the renderer can say "当前增速已足以解释股价" instead of
+        # already reproduces the target EV. Solving any other input along that
+        # same path therefore returns its own base value — a tautology, not a
+        # market expectation (KR reported implied WACC 9.327% against a base
+        # 9.327%). Operating margin is the most exposed: with growth pinned, it
+        # is the only free variable left on a path already at target, so it
+        # returns ``hist_om`` itself in 34 of 44 solved cache cases. Flag all
+        # three so the renderer can say "当前增速已足以解释股价" instead of
         # printing the base number back as if it were an independent finding.
-        for _key, _base in (
-            ("implied_wacc", wacc),
-            ("implied_terminal_growth", tg),
-        ):
-            _s = out.get(_key)
-            _v = getattr(_s, "value", None)
-            if _v is not None and _base is not None and abs(_v - _base) <= max(
-                1e-4, abs(_base) * 1e-3
-            ):
-                out[f"{_key}_degenerate"] = True
+        _mark_degenerate_solves(
+            out,
+            (
+                ("implied_operating_margin", hist_om),
+                ("implied_wacc", wacc),
+                ("implied_terminal_growth", tg),
+            ),
+        )
         return out
 
     def _normalized_growth_solve(

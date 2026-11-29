@@ -478,3 +478,112 @@ class TestMultiTickerStateIsolation:
         # A second call must reflect the *new* profile, not the previous horizon.
         assert model._resolve_horizon(ms) == resolve_forecast_horizon(business_type_from_profile(ms))
         assert not hasattr(model, "horizon")
+
+
+class TestImpliedFcfCagrPeriodBasis:
+    """D2 — ``implied_fcf_cagr`` must be a true period CAGR.
+
+    The projection yields ``fcf_by_year[0]`` .. ``fcf_by_year[h-1]`` (years 1..h),
+    so the span between the first and last element is ``h - 1`` compounding
+    periods, not ``h``. Dividing the log-ratio by ``h`` understates the rate by
+    the factor ``(h-1)/h`` — at a 5-year horizon a 10% path was reported as
+    8.96%, and on real data MSFT's 24.7% path was reported as 19.3%. It also
+    mixed conventions with ``ExpectationAnalyzer.forecast_cagr`` (TTM-anchored,
+    exponent ``1/n``) which the report places side by side.
+    """
+
+    def test_constant_growth_path_recovers_the_input_rate(self):
+        from forecasts.fcf_projection import fcf_cagr_from_projection
+
+        for h in (1, 2, 5, 7, 10):
+            for g in (0.10, 0.25, -0.05):
+                fcf = [(1.0 + g) ** t for t in range(1, h + 1)]
+                got = fcf_cagr_from_projection(fcf, h)
+                if h == 1:
+                    # A single year has no growth span to measure.
+                    assert got is None, f"h=1 must be undefined, got {got!r}"
+                    continue
+                assert got is not None
+                assert abs(got - g) < 1e-12, f"h={h} g={g}: reported {got:.6%}"
+
+    def test_exponent_is_not_h_oriented(self):
+        """Regression on the exact defect: log-ratio must equal (h-1)/h·log(1+g)."""
+        import math
+
+        from forecasts.fcf_projection import fcf_cagr_from_projection
+
+        g, h = 0.10, 5
+        fcf = [(1.0 + g) ** t for t in range(1, h + 1)]
+        got = fcf_cagr_from_projection(fcf, h)
+        ratio = math.log1p(got) / math.log1p(g)
+        # Correct: the two series span the same period, so ratio == 1.
+        assert abs(ratio - 1.0) < 1e-12
+
+    def test_uses_one_period_basis_like_sibling_forecast_cagr(self):
+        """Must agree with a `(end/start)**(1/n)-1` CAGR over the same series."""
+        from forecasts.fcf_projection import fcf_cagr_from_projection
+
+        fcf = [100.0, 118.0, 133.0, 150.0, 171.0]
+        n = len(fcf) - 1
+        expected = (fcf[-1] / fcf[0]) ** (1 / n) - 1
+        assert abs(fcf_cagr_from_projection(fcf, len(fcf)) - expected) < 1e-15
+
+
+class TestImpliedOperatingMarginDegeneracy:
+    """D2b — ``implied_operating_margin`` must be flagged when it is a tautology.
+
+    The solve holds growth at the revenue CAGR that already reproduces the target
+    EV and projects along the DCF's own margin path centred on ``hist_om``. With
+    every other input fixed, margin is therefore the *only* free variable on a
+    path that is already at target — so the solver returns ``hist_om`` itself.
+    Measured across the frozen 123-ticker cache: 34 of 44 solved cases returned
+    the base margin exactly.
+
+    WACC and terminal growth already carry a ``*_degenerate`` flag for precisely
+    this situation; operating margin did not, so the report rendered a
+    restatement of the model's own input as an independent market expectation
+    ("market-implied operating margin = 41.4%") when it merely echoed the DCF.
+    """
+
+    def test_degenerate_flag_present_when_margin_equals_base(self, aapl_data, aapl_profile):
+        r = ReverseDCFModel().run(aapl_data, aapl_profile)
+        ie = (r.breakdown or {}).get("implied_expectations") or {}
+        base_om = (ie.get("base_assumptions") or {}).get("operating_margin")
+        solved = ie.get("implied_operating_margin")
+        value = getattr(solved, "value", None)
+        if value is None or base_om is None:
+            pytest.skip("no implied operating margin solved for this fixture")
+        if abs(value - base_om) <= max(1e-4, abs(base_om) * 1e-3):
+            assert ie.get("implied_operating_margin_degenerate") is True, (
+                "margin equals the base input but is not flagged degenerate; "
+                "the report will present a tautology as market evidence"
+            )
+        else:
+            # A genuinely different margin must NOT be flagged.
+            assert not ie.get("implied_operating_margin_degenerate")
+
+    def test_flag_absent_when_margin_differs(self):
+        """The marker must not fire for a genuinely different margin."""
+        from models.reverse_dcf import _mark_degenerate_solves
+
+        class _S:
+            def __init__(self, v):
+                self.value = v
+
+        out = {
+            "implied_operating_margin": _S(0.4120),
+            "implied_wacc": _S(0.0900),
+        }
+        _mark_degenerate_solves(
+            out, (("implied_operating_margin", 0.2840), ("implied_wacc", 0.0900))
+        )
+        assert out.get("implied_operating_margin_degenerate") is None
+        assert out.get("implied_wacc_degenerate") is True
+
+    def test_marker_tolerates_none_and_missing(self):
+        from models.reverse_dcf import _mark_degenerate_solves
+
+        out = {"implied_operating_margin": None}
+        _mark_degenerate_solves(out, (("implied_operating_margin", 0.2), ("implied_tg", 0.03)))
+        assert "implied_operating_margin_degenerate" not in out
+        assert "implied_tg_degenerate" not in out

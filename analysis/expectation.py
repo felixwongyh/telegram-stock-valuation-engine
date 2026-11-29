@@ -55,6 +55,7 @@ class ImpliedExpectations:
     # True when a solve returned its own base input, because the growth anchor
     # already reproduces the target EV. The value is real but tautological, so
     # the report must not present it as an independent market expectation.
+    implied_operating_margin_degenerate: Optional[bool] = None
     implied_wacc_degenerate: Optional[bool] = None
     implied_terminal_growth_degenerate: Optional[bool] = None
     # Terminal-value suppression (Session #18): True when the terminal FCF ≤ 0 and
@@ -158,6 +159,9 @@ class ExpectationAnalyzer:
             implied_wacc_status=_status("implied_wacc"),
             implied_terminal_growth=_val("implied_terminal_growth"),
             implied_terminal_growth_status=_status("implied_terminal_growth"),
+            implied_operating_margin_degenerate=bool(
+                ie.get("implied_operating_margin_degenerate")
+            ),
             implied_wacc_degenerate=bool(ie.get("implied_wacc_degenerate")),
             implied_terminal_growth_degenerate=bool(
                 ie.get("implied_terminal_growth_degenerate")

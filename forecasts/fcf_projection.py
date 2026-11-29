@@ -497,13 +497,27 @@ def equity_value_per_share(
 
 
 def fcf_cagr_from_projection(fcf_list: List[float], horizon: int) -> Optional[float]:
-    if not fcf_list or horizon < 1:
+    """CAGR across the projected FCF series (``fcf_by_year[0]`` → ``[-1]``).
+
+    The series holds one value per forecast year (years 1..horizon), so the span
+    between its first and last element is ``horizon - 1`` compounding periods —
+    not ``horizon``. Dividing by ``horizon`` understated the rate by the factor
+    ``(horizon-1)/horizon`` (a 10% path at a 5-year horizon read as 8.96%) and
+    put this figure on a different basis from ``ExpectationAnalyzer.forecast_cagr``
+    (TTM-anchored, exponent ``1/n``) that the report prints beside it. A single
+    year has no span to measure, so the CAGR is undefined there.
+
+    The span is taken from the series itself rather than from ``horizon``: the
+    two must agree, and the data that is actually measured is the list. The
+    ``horizon`` argument is retained for callers and used as the span guard.
+    """
+    if not fcf_list or horizon < 2 or len(fcf_list) < 2:
         return None
     start = fcf_list[0]
     end = fcf_list[-1]
     if start is None or end is None or start <= 0 or end <= 0:
         return None
-    return (end / start) ** (1 / horizon) - 1
+    return (end / start) ** (1 / (len(fcf_list) - 1)) - 1
 
 
 __all__ = [
