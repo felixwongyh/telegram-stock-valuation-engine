@@ -121,7 +121,24 @@ class ExpectationAnalyzer:
                 reverse_dcf_status="Not Applicable",
                 notes=reasons,
             )
-        result = r.calculate(data, profile)
+        # ``run`` is the gated entry point: it applies the share-basis gate to
+        # the per-share output. Calling ``calculate`` directly (as this method
+        # used to) skipped that gate, so a dual-class unit error still produced
+        # a confident "Solved" implied margin / WACC.
+        result = r.run(data, profile)
+        # The main solve can decline while the implied sub-solves still
+        # "converge" — they share the same corrupted target EV (price × shares).
+        # So consult the verdict itself, not just the demoted result status.
+        if result.is_share_basis_blocked or (
+            result.share_basis or {}
+        ).get("blocks_per_share"):
+            return ImpliedExpectations(
+                current_price=data.market.current_price,
+                reverse_dcf_status=result.status.value,
+                notes=list(result.notes) + [
+                    "股数口径不可用：每股估值与隐含解已撤下（share-basis gate）"
+                ],
+            )
         ie = result.breakdown.get("implied_expectations") or {}
 
         def _val(key: str) -> Optional[float]:

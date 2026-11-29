@@ -35,6 +35,11 @@ MODEL_NOT_APPLICABLE = "MODEL_NOT_APPLICABLE"  # correct decline, wrong model
 NON_CONVERGENT = "NON_CONVERGENT"            # root exists but bar not met
 MULTIPLE_ROOTS = "MULTIPLE_ROOTS"            # ambiguous, not a unique answer
 OUT_OF_BAND = "SOLVED_OUTSIDE_ECONOMIC_BAND"  # solved but economically absurd
+# The share-count basis cannot be shown to match the quoted price, so per-share
+# output is withheld. This is a *data-identity* block, not a math outcome: the
+# solver may have converged. It must never be folded into NO_SOLUTION (which
+# claims "no root in range") or DATA_ERROR (which claims the fetch failed).
+SHARE_BASIS_BLOCKED = "SHARE_BASIS_BLOCKED"
 
 _STATUS_MAP = {
     "Solved": SOLVED,
@@ -47,6 +52,7 @@ _STATUS_MAP = {
     "Multiple Roots In Range": MULTIPLE_ROOTS,
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,
+    "Share Basis Unverified": SHARE_BASIS_BLOCKED,
 }
 
 

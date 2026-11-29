@@ -24,6 +24,22 @@ from valuation.wacc import BETA_WINSOR_HI, BETA_WINSOR_LO, resolve_effective_bet
 
 log = get_logger("reporting.dashboard")
 
+# Reader-facing labels for solver statuses that are *not* a solved valuation.
+# Kept next to the render layer (not derived from the enum name) so a status can
+# never be shown as a math failure it is not. ``SHARE_BASIS_UNVERIFIED`` is a
+# data-identity block: the solver may have converged fine, but the share count
+# and the quoted price are not the same unit/class, so no per-share figure is
+# publishable. It must never be rendered as "no solution" / "empty interval".
+_MODEL_STATUS_LABELS: Dict[str, str] = {
+    SolverStatus.INSUFFICIENT_DATA.value: "不适用（数据不足）",
+    SolverStatus.NO_SOLUTION_IN_RANGE.value: "不可解（超出约束区间）",
+    SolverStatus.NON_MONOTONIC.value: "不可解（目标非单调）",
+    SolverStatus.MULTIPLE_ROOTS.value: "不可解（区间内多解）",
+    SolverStatus.FLAT_OBJECTIVE.value: "不可解（对该假设无敏感度）",
+    SolverStatus.INFEASIBLE.value: "不可解（约束假设互相冲突）",
+    SolverStatus.SHARE_BASIS_UNVERIFIED.value: "不适用（股数口径无法核实）",
+}
+
 # Reader-facing labels for the Reverse-DCF growth-band verdict. The verdict is
 # a *credibility* judgement layered on top of the solve, so each label states
 # both what happened and how much weight the number deserves.
@@ -300,6 +316,9 @@ class ValuationReportBuilder:
         dash.add_section("ml_prob", ValuationReportBuilder._ml_probability_section(profile))
         dcf_breakdown = ValuationReportBuilder._extract_dcf_breakdown(model_results)
         dash.add_section("market", ValuationReportBuilder._market_section(data, profile, dcf_breakdown))
+        basis_section = ValuationReportBuilder._share_basis_section(model_results, scenarios)
+        if basis_section:
+            dash.add_section("share_basis", basis_section)
         dash.add_section("valuation", ValuationReportBuilder._valuation_section(model_results, data))
         dash.add_section("scenarios", ValuationReportBuilder._scenario_section(scenarios, data))
         if operating_scenarios:
@@ -509,6 +528,32 @@ class ValuationReportBuilder:
         if ttm and ttm.eps and ttm.eps > 0 and m.current_price:
             trailing_pe = m.current_price / ttm.eps
 
+        # Fail-closed: if the share count and the quoted price are not the same
+        # unit/class, every figure derived from price × shares (market cap, EV,
+        # BVPS, P/E, P/B) is wrong by a constant factor. Withhold those rather
+        # than print a confident wrong number — but keep the figures that do NOT
+        # depend on the share basis (net debt, β, dividend yield), since hiding
+        # correct data is its own kind of error.
+        from data.share_class import blocking_reason
+
+        _basis = blocking_reason(data)
+        if _basis is not None:
+            withheld = "⚠️ 不予展示（股本口径与报价口径不一致）"
+            _eb = resolve_effective_beta(data, dcf_breakdown)
+            return "\n".join([
+                f"**当前价格:** {_fmt_share(m.current_price)}",
+                f"**市值:** {withheld}",
+                f"**企业价值:** {withheld}",
+                f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
+                f"| **净债务:** {_fmt_money(m.net_debt)}{contract.metric_note('NetDebt')}",
+                f"**每股账面价值:** {withheld}",
+                f"**贝塔系数:** {_fmt_num(_eb.beta, 2)}",
+                f"**滚动市盈率:** {withheld}",
+                f"**市净率 (P/B):** {withheld}",
+                f"**股息收益率:** {_fmt_pct(m.dividend_yield)}",
+                f"_依据：{_basis}_",
+            ])
+
         ev_line = f"**企业价值:** {_fmt_money(m.enterprise_value)}{contract.metric_note('EV')}"
         net_debt_line = (
             f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
@@ -644,7 +689,16 @@ class ValuationReportBuilder:
                 if name.startswith("DCF") and getattr(r, "breakdown", None):
                     dcf_breakdown = r.breakdown
             else:
-                lines.append(f"• **{name}:** {r.status.value}")
+                # A model whose share basis is unsound must not be labelled with
+                # a maths verdict: Reverse DCF says "No Solution In Range" only
+                # because the share count is wrong, and printing that would tell
+                # the reader the solve failed when the inputs did.
+                _verdict = getattr(r, "share_basis", None) or {}
+                if _verdict.get("blocks_per_share"):
+                    _label = _MODEL_STATUS_LABELS[SolverStatus.SHARE_BASIS_UNVERIFIED.value]
+                else:
+                    _label = _MODEL_STATUS_LABELS.get(r.status.value, r.status.value)
+                lines.append(f"• **{name}:** {_label}")
                 if r.notes:
                     for n in r.notes[:2]:
                         lines.append(f"    ‣ {n}")
@@ -749,11 +803,95 @@ class ValuationReportBuilder:
         return "\n".join(lines)
 
     @staticmethod
+    def _share_basis_section(
+        model_results: Dict[str, Any], scenarios: Dict[str, Any]
+    ) -> Optional[str]:
+        """Share-basis gate verdict, human-readable plus a machine-readable block.
+
+        Returns None when no consumer ran the gate, so a report for a
+        single-class issuer is not padded with an empty section. When the gate
+        *did* run, the verdict is emitted as JSON so an API/export/monitoring
+        job reads a stable schema instead of parsing Chinese prose.
+        """
+        import json
+
+        verdicts: Dict[str, Any] = {}
+        for name, r in (model_results or {}).items():
+            basis = getattr(r, "share_basis", None)
+            if basis:
+                verdicts[name] = basis
+        for sname, sv in (scenarios or {}).items():
+            basis = getattr(sv, "share_basis", None)
+            if basis and f"scenario:{sname}" not in verdicts:
+                verdicts[f"scenario:{sname}"] = basis
+        if not verdicts:
+            return None
+
+        blocking = {k: v for k, v in verdicts.items() if v.get("blocks_per_share")}
+        lines: List[str] = []
+        if blocking:
+            sample = next(iter(blocking.values()))
+            lines.append(
+                f"⚠️ **每股估值已撤下** — {sample.get('reason') or '股数口径无法核实'}"
+            )
+            lines.append(
+                f"   _原因代码：`{sample.get('reason_code')}`"
+                f"（置信度：{sample.get('confidence')}）_"
+            )
+            lines.append("")
+        else:
+            sample = next(iter(verdicts.values()))
+            lines.append(
+                f"✅ 股数口径与报价一致（`{sample.get('reason_code')}`）"
+            )
+        lines.append("")
+        lines.append("```json")
+        lines.append(json.dumps(
+            {
+                "share_basis_gate": {
+                    "blocks_per_share": bool(blocking),
+                    "reason_code": sample.get("reason_code"),
+                    "confidence": sample.get("confidence"),
+                    "price_share_class": sample.get("price_share_class"),
+                    "share_count_basis": sample.get("share_count_basis"),
+                    "conversion_ratio": sample.get("conversion_ratio"),
+                    "ratio_source": sample.get("ratio_source"),
+                    "signals": sample.get("signals"),
+                    "anomalies": sample.get("anomalies"),
+                    "evidence_sources": sample.get("evidence_sources"),
+                    "affected": sorted(blocking) if blocking else [],
+                }
+            },
+            ensure_ascii=False, indent=2,
+        ))
+        lines.append("```")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _scenario_blocked_notice(scenarios: Dict[str, Any]) -> Optional[str]:
+        """One line explaining that scenario per-share values were withheld.
+
+        Without this the reader sees three bare ``N/A`` rows and cannot tell a
+        data-identity block (share count vs quoted price in different units)
+        from a solver that simply found no value.
+        """
+        for sv in scenarios.values():
+            basis = getattr(sv, "share_basis", None)
+            if getattr(sv, "blocked", False) and basis:
+                return (
+                    f"_⚠️ 情景每股估值已撤下：{basis.get('reason') or '股数口径无法核实'}_"
+                )
+        return None
+
+    @staticmethod
     def _scenario_section(scenarios: Dict[str, Any], data: FinancialData) -> str:
         lines = []
         price = data.market.current_price
         order = ["Bear", "Base", "Bull"]
         translations = {"Bear": "熊市", "Base": "基本面", "Bull": "乐观情景"}
+        notice = ValuationReportBuilder._scenario_blocked_notice(scenarios)
+        if notice:
+            lines.append(notice)
         # Detect whether this is a financial-institution band (Ke label) —
         # in that case the original ``_run_financial_scenarios`` varies BOTH
         # Ke and ROE simultaneously, so the description must NOT say "仅变动
@@ -1242,6 +1380,12 @@ class ValuationReportBuilder:
                 return contract.note("sensitivity")
         if sm is None:
             return "N/A"
+        if getattr(sm, "blocked_reason", None):
+            return (
+                f"**敏感性矩阵: {sm.title}**\n\n"
+                f"_已撤下：{sm.blocked_reason}_\n"
+                "（矩阵每格都以股数除权益价值；股数口径未核实时不展示任何每股数字。）"
+            )
         lines = [f"**敏感性矩阵:** {sm.title}"]
         try:
             base_row = sm.base_row_idx
@@ -1385,6 +1529,11 @@ class ValuationReportBuilder:
                 excl_bits += f" · 股数不可比 {share_n}"
             if comp_n:
                 excl_bits += f" · 口径不可比 {comp_n}"
+            # A basis block is its own bucket: counting it as 失败 would report a
+            # data-identity problem as a maths failure.
+            basis_n = getattr(ag, "n_share_basis_blocked", 0) or 0
+            if basis_n:
+                excl_bits += f" · 股数口径不可用 {basis_n}"
             lines.append(
                 f"**模型分桶:** 适用 {ag.n_applicable}（不适用 {n_na}）· "
                 f"解算 {ag.n_solved} · 失败 {n_failed}{excl_bits} · 合计 {n_total}{disp_txt}"

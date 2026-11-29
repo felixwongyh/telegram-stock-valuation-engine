@@ -35,6 +35,10 @@ class SensitivityMatrix:
     values: List[List[Optional[float]]]
     base_row_idx: int = 0
     base_col_idx: int = 0
+    #: Set when the matrix was withheld because the share basis is unsound.
+    #: Every cell divides an equity value by ``shares_outstanding``, so a
+    #: dual-class unit error scales the whole grid by a constant factor.
+    blocked_reason: Optional[str] = None
 
     def _fmt_cell(self, v: Optional[float], is_base: bool = False) -> str:
         if v is None:
@@ -254,6 +258,25 @@ class SensitivityAnalyzer:
 
         return resolve_forecast_horizon(business_type_from_profile(profile))
 
+    def _blocked_matrix(self, data: FinancialData, title: str) -> Optional[SensitivityMatrix]:
+        """Return a withheld matrix when the share basis is unsound, else None.
+
+        Both matrices divide an equity value by ``shares_outstanding`` per cell,
+        so a dual-class unit error scales the entire grid. Withhold rather than
+        print a table of numbers that are wrong by a constant factor.
+        """
+        from models.base import share_basis_gate
+
+        assessment = share_basis_gate(data)
+        if not assessment.blocks_per_share:
+            return None
+        return SensitivityMatrix(
+            title=title,
+            rows=[], cols=[], row_label="WACC", col_label="Terminal g",
+            values=[],
+            blocked_reason=assessment.note(),
+        )
+
     def wacc_vs_terminal_growth(
         self,
         data: FinancialData,
@@ -265,6 +288,12 @@ class SensitivityAnalyzer:
     ) -> SensitivityMatrix:
         from forecasts.forecast import ForecastEngine
         from config import ScenarioType
+
+        blocked = self._blocked_matrix(
+            data, "WACC vs Terminal Growth — Value per Share ($) (centered on actual base)"
+        )
+        if blocked is not None:
+            return blocked
 
         horizon = self._resolve_horizon(profile)
 
@@ -391,6 +420,12 @@ class SensitivityAnalyzer:
     def growth_vs_margin(
         self, data: FinancialData, profile: Any
     ) -> SensitivityMatrix:
+        blocked = self._blocked_matrix(
+            data, "Revenue CAGR vs Op Margin — Value per Share ($)"
+        )
+        if blocked is not None:
+            return blocked
+
         steps = self.steps
         horizon = self._resolve_horizon(profile)
         grs = np.linspace(-0.10, 0.40, steps)

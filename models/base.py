@@ -135,14 +135,75 @@ class ValuationResult:
     # exclude this model on — absence of evidence is not a conflict).
     comparability: Dict[str, Any] = field(default_factory=dict)
 
+    #: Structured share-basis gate verdict (Phase 5). Populated when a gate
+    #: decision was made — including the *consistent* case, so a consumer can
+    #: show "basis verified" rather than inferring it from an absent note. None
+    #: means the gate was never consulted for this result.
+    share_basis: Optional[Dict[str, Any]] = None
+
     def is_success(self) -> bool:
         return self.status in (SolverStatus.SOLVED, SolverStatus.APPROXIMATE)
+
+    @property
+    def is_share_basis_blocked(self) -> bool:
+        """True when a per-share figure was withheld because the share basis is
+        unsound. Distinguishes a data-identity block from a math outcome."""
+        return self.status is SolverStatus.SHARE_BASIS_UNVERIFIED
 
     def summary(self) -> str:
         if not self.is_success():
             return f"{self.model_name}: {self.status.value} - {'; '.join(self.notes) if self.notes else 'N/A'}"
         pps = f"${self.value_per_share:,.2f}" if self.value_per_share is not None else "N/A"
         return f"{self.model_name}: {pps}/share ({self.status.value})"
+
+
+def share_basis_gate(data: Any, *, share_profile: Any = None):
+    """Return the :class:`BasisAssessment` for ``data`` (single gate logic).
+
+    This is the ONE place the share-basis decision is made. ``ValuationModel.run``
+    and every scenario entry point call it (directly or through
+    :func:`apply_share_basis_gate`), so there is never a second, divergent copy
+    of the blocking rule.
+
+    ``share_profile`` is an optional :class:`data.share_class.ShareClassProfile`
+    (NOT the business ``CompanyProfile``): it only carries already-known class
+    evidence. When omitted the profile is built from ``data``.
+    """
+    from data.share_class import assess_share_basis
+
+    return assess_share_basis(data, profile=share_profile)
+
+
+def apply_share_basis_gate(
+    data: Any, result: ValuationResult, *, share_profile: Any = None
+) -> ValuationResult:
+    """Fail-closed: withhold a per-share number when the share basis is unsound.
+
+    Every valuation path divides an equity value by ``shares_outstanding`` and
+    compares the quotient to ``current_price``. If the count and the price are in
+    different units or share classes (Berkshire's Class-A-equivalent count vs a
+    Class-B quote), the model still "converges" — to a number wrong by a constant
+    factor, reported as SOLVED. This gate demotes any such result to
+    ``SHARE_BASIS_UNVERIFIED`` (a data-identity block, *not* a math outcome) and
+    withholds the value entirely.
+
+    A result that produced no per-share figure is returned untouched: models that
+    legitimately decline are not relabelled, and the gate never upgrades a status.
+    The structured verdict is attached to ``result.share_basis`` either way, so a
+    consumer reads one machine-readable object instead of parsing a note.
+    """
+    assessment = share_basis_gate(data, share_profile=share_profile)
+    result.share_basis = assessment.describe()
+    if result.value_per_share is None:
+        return result
+    if not assessment.blocks_per_share:
+        return result
+    result.notes = list(result.notes or []) + [assessment.note()]
+    # A wrong per-share number must not survive as SOLVED *or* Approximate: both
+    # are "usable valuation" promises. Withhold the value entirely.
+    result.status = SolverStatus.SHARE_BASIS_UNVERIFIED
+    result.value_per_share = None
+    return result
 
 
 class ValuationModel(ABC):
@@ -164,7 +225,7 @@ class ValuationModel(ABC):
         ...
 
     def run(self, data: Any, profile: Any, **kwargs) -> ValuationResult:
-        """Full pipeline: check applicability, run, validate."""
+        """Full pipeline: check applicability, run, validate, gate per-share output."""
         ok, reasons = self.applicability_check(data, profile)
         if not ok:
             return ValuationResult(
@@ -174,6 +235,7 @@ class ValuationModel(ABC):
             )
         result = self.calculate(data, profile, **kwargs)
         result = self._validate(result)
+        result = apply_share_basis_gate(data, result)
         return result
 
     def _validate(self, result: ValuationResult) -> ValuationResult:

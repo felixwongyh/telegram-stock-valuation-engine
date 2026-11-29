@@ -30,6 +30,9 @@ longer inflated (applicable = solved + failed must hold exactly):
   * not_applicable  — INSUFFICIENT_DATA (e.g. P/E with ~0 earnings, FCF Yield
                       with negative FCF) — must NOT count as "failed"
   * failed          — attempted but no solution (NO_SOLUTION_IN_RANGE / INFEASIBLE)
+  * share_basis_blocked — the model ran, but its per-share figure was withheld
+                      because the share count and the quoted price are not the
+                      same unit/class. Not a maths failure, not "no data"
   * display_only    — solved but circular/derived (ReverseDCF = current price);
                       rendered for context, excluded from applicable/solved/failed
                       so it never masquerades as a failed model
@@ -278,9 +281,16 @@ class ModelAgreement:
     n_total: int = 0
     n_not_applicable: int = 0
     n_failed: int = 0
+    n_share_basis_blocked: int = 0
     n_display_only: int = 0
     not_applicable_models: List[Tuple[str, str]] = field(default_factory=list)
     failed_models: List[Tuple[str, str]] = field(default_factory=list)
+    #: Models whose per-share output was withheld because the share basis is
+    #: unsound. Neither "not applicable" nor "failed": the model ran and its
+    #: maths is fine — the *denominator* is untrustworthy. Kept out of the
+    #: applicable denominator and out of ``failed`` so the bucket accounting
+    #: does not report a data-identity block as a mathematical failure.
+    share_basis_blocked_models: List[Tuple[str, str]] = field(default_factory=list)
     display_only_models: List[str] = field(default_factory=list)
     coverage_ratio: float = 1.0
     quality_factor: float = 1.0
@@ -630,6 +640,7 @@ class ModelAgreementAnalyzer:
         approx_names: List[str] = []
         not_applicable: List[Tuple[str, str]] = []
         failed: List[Tuple[str, str]] = []
+        share_basis_blocked: List[Tuple[str, str]] = []
         display_only: List[str] = []
         weights: Dict[str, float] = {}
         downweighted: List[str] = []
@@ -638,6 +649,15 @@ class ModelAgreementAnalyzer:
 
         for name, r in results.items():
             value_per_share = r.value_per_share
+            # A blocked share basis is a data-identity verdict, not a math
+            # outcome. Check it before the status: a model can fail its own
+            # solve *because* the share count is wrong (Reverse DCF reports
+            # "No Solution In Range" here), and filing that under "failed"
+            # would tell the reader the maths broke when the inputs did.
+            _basis_verdict = getattr(r, "share_basis", None) or {}
+            _basis_blocked = bool(_basis_verdict.get("blocks_per_share")) or (
+                r.status == SolverStatus.SHARE_BASIS_UNVERIFIED
+            )
             if r.is_success() and value_per_share is not None:
                 values_all[name] = value_per_share
                 if name in _EXCLUDED_FROM_MEDIAN:
@@ -694,11 +714,15 @@ class ModelAgreementAnalyzer:
                 elif r.status == SolverStatus.INSUFFICIENT_DATA:
                     values_all[name] = None
                     not_applicable.append((name, reason))
+                elif _basis_blocked:
+                    values_all[name] = None
+                    share_basis_blocked.append((name, reason))
                 else:
                     values_all[name] = None
                     failed.append((name, reason))
 
         n_not_applicable = len(not_applicable)
+        n_share_basis_blocked = len(share_basis_blocked)
         n_display_only = len(display_only)
 
         # ---- P0-3: per-share denominator reconciliation ---------------------
@@ -790,7 +814,7 @@ class ModelAgreementAnalyzer:
         # applicable = solved + failed holds.
         n_applicable = max(
             0,
-            n_total - n_not_applicable - n_display_only
+            n_total - n_not_applicable - n_display_only - n_share_basis_blocked
             - len(_incomp_names) - len(_comp_names),
         )
 
@@ -858,9 +882,11 @@ class ModelAgreementAnalyzer:
             n_total=n_total,
             n_not_applicable=n_not_applicable,
             n_failed=len(failed),
+            n_share_basis_blocked=n_share_basis_blocked,
             n_display_only=n_display_only,
             not_applicable_models=not_applicable,
             failed_models=failed,
+            share_basis_blocked_models=share_basis_blocked,
             display_only_models=display_only,
             model_weights=dict(weights),
             downweighted_models=downweighted,
@@ -1025,6 +1051,12 @@ class ModelAgreementAnalyzer:
         if failed:
             items = ", ".join(f"{name}（{reason}）" for name, reason in failed)
             ma.notes.append(f"失败模型 {len(failed)} 个: {items}")
+        if share_basis_blocked:
+            items = ", ".join(f"{name}" for name, _ in share_basis_blocked)
+            ma.notes.append(
+                f"股数口径不可用、已撤下每股结果 {n_share_basis_blocked} 个"
+                f"（不计入失败，也不计入分母）: {items}"
+            )
         if n_display_only:
             ma.notes.append(
                 f"仅展示模型 {n_display_only} 个（不计入适用/解算统计）: "

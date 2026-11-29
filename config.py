@@ -745,6 +745,13 @@ class SolverStatus(str, Enum):
     NO_SOLUTION_IN_RANGE = "No Solution In Range"
     INSUFFICIENT_DATA = "Insufficient Data"
     INFEASIBLE = "Infeasible Assumptions"
+    # The share-count basis cannot be shown to match the quoted price (or is
+    # known to differ): a per-share figure is withheld. This is a *data-identity*
+    # block, not a math result — the solver may well have converged. Kept
+    # separate from INFEASIBLE so no consumer can report it as "no root in
+    # range" (benchmark), "constraint interval empty" (dashboard) or a fetch
+    # failure (INSUFFICIENT_DATA).
+    SHARE_BASIS_UNVERIFIED = "Share Basis Unverified"
     # ---- Phase 2 diagnostics (Session #18): constraint-based implied solver ----
     NON_MONOTONIC = "Non-Monotonic Objective"
     MULTIPLE_ROOTS = "Multiple Roots In Range"
@@ -870,6 +877,7 @@ REPORT_SECTION_TITLES: Dict[str, str] = {
     "provenance": "⚠️ 数据溯源",
     "business": "🏢 业务",
     "market": "📊 市场",
+    "share_basis": "🧾 股数口径核查（Share Basis Gate）",
     "valuation": "💰 基本面估值",
     "scenarios": "🎭 折现率情景（Discount Rate Scenarios）",
     "operating_scenarios": "🏭 经营性情景（Operating Scenarios）",

@@ -224,6 +224,19 @@ def _scenario_summary(scenarios: Dict[str, Any], price: Optional[float]) -> tupl
     sv = getattr(base, "value_per_share", None) if base else None
     uv = getattr(bull, "value_per_share", None) if bull else None
     if bv is None or sv is None or uv is None:
+        # Distinguish "withheld because the share basis is unsound" from "the
+        # solver produced nothing". Otherwise a gated BRK-B reads as a data gap
+        # while the real cause is a known unit/class mismatch.
+        blocked = [s for s in scenarios.values() if getattr(s, "blocked", False)]
+        if blocked:
+            basis = getattr(blocked[0], "share_basis", None) or {}
+            code = basis.get("reason_code")
+            why = {
+                "confirmed_mismatch": "股数与报价不属于同一类别/单位，已确认不一致",
+                "multi_class_unverified": "多类别股份，股数口径无法核实",
+                "unit_anomaly_unconfirmed": "隐含倍数异常，股数口径无法核实",
+            }.get(code, "股数口径无法核实")
+            return ("情景估值已撤下（股数口径不可用）", f"情景每股估值已撤下：{why}。")
         return ("情景数据不足", "")
     bits = []
     if price and price > 0:

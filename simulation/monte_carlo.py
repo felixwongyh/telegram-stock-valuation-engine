@@ -292,6 +292,20 @@ class MonteCarloSimulator:
                 notes=["Insufficient TTM data for Monte Carlo"],
             )
 
+        # Fail-closed on an unsound share basis: the simulation divides equity by
+        # ``ttm.shares_outstanding`` and reports per-share percentiles, so a
+        # unit/class mismatch would publish a wrong distribution with no status
+        # field to demote. Withhold the simulation entirely instead.
+        from data.share_class import blocking_reason
+
+        _basis = blocking_reason(data)
+        if _basis is not None:
+            return MonteCarloResult(
+                n_simulations=0, values=[],
+                percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
+                notes=[_basis],
+            )
+
         run_mode = (mode or getattr(self.cfg, "mode", None) or MODE_BASE_CASE).lower()
         if run_mode not in (MODE_BASE_CASE, MODE_HISTORICAL):
             run_mode = MODE_BASE_CASE
@@ -711,6 +725,19 @@ class MonteCarloSimulator:
             BankRIMModel,
             _book_equity_per_share,
         )
+
+        # Same fail-closed basis check as ``run``: the bank path divides book
+        # equity by a share count and reports per-share percentiles.
+        from data.share_class import blocking_reason
+
+        _basis = blocking_reason(data)
+        if _basis is not None:
+            return MonteCarloResult(
+                n_simulations=0, values=[],
+                percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
+                notes=[_basis],
+                is_bank=True,
+            )
 
         ttm = data.ttm
         price = data.market.current_price

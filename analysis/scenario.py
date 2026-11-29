@@ -39,6 +39,16 @@ class ScenarioValuation:
     # family that moves revenue growth / operating margin / CapEx / FCF.
     scenario_kind: str = "discount_rate"
     drivers: Dict[str, Any] = field(default_factory=dict)
+    #: True when a per-share figure was withheld because the share basis is
+    #: unsound. Such a scenario must be excluded from any band / monotonicity /
+    #: "price vs scenarios" statement — it carries no usable valuation.
+    blocked: bool = False
+    #: Structured share-basis verdict (Phase 5), so a report can say WHY.
+    share_basis: Optional[Dict[str, Any]] = None
+
+    @property
+    def is_usable(self) -> bool:
+        return self.value_per_share is not None and not self.blocked
 
 
 class ScenarioAnalyzer:
@@ -87,20 +97,44 @@ class ScenarioAnalyzer:
             business_type=business_type_from_profile(profile),
         )
 
+    def _gate_results(
+        self, data: FinancialData, results: Dict[str, ScenarioValuation],
+    ) -> Dict[str, ScenarioValuation]:
+        """Apply the ONE share-basis gate to every scenario before it leaves here.
+
+        Scenario values are computed by calling model methods directly (to vary
+        WACC / β / ROE per scenario), which bypasses ``ValuationModel.run``. Without
+        this, BRK-B emits ~$495k–$562k per share straight into the report. The
+        gate is the same implementation ``run`` uses — never a second copy.
+        """
+        from models.base import share_basis_gate
+
+        assessment = share_basis_gate(data)
+        verdict = assessment.describe()
+        for sv in results.values():
+            sv.share_basis = verdict
+            if sv.value_per_share is not None and assessment.blocks_per_share:
+                sv.notes = list(sv.notes or []) + [assessment.note()]
+                sv.value_per_share = None
+                sv.blocked = True
+        return results
+
     def run_all(self, data: FinancialData, profile: Any) -> Dict[str, ScenarioValuation]:
         # The discount caliber is an ENGINE output (CaliberContract), not a
         # render-time guess. When the engine declares a cost-of-equity caliber
         # (banks / insurers) the DCF path is a forbidden caliber here.
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
-            return self._run_financial_scenarios(data, profile, contract)
+            return self._gate_results(
+                data, self._run_financial_scenarios(data, profile, contract)
+            )
         horizon = self._resolve_horizon(profile)
         forecast = self._forecast_engine(profile, horizon)
         self.forecast = forecast
         results: Dict[str, ScenarioValuation] = {}
         for s in ScenarioType:
             results[s.value] = self._run_one(data, profile, s, horizon)
-        return results
+        return self._gate_results(data, results)
 
     def _run_financial_scenarios(
         self, data: FinancialData, profile: Any,
@@ -284,10 +318,12 @@ class ScenarioAnalyzer:
         """
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
-            return self._run_bank_ke_sensitivity(data, profile, contract)
+            return self._gate_results(
+                data, self._run_bank_ke_sensitivity(data, profile, contract)
+            )
         # Non-financial: discount-rate scenarios ARE the cost-of-equity
         # sensitivity (WACC is the blended cost of capital). Return them with
-        # the correct scenario_kind label.
+        # the correct scenario_kind label. ``run_all`` already applied the gate.
         results = self.run_all(data, profile)
         for sv in results.values():
             sv.scenario_kind = "cost_of_equity"
@@ -376,8 +412,10 @@ class ScenarioAnalyzer:
         """
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
-            return self._run_bank_roe_sensitivity(data, profile, contract)
-        return self.run_operating(data, profile)
+            return self._gate_results(
+                data, self._run_bank_roe_sensitivity(data, profile, contract)
+            )
+        return self._gate_results(data, self.run_operating(data, profile))
 
     def _run_bank_roe_sensitivity(
         self, data: FinancialData, profile: Any,
@@ -478,7 +516,7 @@ class ScenarioAnalyzer:
             results = self._run_financial_scenarios(data, profile, contract)
             for sv in results.values():
                 sv.scenario_kind = "combined"
-            return results
+            return self._gate_results(data, results)
         # Non-financials: combined scenario is conceptually the intersection
         # of the two single-variable families. We do not fabricate a hybrid
         # DCF path; the report shows this as N/A.
@@ -738,7 +776,10 @@ class ScenarioAnalyzer:
                     "operating_margin_delta": margin_mult - 1.0,
                 },
             )
-        return out
+        # ``run_operating`` is a public entry point (the Telegram pipeline calls
+        # it directly), so it must gate its own output — it cannot rely on
+        # ``run_operating_sensitivity`` having wrapped it.
+        return self._gate_results(data, out)
 
 
 __all__ = ["ScenarioAnalyzer", "ScenarioValuation"]
