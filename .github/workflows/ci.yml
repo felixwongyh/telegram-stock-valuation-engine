@@ -1,0 +1,69 @@
+name: ci
+
+# Hermetic test run. The job proves the suite passes on a pristine checkout with
+# no developer cache, no network, and no uncommitted files - the conditions that
+# the BANK-P0 audit found were silently unmet.
+#
+# Order matters: the fixture integrity check runs before any test so a corrupt
+# or missing fixture fails immediately and unmistakably, rather than surfacing
+# later as a confusing assertion error.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout (pristine, no LFS, no submodules)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci.txt
+
+      - name: Assert the checkout carries no developer cache
+        run: |
+          if [ -e .cache ]; then
+            echo "::error::.cache must not exist on a pristine checkout"
+            ls -la .cache
+            exit 1
+          fi
+          echo "no .cache present, as expected"
+
+      - name: Bootstrap fixtures from version control
+        run: python scripts/seed_test_fixtures.py
+
+      - name: Verify fixture integrity against MANIFEST.json
+        run: python scripts/seed_test_fixtures.py --check
+
+      - name: BANK-P0 and status matrix (explicit order A)
+        run: |
+          python -m pytest tests/test_bank_operating_income_p0.py \
+                           tests/test_status_matrix.py -q
+
+      - name: BANK-P0 and status matrix (explicit order B)
+        run: |
+          python -m pytest tests/test_status_matrix.py \
+                           tests/test_bank_operating_income_p0.py -q
+
+      - name: Full suite
+        run: python -m pytest tests/ -q

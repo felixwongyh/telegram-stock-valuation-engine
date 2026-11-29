@@ -1,0 +1,263 @@
+{
+  "snapshot_id": "20261123",
+  "description": "Frozen test fixtures for the recorded 20261123 benchmark snapshot. Consumed by the BANK-P0, status-matrix, provenance, determinism and snapshot-freeze suites.",
+  "total_files": 51,
+  "total_bytes": 1241577,
+  "files": [
+    {
+      "path": "yahoo_finance/AMT_20261123.json",
+      "sha256": "5ffcf0592de71555d9d322339779ab1bc39bde16fe9aac9f1cc7975cfa9b20af",
+      "bytes": 24763
+    },
+    {
+      "path": "yahoo_finance/AMZN_20261123.json",
+      "sha256": "e51db594527f4a2dc80562f4639b0956f303850050207aabf5ecefb90959f433",
+      "bytes": 24827
+    },
+    {
+      "path": "yahoo_finance/AVGO_20261123.json",
+      "sha256": "4ddf122257ae233b942c4bc92d944350808e06e41c0b9e93a9d96b5cb22a4a82",
+      "bytes": 26127
+    },
+    {
+      "path": "yahoo_finance/BAC_20261123.json",
+      "sha256": "d28e7588f001ddc664a094244599ee8802b99bf81ca009dbfb5640ceb7b6d0e7",
+      "bytes": 26626
+    },
+    {
+      "path": "yahoo_finance/BA_20261123.json",
+      "sha256": "8be127b0dc7ea85446601f570750c2e5cfdde142e431d89d18b2e8229baf199c",
+      "bytes": 26804
+    },
+    {
+      "path": "yahoo_finance/BKNG_20261123.json",
+      "sha256": "96e9d873e41d607fc206fec541c8e0b72bb5a4de751b32cf72b34666af2dd911",
+      "bytes": 23818
+    },
+    {
+      "path": "yahoo_finance/BRK-B_20261123.json",
+      "sha256": "7f5da8477cad3fb31ffe568833d3cc5db787ec39d7c188172bf6f1e36859c051",
+      "bytes": 24481
+    },
+    {
+      "path": "yahoo_finance/CAT_20261123.json",
+      "sha256": "f376808dc532a2e85824546710e18e985fc0a37bc0d255d4a8d738c789e55a35",
+      "bytes": 25459
+    },
+    {
+      "path": "yahoo_finance/CB_20261123.json",
+      "sha256": "19492cd2dffe6b19b323040098b993ed8cd6ffef6494f23343ec2bbbb165bbc0",
+      "bytes": 23173
+    },
+    {
+      "path": "yahoo_finance/CEG_20261123.json",
+      "sha256": "57a300c4fec6ccaf94915e54768f98a070123798b715d0a43f914c92576afe2b",
+      "bytes": 19786
+    },
+    {
+      "path": "yahoo_finance/COP_20261123.json",
+      "sha256": "40e18fc4e51d72523d8f4443acc8ebcf33b55ddef8a8a3749a68812a11c763db",
+      "bytes": 25936
+    },
+    {
+      "path": "yahoo_finance/COST_20261123.json",
+      "sha256": "fb21ed5dced69820194cf9d6059cb9a7a3d8f668a1bf388a8b60d5400ec50684",
+      "bytes": 26723
+    },
+    {
+      "path": "yahoo_finance/CRM_20261123.json",
+      "sha256": "c1e09ab41cf1d4ee74c7705ae37fe561a2fe2f8fc9cd7467754ea35178511b11",
+      "bytes": 23565
+    },
+    {
+      "path": "yahoo_finance/CVX_20261123.json",
+      "sha256": "57f3fb37cd8f466435b733d5e620092cee629feb6d7b069e3b169b24a32d3033",
+      "bytes": 25720
+    },
+    {
+      "path": "yahoo_finance/DUK_20261123.json",
+      "sha256": "28fa72238ad8267904509f5b54fb0ab003460c455198cfddbc3cdf7a744df205",
+      "bytes": 24522
+    },
+    {
+      "path": "yahoo_finance/FCX_20261123.json",
+      "sha256": "6bcc902952e1d067fe774b5a7d8083751a642940d500440eed275298af746ce4",
+      "bytes": 24935
+    },
+    {
+      "path": "yahoo_finance/GE_20261123.json",
+      "sha256": "90c51c0be5e34f79fe93ed94331317a8a6ea3f5400383f0906512b93d9919f45",
+      "bytes": 26462
+    },
+    {
+      "path": "yahoo_finance/GOOGL_20261123.json",
+      "sha256": "daeda2abab028799cce3de6bedad904572f4b6a3011d93ae18f46d4455e9a91b",
+      "bytes": 27722
+    },
+    {
+      "path": "yahoo_finance/GS_20261123.json",
+      "sha256": "e9da984446399574cd52df28d97ac02bef46ef7e749c76dee2768dcf3b0ef340",
+      "bytes": 25707
+    },
+    {
+      "path": "yahoo_finance/ISRG_20261123.json",
+      "sha256": "35940ae91eb5936ff639818128d7b7517e6127bef97d03cb70cde02673334b9b",
+      "bytes": 24237
+    },
+    {
+      "path": "yahoo_finance/JNJ_20261123.json",
+      "sha256": "66db86af69665097c7cf8290a89cc3fa4cb94e9c39a5db2b2a40aae790857648",
+      "bytes": 24100
+    },
+    {
+      "path": "yahoo_finance/JPM_20261123.json",
+      "sha256": "befd362420b61553d5e0a450a48e94353fbe5890309da1b47ec387df8348a028",
+      "bytes": 26405
+    },
+    {
+      "path": "yahoo_finance/KO_20261123.json",
+      "sha256": "a73712804bbcd6707f3ee8e05c62709f9cb9ad24aa6d037de44bad30dce5a565",
+      "bytes": 24251
+    },
+    {
+      "path": "yahoo_finance/LIN_20261123.json",
+      "sha256": "5f4bd9d1e79e336c8d3c2b748ace58bec5d2c992370bd40b396cb149a4016094",
+      "bytes": 25259
+    },
+    {
+      "path": "yahoo_finance/LLY_20261123.json",
+      "sha256": "a6deacb30424084fcc0cad3877258fc6960fa35b7691c28ee82817374e682c25",
+      "bytes": 25051
+    },
+    {
+      "path": "yahoo_finance/MCD_20261123.json",
+      "sha256": "f5968699a164a1d33a9f9ae3fc4093229c696f9e89d820a4e3c46b8d6add4f1f",
+      "bytes": 24731
+    },
+    {
+      "path": "yahoo_finance/META_20261123.json",
+      "sha256": "79d9b4e6852615070a2a2921e74d7aeeafa25fd85a61837a99d3ac0ae27f2697",
+      "bytes": 24875
+    },
+    {
+      "path": "yahoo_finance/MRNA_20261123.json",
+      "sha256": "eb030acaddfcdd955ec1abf727689d9ff429c24c8784905cc55bc860a3ad0ec7",
+      "bytes": 23241
+    },
+    {
+      "path": "yahoo_finance/MSFT_20261123.json",
+      "sha256": "e0f013894e602b1174951b7b54f2927e88d74b3a4054ff210c5752caee4466e2",
+      "bytes": 30776
+    },
+    {
+      "path": "yahoo_finance/NEE_20261123.json",
+      "sha256": "a061351d92bd322e4df843c72e17c5d50da595f59424c6bd196a6d8c4fb6c961",
+      "bytes": 24011
+    },
+    {
+      "path": "yahoo_finance/NFLX_20261123.json",
+      "sha256": "05ea210940513d1abcd71a84e6c8ee39367b1abc65eb8d8bc28f0e15ae201bb8",
+      "bytes": 24675
+    },
+    {
+      "path": "yahoo_finance/NKE_20261123.json",
+      "sha256": "8be716a025562962da327c783fe56935528fa0ab92c22fd881d3f8959e678b3f",
+      "bytes": 24000
+    },
+    {
+      "path": "yahoo_finance/NUE_20261123.json",
+      "sha256": "68868ce6a1e275ed3b8f8dcb132ec9ff62cd75e191806046ad4915c2fef05452",
+      "bytes": 24584
+    },
+    {
+      "path": "yahoo_finance/NVDA_20261123.json",
+      "sha256": "d8eb6404973333c440893b0c7f1497d0a71d0c7dd120af0c3e42a3ba05299d72",
+      "bytes": 26346
+    },
+    {
+      "path": "yahoo_finance/ORCL_20261123.json",
+      "sha256": "3568a5cf87cdedd13d165980f40877db39b087859441c7bbf38735c7adb4cd9d",
+      "bytes": 26966
+    },
+    {
+      "path": "yahoo_finance/O_20261123.json",
+      "sha256": "08cae76f696fd436c65d25e8c26874dffb2ac755e6dff3d2a1f95c617c412698",
+      "bytes": 23310
+    },
+    {
+      "path": "yahoo_finance/PFE_20261123.json",
+      "sha256": "f2433147616d2ee4cec9b544590020dc05c4f15b10504e707218f3608fafdcde",
+      "bytes": 24678
+    },
+    {
+      "path": "yahoo_finance/PG_20261123.json",
+      "sha256": "908ded35284b0962f12d4b7c1f8e0d47f6fa7582f275d9a2ce4c5364efad2160",
+      "bytes": 25413
+    },
+    {
+      "path": "yahoo_finance/PLD_20261123.json",
+      "sha256": "bc29f8b7db255fd46f56aab593fd8ccc3a2bf0a4eadce41026d1f4245e1c38c2",
+      "bytes": 24042
+    },
+    {
+      "path": "yahoo_finance/SLB_20261123.json",
+      "sha256": "2cc9b4d07fb65deb6cd807ba3f1016ba306a5436812a05064269e503d8cd191b",
+      "bytes": 25152
+    },
+    {
+      "path": "yahoo_finance/SO_20261123.json",
+      "sha256": "df367f49730a85d511d56e20741f8c10e5667933df0b6ae443efa2d80d558192",
+      "bytes": 25442
+    },
+    {
+      "path": "yahoo_finance/TSLA_20261123.json",
+      "sha256": "dd0990d494926f012066685f33f0e6db9b7904a56f4ed1699dcb053ac03ca871",
+      "bytes": 26435
+    },
+    {
+      "path": "yahoo_finance/UNP_20261123.json",
+      "sha256": "dd9396a7d45668cc0641d2a2dc9eff4582b161b7dd69a961167e52336b55a897",
+      "bytes": 24436
+    },
+    {
+      "path": "yahoo_finance/UPS_20261123.json",
+      "sha256": "d8df6777ee9a653ae9855b1d4bf1d20e15a6cab729069064891b57b3d3715652",
+      "bytes": 25173
+    },
+    {
+      "path": "yahoo_finance/VICI_20261123.json",
+      "sha256": "2bc952aabd31e997d84e7341eaab82c83fadbbeaf5723a295cba25ed39a5f595",
+      "bytes": 22188
+    },
+    {
+      "path": "yahoo_finance/VZ_20261123.json",
+      "sha256": "d6cb78807a09213d9030213f05849769f77dc7d21133c591c313da335c539668",
+      "bytes": 25094
+    },
+    {
+      "path": "yahoo_finance/V_20261123.json",
+      "sha256": "f5336353d161f813c6593c3addaf28923bdc9dd6ac94462a13459bef505663bb",
+      "bytes": 27241
+    },
+    {
+      "path": "yahoo_finance/WMT_20261123.json",
+      "sha256": "302a50bd2c6a1a298e8afe4a9f889dbb82550d2e8beb378f16943785e0ec3e5d",
+      "bytes": 25012
+    },
+    {
+      "path": "yahoo_finance/XOM_20261123.json",
+      "sha256": "507e9067c7d0c4d0cd57e1de866994f470a09d8475db7601c26119f324c05387",
+      "bytes": 24834
+    },
+    {
+      "path": "yahoo_finance/^TNX_20261123.json",
+      "sha256": "5594a8564edc51606f89298c5b7a8767dc4624ac029ca19a85118c433283d983",
+      "bytes": 12225
+    },
+    {
+      "path": "treasury_yield/treasury_yield_20261123.json",
+      "sha256": "2324aea118d15c20c0b9f9abbb37177a8af03b54ed4dd0b1e4bb494ad4e35108",
+      "bytes": 238
+    }
+  ]
+}

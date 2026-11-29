@@ -1,0 +1,25 @@
+# Pinned dependency set for CI.
+#
+# requirements.txt uses range constraints so developers can move forward; CI
+# must not drift between runs, so the exact versions the suite is known to pass
+# with are pinned here. Regenerate deliberately, not automatically:
+#
+#     .venv/bin/pip freeze | grep -E '^(numpy|scipy|pandas|yfinance|
+#         python-telegram-bot|python-dotenv|pytest|pytest-asyncio|httpx|
+#         aiohttp|pyright)=='
+#
+# Transitive dependencies are left unpinned on purpose: pinning the full graph
+# would need a hash-locked file that this repository does not maintain, and a
+# half-pinned graph is more misleading than an explicitly top-level-pinned one.
+
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.1
+yfinance==1.8.0
+python-telegram-bot==22.8
+python-dotenv==1.2.4
+pytest==9.2.0
+pytest-asyncio==1.5.0
+httpx==0.28.1
+aiohttp==3.14.5
+pyright==1.1.414

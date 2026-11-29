@@ -1,0 +1,9 @@
+{
+  "source": "Yahoo Finance ^TNX last price (fallback for 10Y only)",
+  "as_of_date": "2026-11-23",
+  "downloaded_at_utc": "2026-11-23T10:48:16.130261",
+  "rates": {
+    "10 Yr": 0.04912
+  },
+  "_source_pipeline": "Yahoo ^TNX fallback"
+}
