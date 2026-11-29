@@ -16,6 +16,16 @@ log = get_logger("analysis.expectation")
 @dataclass
 class ImpliedExpectations:
     implied_fcf_cagr: Optional[float] = None
+    # Same rate as ``implied_fcf_cagr`` (year 1 → year N), named explicitly so a
+    # reader cannot mistake its anchor. Kept separate rather than renaming the
+    # legacy field, which existing consumers read.
+    implied_fcf_cagr_y1_to_yn: Optional[float] = None
+    # TTM → year N. This is the rate comparable with ``historical_fcf_cagr`` and
+    # ``base_forecast_fcf_cagr`` (both TTM-anchored), so the report leads with it.
+    implied_fcf_cagr_ttm_to_yn: Optional[float] = None
+    # ``{"y1_to_yn": {...}, "ttm_to_yn": {...}}`` — start/end labels, values and
+    # the actual year span, so the report can print what each rate measures.
+    implied_fcf_cagr_anchors: Optional[Dict[str, Any]] = None
     implied_revenue_cagr: Optional[float] = None
     implied_revenue_cagr_source: Optional[str] = None
     # Structured bound (Session #31): when the market price sits outside what the
@@ -62,6 +72,9 @@ class ImpliedExpectations:
     # the terminal value was suppressed, so every implied value is only supported
     # by explicit-period cash flows (needs a turnaround assumption).
     terminal_fcf_negative: Optional[bool] = None
+    # Terminal-value overstatement: ``WACC <= g`` floored the Gordon denominator,
+    # so the TV is optimistic. Separate from suppression — the value exists.
+    terminal_value_inflated: Optional[bool] = None
     implied_constraint_notes: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
 
@@ -85,6 +98,10 @@ class ExpectationGap:
     # the implied section tell the same story about the same number.
     growth_band_verdict: Optional[str] = None
     implied_fcf_cagr: Optional[float] = None
+    # TTM-anchored counterpart, so the gap section can compare like with like
+    # against ``historical_fcf_cagr`` / ``base_forecast_fcf_cagr``.
+    implied_fcf_cagr_ttm_to_yn: Optional[float] = None
+    implied_fcf_cagr_anchors: Optional[Dict[str, Any]] = None
     revenue_gap_vs_history: Optional[float] = None
     fcf_gap_vs_history: Optional[float] = None
     notes: List[str] = field(default_factory=list)
@@ -132,6 +149,12 @@ class ExpectationAnalyzer:
         tv_suppressed = result.breakdown.get("terminal_fcf_negative")
         if tv_suppressed is None:
             tv_suppressed = ie.get("terminal_fcf_negative")
+        tv_inflated = result.breakdown.get("terminal_value_inflated")
+        if tv_inflated:
+            constraint_notes.append(
+                "⚠️ 终值被高估（WACC ≤ 终值增长率）：Gordon 分母已采用一致下限，"
+                "终值及由此得到的估值偏乐观，须谨慎解读"
+            )
         if tv_suppressed:
             constraint_notes.append(
                 "⚠️ 终期 FCF ≤ 0，终值已抑制（Terminal Value Suppressed — Turnaround "
@@ -140,6 +163,13 @@ class ExpectationAnalyzer:
 
         return ImpliedExpectations(
             implied_fcf_cagr=result.breakdown.get("implied_fcf_cagr"),
+            implied_fcf_cagr_y1_to_yn=result.breakdown.get(
+                "implied_fcf_cagr_y1_to_yn"
+            ),
+            implied_fcf_cagr_ttm_to_yn=result.breakdown.get(
+                "implied_fcf_cagr_ttm_to_yn"
+            ),
+            implied_fcf_cagr_anchors=result.breakdown.get("implied_fcf_cagr_anchors"),
             implied_revenue_cagr=result.breakdown.get("implied_revenue_cagr"),
             implied_revenue_cagr_source=result.breakdown.get("implied_revenue_cagr_source"),
             implied_revenue_cagr_bound=result.breakdown.get("implied_revenue_cagr_bound"),
@@ -167,6 +197,7 @@ class ExpectationAnalyzer:
                 ie.get("implied_terminal_growth_degenerate")
             ),
             terminal_fcf_negative=bool(tv_suppressed) if tv_suppressed is not None else None,
+            terminal_value_inflated=bool(tv_inflated) if tv_inflated is not None else None,
             implied_constraint_notes=constraint_notes,
             notes=result.notes,
         )
@@ -249,17 +280,36 @@ class ExpectationAnalyzer:
             implied_revenue_cagr_is_bound=implied.implied_base_cagr_is_bound,
             growth_band_verdict=implied.growth_band_verdict,
             implied_fcf_cagr=implied.implied_fcf_cagr,
+            implied_fcf_cagr_ttm_to_yn=implied.implied_fcf_cagr_ttm_to_yn,
+            implied_fcf_cagr_anchors=implied.implied_fcf_cagr_anchors,
         )
         if implied.implied_revenue_cagr is not None and hist_rev is not None:
             gap.revenue_gap_vs_history = implied.implied_revenue_cagr - hist_rev
-        if implied.implied_fcf_cagr is not None and hist_fcf is not None:
-            gap.fcf_gap_vs_history = implied.implied_fcf_cagr - hist_fcf
+        # Compare TTM-anchored with TTM-anchored. ``hist_fcf`` starts at the
+        # oldest annual report and runs to the latest, so subtracting a
+        # year-1-anchored rate would charge the difference in anchors to "the
+        # market expects more growth". Falls back to the legacy figure only when
+        # the TTM anchor is unavailable, so the gap is never silently dropped.
+        _cmp_fcf = (
+            implied.implied_fcf_cagr_ttm_to_yn
+            if implied.implied_fcf_cagr_ttm_to_yn is not None
+            else implied.implied_fcf_cagr
+        )
+        if _cmp_fcf is not None and hist_fcf is not None:
+            gap.fcf_gap_vs_history = _cmp_fcf - hist_fcf
 
         notes: List[str] = []
-        if implied.implied_fcf_cagr is not None:
-            if implied.implied_fcf_cagr > 0.25:
+        # Judge the same rate the section prints as primary, otherwise the ">25%"
+        # warning can contradict the number directly above it.
+        _note_fcf = (
+            implied.implied_fcf_cagr_ttm_to_yn
+            if implied.implied_fcf_cagr_ttm_to_yn is not None
+            else implied.implied_fcf_cagr
+        )
+        if _note_fcf is not None:
+            if _note_fcf > 0.25:
                 notes.append("Market pricing in very high FCF CAGR (>25%); may be hard to achieve")
-            elif implied.implied_fcf_cagr < 0:
+            elif _note_fcf < 0:
                 notes.append("Market pricing in declining FCF; distressed scenario implied")
         gap.notes = notes
         return implied, gap

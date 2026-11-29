@@ -109,6 +109,65 @@ def _fmt_pct_or_reason(v: Optional[float], reason: str, decimals: int = 1) -> st
     return _fmt_pct(v, decimals)
 
 
+def _fcf_cagr_line(implied: Any) -> str:
+    """Render the implied FCF CAGR with its anchor and real year span.
+
+    Two rates exist and they are not interchangeable: year 1 → year N starts one
+    growth step beyond TTM, so it sits below the TTM-anchored rate on any rising
+    path. The TTM figure leads because it is the only one comparable with the
+    historical and forecast CAGRs printed next to it; the year-1 figure follows
+    as a secondary line rather than being dropped, since it is the legacy number
+    existing readers may already quote.
+    """
+    anchors = getattr(implied, "implied_fcf_cagr_anchors", None) or {}
+    ttm = getattr(implied, "implied_fcf_cagr_ttm_to_yn", None)
+    y1 = getattr(implied, "implied_fcf_cagr_y1_to_yn", None)
+    if y1 is None and ttm is None:
+        y1 = getattr(implied, "implied_fcf_cagr", None)
+
+    def _span(key: str) -> str:
+        a = anchors.get(key) or {}
+        start, end = a.get("start_label"), a.get("end_label")
+        years = a.get("years")
+        if start and end and years:
+            return f"（{start} → {end}，{years} 年）"
+        return ""
+
+    if ttm is not None:
+        return (
+            f"**市场隐含 FCF CAGR（TTM → Year N）:** {_fmt_pct(ttm)}"
+            f"{_span('ttm_to_yn')}"
+            + (
+                f"　_辅助：Year 1 → Year N {_fmt_pct(y1)}{_span('y1_to_yn')}_"
+                if y1 is not None
+                else ""
+            )
+        )
+    return f"**市场隐含 FCF CAGR（Year 1 → Year N）:** {_fmt_pct(y1)}{_span('y1_to_yn')}"
+
+
+# Notes are truncated to three, so ordering decides what a reader is allowed to
+# see. Caliber and anchor disclosures come first: they qualify the number printed
+# directly above, and dropping them presents a distorted CAGR as a clean one
+# (ORCL's 61.9% is 4.04x of it a first-year caliber jump).
+_NOTE_PRIORITY_MARKERS = (
+    "口径跳变",
+    "不可直接比较",
+    "不应解读为增长预期",
+    "无法由负现金流解释",
+)
+
+
+def _prioritise_notes(notes: List[str]) -> List[str]:
+    """Reorder notes so disclosures that qualify a headline number survive truncation."""
+    def rank(i_n):
+        i, n = i_n
+        critical = any(m in n for m in _NOTE_PRIORITY_MARKERS)
+        return (0 if critical else 1, i)
+
+    return [n for _, n in sorted(enumerate(notes), key=rank)]
+
+
 def _fmt_num(v: Optional[float], decimals: int = 2) -> str:
     if v is None:
         return "N/A"
@@ -1021,7 +1080,7 @@ class ValuationReportBuilder:
                 )
         lines = [
             f"**反向 DCF 状态:** {implied.reverse_dcf_status or 'N/A'}",
-            f"**隐含 FCF CAGR:** {_fmt_pct(implied.implied_fcf_cagr)}",
+            _fcf_cagr_line(implied),
             rev_line,
         ]
 
@@ -1081,6 +1140,14 @@ class ValuationReportBuilder:
                 "**⚠️ Terminal Value Suppressed** — 终期 FCF ≤ 0，终值已抑制；"
                 "隐含值仅由显式期现金流支撑，需转型（Turnaround）假设"
             )
+        # Terminal-value overstatement: only shown when the flag is actually set,
+        # so a healthy solve gains no text (the projection guards this separately
+        # from suppression — an inflated TV still has a number).
+        if getattr(implied, "terminal_value_inflated", False):
+            lines.append(
+                "**⚠️ Terminal Value Inflated** — WACC ≤ 终值增长率，Gordon 分母已"
+                "采用一致下限；终值及估值偏乐观，须谨慎解读"
+            )
 
         _gva = (getattr(implied, "solver_meta", None) or {}).get(
             "growth_value_attribution"
@@ -1091,7 +1158,7 @@ class ValuationReportBuilder:
         lines.append(f"**当前价格（目标价）:** {_fmt_share(implied.current_price)}")
         if implied.notes:
             lines.append("**备注:**")
-            for n in implied.notes[:3]:
+            for n in _prioritise_notes(implied.notes)[:3]:
                 lines.append(f"  • {n}")
         if getattr(implied, "implied_constraint_notes", None):
             lines.append("**约束说明:**")
@@ -1142,7 +1209,16 @@ class ValuationReportBuilder:
         lines.extend([
             f"**历史 FCF CAGR:** {_fmt_pct_or_reason(gap.historical_fcf_cagr, 'FCF 跨度为负值（无法计算 CAGR）')}",
             f"**基础预测 FCF CAGR:** {_fmt_pct(gap.base_forecast_fcf_cagr)}",
-            f"**市场隐含 FCF CAGR:** {_fmt_pct(gap.implied_fcf_cagr)}",
+            # TTM-anchored, so it is commensurable with the two lines above. The
+            # year-1-anchored legacy rate is shown parenthetically because it is
+            # a different measurement, not a different estimate of the same one.
+            (
+                f"**市场隐含 FCF CAGR:** "
+                f"{_fmt_pct(gap.implied_fcf_cagr_ttm_to_yn)}"
+                f"　_(TTM 锚定)_"
+                if gap.implied_fcf_cagr_ttm_to_yn is not None
+                else f"**市场隐含 FCF CAGR:** {_fmt_pct(gap.implied_fcf_cagr)}"
+            ),
         ])
         if gap.notes:
             lines.append("**解读:**")

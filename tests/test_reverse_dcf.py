@@ -587,3 +587,329 @@ class TestImpliedOperatingMarginDegeneracy:
         _mark_degenerate_solves(out, (("implied_operating_margin", 0.2), ("implied_tg", 0.03)))
         assert "implied_operating_margin_degenerate" not in out
         assert "implied_tg_degenerate" not in out
+
+
+class TestInflatedTerminalValuePropagation:
+    """T2 — the Gordon ``inflated`` flag must survive every layer to the report.
+
+    ``gordon_terminal_value`` returns ``inflated=True`` when ``WACC <= g`` and the
+    terminal-value denominator is floored, so the TV is materially overstated.
+    The flag was computed and then dropped: ``FcfProjectionResult`` carried only
+    ``terminal_fcf_negative``, so nothing above the projection could warn.
+
+    These tests inject the condition artificially, because the live path keeps
+    ``tg <= wacc - 0.005`` and would therefore never exercise it.
+    """
+
+    def test_projection_result_carries_inflated_false_by_default(self):
+        from forecasts.fcf_projection import project_enterprise_value
+
+        r = project_enterprise_value(
+            base_revenue=1000.0, revenue_cagr=0.05, operating_margin=0.20,
+            tax_rate=0.21, da_ratio=0.03, capex_ratio=0.04,
+            nwc_marginal_ratio=0.05, wacc=0.09, terminal_growth=0.025, horizon=5,
+        )
+        assert r.inflated is False
+
+    def test_projection_flags_inflated_when_wacc_below_growth(self):
+        from forecasts.fcf_projection import project_enterprise_value
+
+        r = project_enterprise_value(
+            base_revenue=1000.0, revenue_cagr=0.05, operating_margin=0.20,
+            tax_rate=0.21, da_ratio=0.03, capex_ratio=0.04,
+            nwc_marginal_ratio=0.05, wacc=0.02, terminal_growth=0.03, horizon=5,
+        )
+        assert r.inflated is True
+
+    def test_all_projection_constructors_expose_the_flag(self):
+        """Every FcfProjectionResult constructor must set ``inflated``."""
+        from forecasts.fcf_projection import (
+            project_enterprise_value_flat_margin,
+            project_enterprise_value_shaped,
+        )
+
+        kw = dict(base_revenue=1000.0, revenue_cagr=0.05, wacc=0.02,
+                  terminal_growth=0.03, horizon=5)
+        shaped = project_enterprise_value_shaped(
+            kw["base_revenue"], kw["revenue_cagr"], 0.20, 0.21, 0.03, 0.04, 0.05,
+            kw["wacc"], kw["terminal_growth"], kw["horizon"],
+        )
+        flat = project_enterprise_value_flat_margin(
+            kw["base_revenue"], kw["revenue_cagr"], 0.10,
+            kw["wacc"], kw["terminal_growth"], kw["horizon"],
+        )
+        assert shaped.inflated is True
+        assert flat.inflated is True
+
+    def test_injected_flag_reaches_reverse_dcf_breakdown(
+        self, aapl_data, aapl_profile, monkeypatch
+    ):
+        """End-to-end: force the TV result inflated and read it from the report layer."""
+        import forecasts.fcf_projection as fp
+
+        from models.reverse_dcf import ReverseDCFModel
+
+        data, profile = aapl_data, aapl_profile
+        real = fp.gordon_terminal_value
+
+        def forced(*a, **kw):
+            res = real(*a, **kw)
+            res.inflated = True
+            return res
+
+        monkeypatch.setattr(fp, "gordon_terminal_value", forced)
+        bd = ReverseDCFModel().calculate(data, profile).breakdown or {}
+        assert bd.get("terminal_value_inflated") is True, (
+            "the injected inflated flag did not reach the reverse-DCF breakdown"
+        )
+
+    def test_injected_flag_reaches_expectation_layer(
+        self, aapl_data, aapl_profile, monkeypatch
+    ):
+        """Analysis must be able to read the flag, not just the raw breakdown."""
+        import forecasts.fcf_projection as fp
+
+        from analysis.expectation import ExpectationAnalyzer
+
+        data, profile = aapl_data, aapl_profile
+        real = fp.gordon_terminal_value
+
+        def forced(*a, **kw):
+            res = real(*a, **kw)
+            res.inflated = True
+            return res
+
+        monkeypatch.setattr(fp, "gordon_terminal_value", forced)
+        # ExpectationAnalyzer builds on the same model; read via the public API.
+        implied, _gap = ExpectationAnalyzer().gap_analysis(data, profile)
+        assert getattr(implied, "terminal_value_inflated", None) is True
+
+    def test_no_warning_when_not_inflated(self, aapl_data, aapl_profile):
+        """A healthy solve must not gain a spurious inflated warning."""
+        from analysis.expectation import ExpectationAnalyzer
+
+        data, profile = aapl_data, aapl_profile
+        implied, _gap = ExpectationAnalyzer().gap_analysis(data, profile)
+        assert not getattr(implied, "terminal_value_inflated", False)
+
+
+class TestFcfCagrAnchorSeparation:
+    """T1 — the two implied FCF CAGRs must be separately anchored and labelled.
+
+    ``implied_fcf_cagr`` measures year 1 → year N: one growth step is already
+    inside the series, so it excludes the TTM → year 1 leg. ``historical_fcf_cagr``
+    and ``base_forecast_fcf_cagr`` both start at TTM, so comparing them against a
+    year-1-anchored rate charged the anchor difference to "the market expects more
+    growth". Both rates are now reported, each with its own anchor and span, and
+    the legacy field keeps its exact original meaning.
+    """
+
+    def test_legacy_field_is_unchanged_and_equals_y1_anchor(self, aapl_data, aapl_profile):
+        result = ReverseDCFModel().calculate(aapl_data, aapl_profile)
+        bd = result.breakdown or {}
+        if bd.get("implied_fcf_cagr") is None:
+            pytest.skip("AAPL has no solved projection in this fixture")
+        assert bd["implied_fcf_cagr"] == bd["implied_fcf_cagr_y1_to_yn"]
+
+    def test_y1_anchor_uses_n_minus_one_periods(self, aapl_data, aapl_profile):
+        bd = ReverseDCFModel().calculate(aapl_data, aapl_profile).breakdown or {}
+        a = (bd.get("implied_fcf_cagr_anchors") or {}).get("y1_to_yn")
+        if not a or a.get("start") is None:
+            pytest.skip("no solved projection")
+        expected = (a["end"] / a["start"]) ** (1 / a["years"]) - 1
+        # The span must be the real one: N points span N-1 periods.
+        assert a["years"] == int(a["end_label"].split()[1]) - 1
+        assert abs(bd["implied_fcf_cagr_y1_to_yn"] - expected) < 1e-12
+
+    def test_ttm_anchor_uses_one_more_period_than_y1(self, aapl_data, aapl_profile):
+        """TTM → year N spans one extra year, because year 1 is already a step."""
+        result = ReverseDCFModel().calculate(aapl_data, aapl_profile)
+        bd = result.breakdown or {}
+        anchors = bd.get("implied_fcf_cagr_anchors") or {}
+        y1, ttm = anchors.get("y1_to_yn"), anchors.get("ttm_to_yn")
+        if not y1 or not ttm or ttm.get("start") is None:
+            pytest.skip("no solved projection")
+        assert ttm["years"] == y1["years"] + 1
+        expected = (ttm["end"] / ttm["start"]) ** (1 / ttm["years"]) - 1
+        assert abs(bd["implied_fcf_cagr_ttm_to_yn"] - expected) < 1e-12
+
+    def test_ttm_anchor_is_bridge_caliber_not_reported_fcf(self, aapl_data, aapl_profile):
+        """The anchor must be the bridge FCF, or the caliber-mixing defect returns."""
+        result = ReverseDCFModel().calculate(aapl_data, aapl_profile)
+        bd = result.breakdown or {}
+        ttm = (bd.get("implied_fcf_cagr_anchors") or {}).get("ttm_to_yn") or {}
+        if ttm.get("start") is None:
+            pytest.skip("no solved projection")
+        from forecasts.forecast import ForecastEngine
+        from forecasts.nwc_utils import business_type_from_profile
+
+        eng = ForecastEngine(
+            horizon_years=5,
+            business_type=business_type_from_profile(aapl_profile),
+        )
+        assert abs(ttm["start"] - eng.bridge_fcf_anchor(aapl_data)) < 1e-6
+        # And it must differ from the reported figure, or the distinction is moot.
+        assert abs(ttm["start"] - (bd.get("base_fcf") or 0.0)) > 1e-6
+
+    def test_anchor_metadata_states_both_endpoints_and_span(self, aapl_data, aapl_profile):
+        bd = ReverseDCFModel().calculate(aapl_data, aapl_profile).breakdown or {}
+        anchors = bd.get("implied_fcf_cagr_anchors")
+        if not anchors:
+            pytest.skip("no solved projection")
+        for key, start_label in (("y1_to_yn", "Year 1"), ("ttm_to_yn", "TTM")):
+            a = anchors[key]
+            assert a["start_label"] == start_label
+            assert a["start"] is not None
+            assert a["end"] is not None
+            assert isinstance(a["years"], int) and a["years"] >= 1
+            assert a["end_label"].startswith("Year ")
+
+
+class TestCagrWithAnchorUndefinedStates:
+    """Non-positive anchors never produce a fabricated rate."""
+
+    def test_zero_and_negative_endpoints_return_none(self):
+        from forecasts.fcf_projection import cagr_with_anchor
+
+        assert cagr_with_anchor(0.0, 100.0, 5) is None
+        assert cagr_with_anchor(100.0, 0.0, 5) is None
+        assert cagr_with_anchor(-10.0, 100.0, 5) is None
+        assert cagr_with_anchor(100.0, -10.0, 5) is None
+
+    def test_sign_change_is_undefined_not_a_negative_rate(self):
+        """A loss-to-profit swing has no real 1/n root, so it is not a rate."""
+        from forecasts.fcf_projection import cagr_with_anchor
+
+        assert cagr_with_anchor(-816e6, 1318e6, 3) is None
+
+    def test_none_inputs_and_zero_periods_return_none(self):
+        from forecasts.fcf_projection import cagr_with_anchor
+
+        assert cagr_with_anchor(None, 100.0, 3) is None
+        assert cagr_with_anchor(100.0, None, 3) is None
+        assert cagr_with_anchor(100.0, 200.0, 0) is None
+
+    def test_exponent_is_the_stated_period_count(self):
+        from forecasts.fcf_projection import cagr_with_anchor
+
+        for n in (1, 2, 4, 5, 10):
+            assert abs(cagr_with_anchor(100.0, 100.0 * 1.10**n, n) - 0.10) < 1e-12
+
+
+class TestGapComparesLikeWithLike:
+    """The history gap and the >25% note must use the TTM-anchored rate."""
+
+    def test_gap_uses_ttm_anchored_rate(self, aapl_data, aapl_profile):
+        from analysis.expectation import ExpectationAnalyzer
+
+        implied, gap = ExpectationAnalyzer().gap_analysis(aapl_data, aapl_profile)
+        if implied.implied_fcf_cagr_ttm_to_yn is None or gap.historical_fcf_cagr is None:
+            pytest.skip("rate not available for this fixture")
+        assert abs(
+            gap.fcf_gap_vs_history
+            - (implied.implied_fcf_cagr_ttm_to_yn - gap.historical_fcf_cagr)
+        ) < 1e-12
+
+
+class TestAnchorJumpDisclosure:
+    """A TTM rate dominated by the first-year caliber jump must say so.
+
+    ORCL projects year 1 at 4.04x its TTM bridge anchor, so most of the reported
+    TTM→Year N CAGR is the year-0 → year-1 step rather than compounding growth.
+    Presenting that as "the market expects 62% growth" would be a fabrication, so
+    the jump is recorded and disclosed whenever it is material.
+    """
+
+    def test_threshold_is_material_in_both_directions(self):
+        """A 1.5x jump up or down is material; a smooth anchor is not."""
+        from forecasts.fcf_projection import _anchor_jump_dominates
+
+        assert _anchor_jump_dominates(1.5) is True
+        assert _anchor_jump_dominates(4.04) is True
+        assert _anchor_jump_dominates(1 / 1.5) is True
+        assert _anchor_jump_dominates(0.39) is True
+        # Smooth: no disclosure, even though the CAGR is still reported.
+        assert _anchor_jump_dominates(1.0) is False
+        assert _anchor_jump_dominates(1.4) is False
+        assert _anchor_jump_dominates(0.8) is False
+        # Absent/absurd ratios never flag.
+        assert _anchor_jump_dominates(None) is False
+        assert _anchor_jump_dominates(0.0) is False
+        assert _anchor_jump_dominates(-2.0) is False
+
+    def test_measurement_and_flag_agree_on_real_data(self, aapl_data, aapl_profile):
+        """Whatever the fixture yields, the flag must match the measured ratio."""
+        from forecasts.fcf_projection import _anchor_jump_dominates
+
+        bd = ReverseDCFModel().calculate(aapl_data, aapl_profile).breakdown or {}
+        ttm = (bd.get("implied_fcf_cagr_anchors") or {}).get("ttm_to_yn") or {}
+        if ttm.get("start") is None:
+            pytest.skip("no solved projection")
+        ratio = ttm.get("anchor_to_year1_ratio")
+        assert bool(ttm.get("anchor_jump_dominates")) == _anchor_jump_dominates(ratio)
+        # The ratio, when recorded, must equal what the anchors actually say.
+        if ratio is not None:
+            y1_start = (bd["implied_fcf_cagr_anchors"]["y1_to_yn"])["start"]
+            assert abs(ratio - y1_start / ttm["start"]) < 1e-9
+
+
+class TestCagrDisclosureSurvivesTruncation:
+    """The qualifying note must reach the reader, not be cut by the [:3] slice.
+
+    The implied section prints at most three notes. ORCL raises five and the
+    anchor-jump note was fourth, so the very disclosure that stops its 61.9%
+    CAGR being misread was being dropped. Priority must be by content, not order.
+    """
+
+    def test_prioritise_places_caliber_notes_first_and_preserves_order(self):
+        from reporting.dashboard import _prioritise_notes
+
+        notes = [
+            "普通说明 A",
+            "注：隐含 FCF CAGR 存在口径跳变，不应解读为增长预期",
+            "普通说明 B",
+            "⚠️ 基准 FCF 为负：无法由负现金流解释",
+        ]
+        out = _prioritise_notes(notes)
+        assert len(out) == len(notes)
+        assert set(out) == set(notes)
+        # The two disclosures come first, in their original relative order.
+        assert out[0].startswith("注：隐含") and out[1].startswith("⚠️ 基准")
+        # Ordinary notes keep their own order behind them.
+        assert out[2:] == ["普通说明 A", "普通说明 B"]
+
+    def test_no_notes_lost_or_duplicated(self):
+        from reporting.dashboard import _prioritise_notes
+
+        assert _prioritise_notes([]) == []
+        one = ["only note"]
+        assert _prioritise_notes(one) == one
+
+    def test_rendered_section_keeps_disclosure_within_first_three(self):
+        """The renderer itself must surface the note, not just the helper.
+
+        Built directly so it does not depend on any ticker producing a jump: four
+        ordinary notes come first and the disclosure is last, exactly the ORCL
+        ordering that was silently truncated.
+        """
+        from analysis.expectation import ImpliedExpectations
+        from reporting.dashboard import ValuationReportBuilder as V
+
+        implied = ImpliedExpectations(
+            reverse_dcf_status="Solved",
+            implied_fcf_cagr=0.619,
+            implied_fcf_cagr_ttm_to_yn=0.619,
+            implied_fcf_cagr_y1_to_yn=0.289,
+            notes=[
+                "普通说明 1",
+                "普通说明 2",
+                "普通说明 3",
+                "注：隐含 FCF CAGR 存在口径跳变，不应解读为增长预期",
+            ],
+        )
+        rendered = V._implied_section(implied)
+        tail = rendered.split("**备注:**")[-1]
+        assert "口径跳变" in tail, (
+            "the qualifying note was truncated out of the rendered section:\n"
+            + rendered
+        )

@@ -45,6 +45,10 @@ class FcfProjectionResult:
     # True when the terminal-year FCF is ≤ 0 and the terminal value was
     # suppressed (not sign-flipped). Callers must surface this explicitly.
     terminal_fcf_negative: bool = False
+    # True when ``WACC <= g`` forced the Gordon denominator onto its floor, so
+    # the terminal value is overstated. Distinct from suppression: the number
+    # exists, it is just optimistic. Must be surfaced, never silently dropped.
+    inflated: bool = False
     # Growth actually applied per year (``None`` for a flat-CAGR projection,
     # where every year grows at the single solved CAGR).
     growth_by_year: Optional[List[float]] = None
@@ -205,6 +209,7 @@ def project_enterprise_value(
         pv_terminal=tv_res.pv_terminal_value,
         enterprise_value=pv_explicit + tv_res.pv_terminal_value,
         terminal_fcf_negative=tv_res.suppressed,
+        inflated=tv_res.inflated,
     )
 
 
@@ -250,6 +255,7 @@ def project_enterprise_value_flat_margin(
         pv_terminal=tv_res.pv_terminal_value,
         enterprise_value=pv_explicit + tv_res.pv_terminal_value,
         terminal_fcf_negative=tv_res.suppressed,
+        inflated=tv_res.inflated,
     )
 
 
@@ -312,6 +318,7 @@ def project_enterprise_value_shaped(
         pv_terminal=tv_res.pv_terminal_value,
         enterprise_value=pv_explicit + tv_res.pv_terminal_value,
         terminal_fcf_negative=tv_res.suppressed,
+        inflated=tv_res.inflated,
         growth_by_year=[
             (revs[i] / (revs[i - 1] if i else base_revenue)) - 1
             for i in range(len(revs))
@@ -496,6 +503,20 @@ def equity_value_per_share(
     return eq / ttm.shares_outstanding
 
 
+def _anchor_jump_dominates(ratio: Optional[float]) -> bool:
+    """True when the TTM → year-1 step is large enough to distort a CAGR.
+
+    A TTM-anchored CAGR is ``(year_N / TTM) ** (1/N) - 1``. If year 1 already
+    sits far from TTM, that one step contributes most of the ratio and the
+    reported "growth rate" mostly measures a caliber jump. A 1.5x either way is
+    the point where the first year alone accounts for more than the compounding,
+    so the figure is disclosed rather than presented as an expectation.
+    """
+    if ratio is None or ratio <= 0:
+        return False
+    return ratio >= 1.5 or ratio <= 1 / 1.5
+
+
 def fcf_cagr_from_projection(fcf_list: List[float], horizon: int) -> Optional[float]:
     """CAGR across the projected FCF series (``fcf_by_year[0]`` → ``[-1]``).
 
@@ -520,11 +541,39 @@ def fcf_cagr_from_projection(fcf_list: List[float], horizon: int) -> Optional[fl
     return (end / start) ** (1 / (len(fcf_list) - 1)) - 1
 
 
+def cagr_with_anchor(
+    start_value: Optional[float],
+    end_value: Optional[float],
+    periods: int,
+) -> Optional[float]:
+    """CAGR between an explicit anchor and an endpoint over ``periods`` years.
+
+    Every reported growth rate must state where it starts. The projection series
+    starts at *year 1* (already one growth step away from TTM), so an anchor that
+    starts at TTM needs an explicit base and one extra period. Sharing one
+    formula for both keeps the exponent honest: ``periods`` is the actual number
+    of compounding years between the two anchors, never a horizon that happens
+    to be nearby.
+
+    Non-positive anchors and endpoints return ``None``. A CAGR crossing a sign
+    change is not "a very negative growth rate", it is undefined (the ratio has
+    no real ``1/periods`` root), so the caller must render "not computable"
+    rather than a fabricated rate.
+    """
+    if periods < 1 or start_value is None or end_value is None:
+        return None
+    if start_value <= 0 or end_value <= 0:
+        return None
+    return (end_value / start_value) ** (1 / periods) - 1
+
+
 __all__ = [
     "FcfProjectionResult",
     "TerminalValueResult",
     "MIN_WACC_TG_SPREAD",
     "equity_value_per_share",
+    "_anchor_jump_dominates",
+    "cagr_with_anchor",
     "fcf_cagr_from_projection",
     "gordon_terminal_value",
     "DCF_GROWTH_FADE",

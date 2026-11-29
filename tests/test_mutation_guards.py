@@ -214,3 +214,79 @@ def test_mutation_degenerate_implied_solve_is_flagged(base) -> None:
         f"value={value:.6f} base={base_om:.6f} "
         f"flag={ie.get('implied_operating_margin_degenerate')}"
     )
+
+
+# ---------- mutation 13: the TTM anchor must not be dropped to a Y1 basis
+
+def test_mutation_cagr_anchor_confusion_is_detected(base) -> None:
+    """§10.13: swapping the TTM anchor for the year-1 basis must be caught.
+
+    If ``implied_fcf_cagr_ttm_to_yn`` were computed from the projection's own
+    first element (the pre-fix behaviour, one anchor short), the two rates would
+    collapse to the same number and every "implied vs history" comparison would
+    silently go back to mixing anchors. The guard asserts the rates are distinct
+    and that the TTM one uses its extra period.
+    """
+    data, profile = base
+    bd = ReverseDCFModel().calculate(data, profile).breakdown or {}
+    anchors = bd.get("implied_fcf_cagr_anchors") or {}
+    y1, ttm = anchors.get("y1_to_yn"), anchors.get("ttm_to_yn")
+    if not y1 or not ttm or ttm.get("start") is None:
+        pytest.skip("no solved projection for this fixture")
+
+    assert ttm["years"] == y1["years"] + 1, "TTM anchor must span one extra period"
+    assert ttm["start"] != y1["start"], "the two anchors must be different values"
+
+    y1_rate = bd["implied_fcf_cagr_y1_to_yn"]
+    ttm_rate = bd["implied_fcf_cagr_ttm_to_yn"]
+    # Same endpoint, different anchor and span: the rates cannot coincide on a
+    # path that grows, so equality means the anchor was dropped.
+    assert y1_rate != ttm_rate, "TTM and Y1 rates collapsed to one value"
+
+
+# ---------- mutation 14: a dropped ``inflated`` flag must be caught
+
+def test_mutation_inflated_tv_flag_loss_is_detected(base, monkeypatch) -> None:
+    """§10.14: if any layer drops ``inflated``, the report loses the warning.
+
+    The live path keeps ``tg <= wacc - 0.005``, so the condition never occurs
+    naturally and this must be injected. Bypassing the projection's assignment
+    (``inflated=tv_res.inflated``) reproduces exactly the pre-fix silent drop.
+    """
+    import forecasts.fcf_projection as fp
+
+    data, profile = base
+
+    # 1) With the flag forced on, it must reach the public report layer.
+    real = fp.gordon_terminal_value
+
+    def forced(*a, **kw):
+        res = real(*a, **kw)
+        res.inflated = True
+        return res
+
+    monkeypatch.setattr(fp, "gordon_terminal_value", forced)
+    from analysis.expectation import ExpectationAnalyzer
+
+    implied, _ = ExpectationAnalyzer().gap_analysis(data, profile)
+    assert implied.terminal_value_inflated is True
+
+    # 2) Sever the assignment and the same probe must come back empty, proving
+    #    the assertion above is load-bearing rather than an accident of defaults.
+    monkeypatch.setattr(fp, "gordon_terminal_value", real)
+    real_proj = fp.FcfProjectionResult
+
+    # Emulate the old constructor: it never received ``inflated``.
+    orig_init = real_proj.__init__
+
+    def severed_init(self, *a, **kw):
+        kw.pop("inflated", None)
+        orig_init(self, *a, **kw)
+
+    monkeypatch.setattr(real_proj, "__init__", severed_init)
+    monkeypatch.setattr(fp, "gordon_terminal_value", forced)
+    implied2, _ = ExpectationAnalyzer().gap_analysis(data, profile)
+    assert implied2.terminal_value_inflated is False, (
+        "with the assignment severed the flag must be lost — if it still "
+        "reads True the guard is not testing what it claims"
+    )

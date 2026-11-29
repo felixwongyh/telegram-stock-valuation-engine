@@ -29,7 +29,9 @@ from config import (
 from data.fcf_utils import resolve_ttm_fcf, resolve_ttm_fcf_normalized
 from data.models import FinancialData
 from forecasts.fcf_projection import (
+    _anchor_jump_dominates,
     attribute_growth_value,
+    cagr_with_anchor,
     MIN_WACC_TG_SPREAD,
     dcf_path_inputs_from_data,
     dcf_projection_shape,
@@ -435,8 +437,76 @@ class ReverseDCFModel(ValuationModel):
         if proj is not None:
             fcf_cagr = fcf_cagr_from_projection(proj.fcf_by_year, horizon)
 
+        # ---- Two CAGR anchors, stated explicitly -----------------------------
+        # ``fcf_by_year`` holds years 1..horizon, so ``fcf_cagr`` above is a
+        # year-1 → year-N rate: it already excludes the TTM → year-1 step. That
+        # is the legacy figure and its value is unchanged. The report also needs
+        # a TTM-anchored rate, because that is the only one comparable with
+        # ``historical_cagr`` and ``forecast_cagr``, which both start at TTM.
+        # Mixing them was the earlier defect, so both are now labelled with
+        # their anchors and their actual year span instead of sharing one name.
+        fcf_cagr_y1_to_yn = fcf_cagr
+        fcf_cagr_ttm_to_yn = None
+        fcf_cagr_anchors = None
+        if proj is not None and proj.fcf_by_year:
+            _end_fcf = proj.fcf_by_year[-1]
+            _ttm_anchor = self._bridge_ttm_fcf(data, profile, horizon)
+            # Year 1 → year N: N-1 compounding steps inside the series.
+            fcf_cagr_anchors = {
+                "y1_to_yn": {
+                    "start": proj.fcf_by_year[0],
+                    "start_label": "Year 1",
+                    "end": _end_fcf,
+                    "end_label": f"Year {len(proj.fcf_by_year)}",
+                    "years": len(proj.fcf_by_year) - 1,
+                },
+                "ttm_to_yn": {
+                    "start": _ttm_anchor,
+                    "start_label": "TTM",
+                    "end": _end_fcf,
+                    "end_label": f"Year {len(proj.fcf_by_year)}",
+                    "years": len(proj.fcf_by_year),
+                },
+            }
+            # TTM → year N spans one more period than year 1 → year N, because
+            # the projection's first year is itself a growth step from TTM.
+            fcf_cagr_ttm_to_yn = cagr_with_anchor(
+                _ttm_anchor, _end_fcf, len(proj.fcf_by_year)
+            )
+            # The TTM rate is only a *growth* rate if the first projection year
+            # is close to the anchor it starts from. When the bridge jumps (ORCL
+            # projects 10.4B against a 2.6B anchor, 4.04x), most of the reported
+            # CAGR is the year-0 → year-1 step, not compounding growth, and the
+            # figure must not be read as "the market expects 62% growth".
+            if (
+                _ttm_anchor is not None
+                and _ttm_anchor > 0
+                and proj.fcf_by_year[0] > 0
+            ):
+                _jump = proj.fcf_by_year[0] / _ttm_anchor
+                if _anchor_jump_dominates(_jump):
+                    fcf_cagr_anchors["ttm_to_yn"]["anchor_to_year1_ratio"] = _jump
+                    fcf_cagr_anchors["ttm_to_yn"]["anchor_jump_dominates"] = True
+                    _y1_txt = (
+                        f"{fcf_cagr_y1_to_yn:.1%}"
+                        if fcf_cagr_y1_to_yn is not None
+                        else "不可计算"
+                    )
+                    notes.append(
+                        f"注：隐含 FCF CAGR（TTM 口径）起于 TTM {_ttm_anchor / 1e9:,.2f}B，"
+                        f"而投影首年为 {proj.fcf_by_year[0] / 1e9:,.2f}B"
+                        f"（{_jump:.2f}×）。该增速主要反映首年口径跳变而非持续复利增长，"
+                        f"不应按「市场预期增速」解读；Year 1 → Year N 口径 {_y1_txt} "
+                        f"不含该跳变，二者需并看"
+                    )
+
         breakdown = {
             "implied_fcf_cagr": fcf_cagr,
+            # Explicitly anchored twins of the figure above. The legacy key keeps
+            # its exact meaning (year 1 → year N) for every existing consumer.
+            "implied_fcf_cagr_y1_to_yn": fcf_cagr_y1_to_yn,
+            "implied_fcf_cagr_ttm_to_yn": fcf_cagr_ttm_to_yn,
+            "implied_fcf_cagr_anchors": fcf_cagr_anchors,
             "implied_revenue_cagr": rev_cagr,
             "target_enterprise_value": target_ev,
             "target_equity_value": target_equity,
@@ -449,6 +519,15 @@ class ReverseDCFModel(ValuationModel):
             # report/risk layer can flag a suppressed-TV reverse DCF.
             "terminal_fcf_negative": (
                 bool(getattr(proj, "terminal_fcf_negative", False)) if proj is not None else None
+            ),
+            # Terminal-value overstatement signal: ``WACC <= g`` forced the
+            # Gordon denominator onto its floor, so the TV (and hence the whole
+            # valuation) is optimistic. Propagated for the same reason as
+            # suppression above — the flag exists in the projection, and a
+            # caller that drops it leaves the reader with an unexplained
+            # overstatement.
+            "terminal_value_inflated": (
+                bool(getattr(proj, "inflated", False)) if proj is not None else None
             ),
             # ---- Two-layer growth bands (Session #48) ----------------------
             # `growth_band_verdict` answers "is the solved growth economically
@@ -1687,6 +1766,31 @@ class ReverseDCFModel(ValuationModel):
     # ------------------------------------------------------------------
     # Phase 2 (Session #17): constraint-based implied solver
     # ------------------------------------------------------------------
+    def _bridge_ttm_fcf(
+        self, data: FinancialData, profile: Any, horizon: int
+    ) -> Optional[float]:
+        """TTM FCF on the same bridge caliber as the projection.
+
+        ``base_fcf`` is reported OCF − CapEx, which adds back stock-based
+        compensation; the projection is NOPAT + D&A − CapEx − ΔNWC. Anchoring a
+        TTM CAGR on the reported figure would mix calibers and reintroduce the
+        defect ``ForecastEngine.bridge_fcf_anchor`` exists to prevent (AAPL read
+        as "−1.6%" growth on a rising path). This reuses that exact anchor so
+        ``implied_fcf_cagr_ttm_to_yn`` is comparable with
+        ``ExpectationAnalyzer.forecast_cagr``, which anchors on the same basis.
+        """
+        from forecasts.forecast import ForecastEngine
+        from forecasts.nwc_utils import business_type_from_profile
+
+        try:
+            eng = ForecastEngine(
+                horizon_years=horizon,
+                business_type=business_type_from_profile(profile),
+            )
+            return eng.bridge_fcf_anchor(data)
+        except Exception:  # pragma: no cover - defensive, anchor is best-effort
+            return None
+
     def _bridge_inputs(
         self, data: FinancialData, profile: Any, horizon: int
     ) -> Tuple[float, float, float, float, float]:
