@@ -86,11 +86,11 @@ def aapl_profile(aapl_data):
 # Synthetic SOTP source verification (TEST INFRASTRUCTURE ONLY)
 # ---------------------------------------------------------------------------
 #
-# These are not real filings. The repository has no resolver that ties an
-# external segment's numbers to a filing, so the production default verifier
-# can never set ``segment_associated`` and external segments stay
-# PENDING_VALIDATION. Tests that need to prove the contract *admits* properly
-# evidenced input inject this synthetic resolver instead.
+# These are not real filings. Production now binds a segment's revenue to the
+# filing that states it (analysis.verified_fact), but that needs real SEC
+# artifacts, which unit tests must not fetch. Tests that need to prove the
+# contract *admits* properly evidenced input inject this synthetic resolver,
+# which states its own fixed values so the value-binding gate is still exercised.
 #
 # The accession below is deliberately fabricated and is absent from the real
 # local SEC registry, so no test can mistake it for a real filing.
@@ -100,13 +100,30 @@ SYNTHETIC_SOTP_PERIOD = "2025-09-30"
 
 
 class SyntheticSourceVerifier:
-    """Test-only stand-in for an authoritative source resolver."""
+    """Test-only stand-in for an authoritative source resolver.
+
+    States the filing's own revenue from ``VALUES`` (label -> amount), a fixed
+    table independent of the caller's claim. Independence is the point: the
+    value-binding gate must reject a segment whose revenue differs from what the
+    filing states, so an echoing verifier would make those tests vacuous.
+    """
 
     authority = "synthetic_test_resolver"
 
-    def __init__(self, *, associated: bool = True, period: str = SYNTHETIC_SOTP_PERIOD):
+    VALUES = {
+        "data processing": 1.0e10,
+        "transactions": 8.0e9,
+    }
+
+    def __init__(self, *, associated: bool = True, period: str = SYNTHETIC_SOTP_PERIOD,
+                 values: Optional[dict] = None):
         self.associated = associated
         self.period = period
+        self._values = (
+            {str(k).strip().lower(): v for k, v in values.items()}
+            if values is not None
+            else dict(self.VALUES)
+        )
 
     def verify(self, *, reference, ticker, claimed_period, label=None):
         from analysis.segment_provenance import SourceVerification
@@ -116,6 +133,7 @@ class SyntheticSourceVerifier:
                 reference_kind="sec_accession",
                 reasons=["synthetic resolver: accession not in synthetic registry"],
             )
+        stated = self._values.get(str(label or "").strip().lower())
         return SourceVerification(
             verified=True,
             reference_kind="sec_accession",
@@ -123,6 +141,11 @@ class SyntheticSourceVerifier:
             resolved_period=self.period,
             resolved_form="10-K",
             segment_associated=self.associated,
+            verified_values=(
+                {"revenue": stated}
+                if (self.associated and stated is not None)
+                else {}
+            ),
             authority=self.authority,
             reasons=["synthetic test evidence (not a real filing)"],
         )

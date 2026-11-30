@@ -46,17 +46,34 @@ The other dimensions are tracked separately for the same reason:
   and no two segments are the same activity or the same financials.
 * ``valuation_basis_validated`` — a segment-specific multiple with a declared
   numerator/denominator basis.
+* ``methodology_validated`` — that declared basis resolves to a method in a
+  closed vocabulary. Recognising "EV/Revenue" says nothing about whether 180× is
+  a real multiple; it only stops free text from passing as a methodology.
 * ``reconciliation_validated`` — segment revenue does not exceed consolidated
   revenue.
+
+Revenue evidence and multiple evidence are *different questions*
+--------------------------------------------------------------
+``value_bound`` and ``ev_bound`` together prove that the revenue being valued is
+the filing's number and that the summed EV equals ``revenue × multiple``. They
+prove nothing about the multiple itself: a caller who supplies 180× gets a
+perfectly self-consistent EV. ``multiple_evidence_verified`` is therefore a
+separate dimension, and **no source in this repository can set it** — there is
+no peer-screening pipeline, ``LIVE_PEER_MEDIAN`` is never produced, and the
+sector table is a static hand-authored anchor. An externally supplied set is
+thus never :attr:`SegmentProvenance.formally_eligible`: it is a diagnostic
+(APPROXIMATE, display-only) rather than formal evidence.
 
 Nothing here grants a model or upgrades a status. It only ever *withholds*
 confidence, and every failure is recorded with a reason so a report can say why.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checkable
 
@@ -209,6 +226,13 @@ class SourceVerification:
     #: Whether the verified record establishes *this segment's* data. A filing
     #: can be real and still say nothing about the claimed segment.
     segment_associated: bool = False
+    #: The filing's own number(s), when the resolver read them. The provenance
+    #: gate requires the *valued* revenue to equal this; a verifier that leaves
+    #: it empty can confirm a filing exists but cannot authorise a value.
+    verified_values: Dict[str, float] = field(default_factory=dict)
+    #: The immutable fact this verification rests on (``VerifiedSegmentFact``).
+    #: Carried for reporting; never trusted as authority on its own.
+    verified_fact: Any = None
     authority: str = "none"
     reasons: List[str] = field(default_factory=list)
 
@@ -220,6 +244,12 @@ class SourceVerification:
             "resolved_period": self.resolved_period,
             "resolved_form": self.resolved_form,
             "segment_associated": self.segment_associated,
+            "verified_values": dict(self.verified_values),
+            "verified_fact": (
+                self.verified_fact.as_dict()
+                if hasattr(self.verified_fact, "as_dict")
+                else None
+            ),
             "authority": self.authority,
             "reasons": list(self.reasons),
         }
@@ -260,10 +290,12 @@ class LocalFilingRegistryVerifier:
       ``segment_associated`` is always ``False``;
     * it only covers tickers the engine has processed.
 
-    Consequence: under this default verifier no external segment can reach
-    ``validated``. That is the honest outcome — the repository has no
-    infrastructure that ties an external segment's numbers to a filing. A test
-    or a future segment-fact resolver can inject its own :class:`SourceVerifier`.
+    Consequence: under *this* verifier no external segment can reach
+    ``validated``. It is no longer the production default — that is now the
+    SEC-XBRL fact source in :mod:`analysis.verified_fact`, which does bind a
+    segment's revenue to the filing that states it. This registry remains the
+    weaker fallback and the reference point for "filing exists, segment not
+    established".
     """
 
     _DEFAULT_CACHE = Path(__file__).resolve().parent.parent / ".cache" / "share_count_engine.json"
@@ -386,6 +418,37 @@ class SegmentProvenance:
     source_kind: str = "absent"
     period_validated: bool = False
     normalized_period: Optional[str] = None
+    #: The revenue SOTP actually values equals the revenue the filing states.
+    #: Distinct from ``segment_associated``: a filing can disclose a segment
+    #: while a *different* number is being multiplied.
+    value_bound: bool = False
+    verified_value: Optional[float] = None
+    valued_value: Optional[float] = None
+    #: The enterprise value SOTP *sums* equals the verified revenue times the
+    #: declared multiple. Distinct from ``value_bound``: revenue can be the
+    #: filing's number while a different EV is added to the total. Without this
+    #: dimension a caller pairs a verified $1e10 revenue with a forged $1e14 EV
+    #: and the set still reads as solved evidence.
+    ev_bound: bool = False
+    expected_ev: Optional[float] = None
+    valued_ev: Optional[float] = None
+    #: The multiple's *methodology* resolved to a recognised, internally
+    #: consistent value (declared basis parses, denominator identity matches the
+    #: quantity the segment supplies, and the set does not silently mix
+    #: incompatible bases). This is semantic validity, NOT provenance.
+    methodology_validated: bool = False
+    methodology: str = "UNKNOWN"
+    #: Independent evidence for the multiple itself. **No source in this
+    #: repository can supply it** (T11 audit): there is no peer-screening
+    #: pipeline, no live peer median, and the sector table is static. It stays
+    #: ``False`` for every externally supplied segment, which is why such a set
+    #: can never be formally SOLVED. A future verified-multiple pipeline would be
+    #: the only thing entitled to set it True — never a caller flag.
+    multiple_evidence_verified: bool = False
+    #: The evidence fingerprint captured when the segment was validated. Compared
+    #: against a fresh fingerprint before aggregation so a mutated segment cannot
+    #: retain eligibility.
+    evidence_fingerprint: str = ""
     economic_activity_validated: bool = False
     valuation_basis_validated: bool = False
     reconciliation_validated: bool = False
@@ -408,18 +471,101 @@ class SegmentProvenance:
         )
 
     @property
+    def revenue_evidence_valid(self) -> bool:
+        """The four-way split (T12), part 1: is the *revenue* real?
+
+        A verified filing that discloses this segment and states the very
+        revenue being valued. Says nothing about the multiple or the EV.
+        """
+        return (
+            self.source_authoritatively_verified
+            and self.segment_associated
+            and self.value_bound
+            and self.period_validated
+        )
+
+    @property
+    def ev_math_valid(self) -> bool:
+        """Part 2: is the EV arithmetic internally consistent?
+
+        ``segment_ev == verified_revenue × multiple``. This is arithmetic, not
+        evidence — a fabricated multiple yields a perfectly consistent EV.
+        """
+        return self.ev_bound
+
+    @property
+    def multiple_evidence_valid(self) -> bool:
+        """Part 3: is the *multiple* independently attested?
+
+        Always ``False`` for external segments today. Recognising the
+        methodology (``methodology_validated``) is not the same as verifying the
+        multiple: a caller can name "EV/Revenue" and still supply 180×.
+        """
+        return self.methodology_validated and self.multiple_evidence_verified
+
+    @property
+    def evidence_complete_except_multiple(self) -> bool:
+        """Every dimension passes *except* independent multiple evidence.
+
+        This is the precise fail-closed condition: the revenue is the filing's,
+        the EV reconciles to revenue × multiple, the period/activity/currency
+        check out, and the methodology is recognised — but the multiple itself is
+        unattested. Such a set is a plausible *diagnostic* valuation, not formal
+        evidence, and must be excluded from every formal output.
+        """
+        return (
+            self.source_authoritatively_verified
+            and self.segment_associated
+            and self.value_bound
+            and self.ev_bound
+            and self.period_validated
+            and self.economic_activity_validated
+            and self.valuation_basis_validated
+            and self.methodology_validated
+            and self.reconciliation_validated
+            and not self.multiple_evidence_verified
+        )
+
+    @property
+    def formally_eligible(self) -> bool:
+        """Part 4: may this segment contribute to a formal SOLVED SOTP?
+
+        Requires all three independent dimensions. Because
+        ``multiple_evidence_verified`` cannot be set by any existing evidence
+        source, an external segment is never formally eligible — which is the
+        fail-closed policy this phase implements.
+        """
+        return (
+            self.revenue_evidence_valid
+            and self.ev_math_valid
+            and self.multiple_evidence_valid
+            and self.economic_activity_validated
+            and self.reconciliation_validated
+        )
+
+    @property
     def validated(self) -> bool:
         """True only when every required dimension passed.
 
         ``source_present`` and ``source_reference_well_formed`` are deliberately
         excluded: a well-formed citation is a claim, not a fact.
+
+        **T12 note.** This keeps its original T5–T10 meaning: revenue verified,
+        EV bound, period/activity/basis valid, reconciled. It deliberately does
+        *not* include ``multiple_evidence_verified``, because that dimension has
+        no producer in this repository and folding it in would silently redefine
+        what "validated" has meant since T5. Formal eligibility is a separate,
+        stricter question answered by :attr:`formally_eligible`.
         """
         return (
             self.source_authoritatively_verified
             and self.segment_associated
+            and self.value_bound
+            and self.ev_bound
             and self.period_validated
             and self.economic_activity_validated
             and self.valuation_basis_validated
+            and self.methodology_validated
             and self.reconciliation_validated
         )
 
@@ -433,6 +579,20 @@ class SegmentProvenance:
             "source_kind": self.source_kind,
             "period_validated": self.period_validated,
             "normalized_period": self.normalized_period,
+            "value_bound": self.value_bound,
+            "verified_value": self.verified_value,
+            "valued_value": self.valued_value,
+            "ev_bound": self.ev_bound,
+            "expected_ev": self.expected_ev,
+            "valued_ev": self.valued_ev,
+            "methodology_validated": self.methodology_validated,
+            "methodology": self.methodology,
+            "multiple_evidence_verified": self.multiple_evidence_verified,
+            "evidence_fingerprint": self.evidence_fingerprint,
+            "revenue_evidence_valid": self.revenue_evidence_valid,
+            "ev_math_valid": self.ev_math_valid,
+            "multiple_evidence_valid": self.multiple_evidence_valid,
+            "formally_eligible": self.formally_eligible,
             "economic_activity_validated": self.economic_activity_validated,
             "valuation_basis_validated": self.valuation_basis_validated,
             "reconciliation_validated": self.reconciliation_validated,
@@ -452,23 +612,49 @@ class SegmentProvenanceAssessment:
     segments: List[SegmentProvenance] = field(default_factory=list)
     #: True only when at least two segments exist and every one is validated.
     all_validated: bool = False
+    #: True only when every segment is *formally eligible* — validated AND its
+    #: multiple independently evidenced. Strictly stronger than
+    #: ``all_validated``; the only condition that may authorise formal SOLVED
+    #: for an externally supplied set. Always False today (no multiple source).
+    all_formally_eligible: bool = False
     #: True when at least one segment is well formed but unverifiable.
     any_pending_validation: bool = False
     #: True when the set is internally inconsistent.
     set_invalid: bool = False
+    #: True when every segment's revenue and EV arithmetic hold, but at least
+    #: one segment lacks independent multiple evidence. This is the exact
+    #: condition the fail-closed policy maps to diagnostic-only: the numbers
+    #: reconcile, but the multiples themselves are unattested.
+    any_multiple_unverified: bool = False
+    #: True when segments mix incompatible multiple methodologies (e.g.
+    #: EV/Revenue alongside EV/EBITDA) *and* at least one basis is unrecognised.
+    methodology_conflict: bool = False
+    #: True when the *only* missing dimension is independent multiple evidence:
+    #: every segment otherwise reconciles. This is the coherent diagnostic case
+    #: the fail-closed policy maps to APPROXIMATE / display-only.
+    only_multiple_unverified: bool = False
     reasons: List[str] = field(default_factory=list)
 
     @property
     def n_validated(self) -> int:
         return sum(1 for s in self.segments if s.validated)
 
+    @property
+    def n_formally_eligible(self) -> int:
+        return sum(1 for s in self.segments if s.formally_eligible)
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "all_validated": self.all_validated,
+            "all_formally_eligible": self.all_formally_eligible,
             "any_pending_validation": self.any_pending_validation,
             "set_invalid": self.set_invalid,
+            "any_multiple_unverified": self.any_multiple_unverified,
+            "only_multiple_unverified": self.only_multiple_unverified,
+            "methodology_conflict": self.methodology_conflict,
             "n_segments": len(self.segments),
             "n_validated": self.n_validated,
+            "n_formally_eligible": self.n_formally_eligible,
             "reasons": list(self.reasons),
             "segments": [s.as_dict() for s in self.segments],
         }
@@ -546,6 +732,123 @@ def _resolve_verifier(
     return verifier if verifier is not None else _trusted_default
 
 
+def _values_within_binding_tolerance(valued: float, verified: float) -> bool:
+    """True when a valued amount equals a verified amount exactly enough.
+
+    Deliberately tight: this compares two representations of the *same* number,
+    not two independently estimated figures. The only legitimate difference is
+    float representation, so the tolerance is relative 1e-9. The filing's own
+    ``decimals`` rounding was already applied when the fact was read; widening
+    this would let a genuinely different amount pass as "close enough", which is
+    exactly the $80.40B-vs-$78.39B defect.
+    """
+    return abs(float(valued) - float(verified)) <= abs(float(verified)) * 1e-9 + 1e-6
+
+
+#: Sanity ceiling for a segment multiple expressed as EV / revenue. A going
+#: concern does not trade at more than a few hundred times sales; the widest
+#: real-world EV/Sales readings (hyper-growth software at peak) stay under
+#: ~100×. A caller-supplied multiple of 1e9 is not a valuation assumption, it is
+#: a multiplier for manufacturing an arbitrary enterprise value from a *verified*
+#: revenue — which is exactly the bypass the EV-binding check would otherwise
+#: miss. The ceiling is deliberately far above any defensible figure so it never
+#: rejects a real valuation; it only refuses the arithmetic of forgery.
+_MAX_PLAUSIBLE_EV_REVENUE_MULTIPLE = 1000.0
+
+
+# ---------------------------------------------------------------------------
+# Multiple methodology (T12)
+# ---------------------------------------------------------------------------
+class MultipleMethodology(str, Enum):
+    """The valuation method a segment's ``applied_multiple`` claims to be.
+
+    ``multiple_basis`` used to be free text that nothing parsed, so a caller
+    could label anything "EV/Revenue" and mix EV/Revenue with EV/EBITDA in one
+    set. Parsing it into a closed vocabulary makes the claim explicit and lets
+    the gate check that each segment is internally consistent.
+
+    This is a *semantic* classification only. Recognising the method does not
+    verify the multiple: no source in this repository can independently attest
+    a comparable-company multiple (see T11 audit). Recognition only prevents a
+    set from silently mixing incompatible bases or naming a method that does
+    not exist.
+    """
+
+    EV_REVENUE = "EV/Revenue"
+    EV_EBITDA = "EV/EBITDA"
+    EV_EBIT = "EV/EBIT"
+    EV_SALES = "EV/Sales"
+    PE = "P/E"
+    PB = "P/B"
+    FCF_YIELD = "FCF Yield"
+    UNKNOWN = "UNKNOWN"
+
+    @property
+    def recognised(self) -> bool:
+        return self is not MultipleMethodology.UNKNOWN
+
+
+#: Accepted spellings → canonical methodology. Matching is case-insensitive and
+#: whitespace-normalised. Deliberately strict: an unrecognised string is UNKNOWN
+#: rather than being guessed, because a guessed methodology is exactly the
+#: "arbitrary free text treated as trusted" failure this closes.
+_METHODOLOGY_ALIASES: Dict[str, MultipleMethodology] = {
+    "ev/revenue": MultipleMethodology.EV_REVENUE,
+    "ev/rev": MultipleMethodology.EV_REVENUE,
+    "ev/sales": MultipleMethodology.EV_SALES,
+    "ev/ebitda": MultipleMethodology.EV_EBITDA,
+    "ev/ebit": MultipleMethodology.EV_EBIT,
+    "p/e": MultipleMethodology.PE,
+    "pe": MultipleMethodology.PE,
+    "p/b": MultipleMethodology.PB,
+    "pb": MultipleMethodology.PB,
+    "fcf yield": MultipleMethodology.FCF_YIELD,
+}
+
+
+def parse_multiple_methodology(basis: Optional[str]) -> MultipleMethodology:
+    """Map a ``multiple_basis`` string to a :class:`MultipleMethodology`.
+
+    Returns ``UNKNOWN`` for anything not in the closed vocabulary. The parenthetical
+    qualifiers the derived path appends (e.g. ``"EV/Revenue（公司自身）"``) are
+    stripped before matching so an internal segment still resolves; a segment
+    claiming an unsupported method resolves to ``UNKNOWN`` and is refused.
+    """
+    text = str(basis or "").strip().lower()
+    if not text:
+        return MultipleMethodology.UNKNOWN
+    # Drop parenthetical/bracketed qualifiers in both ASCII and full-width forms.
+    text = re.split(r"[（(\[]", text, maxsplit=1)[0].strip()
+    text = re.sub(r"\s+", " ", text)
+    return _METHODOLOGY_ALIASES.get(text, MultipleMethodology.UNKNOWN)
+
+
+def segment_evidence_fingerprint(segment: Any) -> str:
+    """A tamper-evident fingerprint of everything that makes a segment evidence.
+
+    Covers revenue, currency/unit, multiple, basis, EV, identity and the
+    provenance evidence identity. Recomputed immediately before aggregation,
+    status determination and per-share calculation, so a segment mutated after
+    it was validated no longer matches its own record and loses eligibility.
+    """
+    payload = {
+        "label": str(getattr(segment, "label", "") or ""),
+        "activity": str(getattr(segment, "activity", "") or ""),
+        "segment_ev": _coerce_float(getattr(segment, "segment_ev", None)),
+        "revenue": _coerce_float(getattr(segment, "revenue", None)),
+        "ebit": _coerce_float(getattr(segment, "ebit", None)),
+        "ebitda": _coerce_float(getattr(segment, "ebitda", None)),
+        "applied_multiple": _coerce_float(getattr(segment, "applied_multiple", None)),
+        "multiple_basis": str(getattr(segment, "multiple_basis", "") or ""),
+        "source": str(getattr(segment, "source", "") or ""),
+        "as_of": str(getattr(segment, "as_of", "") or ""),
+        "currency": str(getattr(segment, "currency", "") or ""),
+        "is_adjustment": bool(getattr(segment, "is_adjustment", False)),
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def assess_segment_set(
     segments: Sequence[Any],
     *,
@@ -553,12 +856,18 @@ def assess_segment_set(
     require_activity: bool = True,
     ticker: Optional[str] = None,
     verifier: Optional[SourceVerifier] = None,
+    reporting_currency: Optional[str] = None,
 ) -> SegmentProvenanceAssessment:
     """Validate a set of ``SOTPSegment``-like objects against the contract.
 
     ``segments`` is duck-typed so this can run on caller dicts or internal
     segments. ``verifier`` defaults to :class:`LocalFilingRegistryVerifier`;
     inject an authoritative resolver to make external segments verifiable.
+
+    ``reporting_currency`` is the currency the valuation is expressed in. When
+    the verifier reports the filing's currency, the two must agree: a segment
+    valued in one currency against a filing stated in another is not evidence,
+    and no implicit conversion is performed.
     """
     active_verifier: SourceVerifier = _resolve_verifier(verifier)
     business = [s for s in segments if not getattr(s, "is_adjustment", False)]
@@ -610,8 +919,50 @@ def assess_segment_set(
         if require_activity and not activity:
             reasons.append("no economic activity description")
 
+        # ---- Value binding ------------------------------------------------
+        # The number SOTP multiplies must be the number the filing states.
+        # A verifier that confirms the filing but reports no value cannot
+        # authorise any amount, because there would be nothing to compare.
+        valued = _coerce_float(getattr(seg, "revenue", None))
+        verified_values = getattr(verification, "verified_values", None) or {}
+        verified_revenue = _coerce_float(verified_values.get("revenue"))
+        value_bound = False
+        if not verification.verified or not verification.segment_associated:
+            pass  # already recorded above; no value can be bound
+        elif verified_revenue is None:
+            reasons.append(
+                "verified filing did not establish a revenue value for this "
+                "segment, so the valued amount cannot be bound to it"
+            )
+        elif valued is None:
+            reasons.append(
+                f"segment has no revenue to bind (filing states "
+                f"{verified_revenue:,.0f})"
+            )
+        elif not _values_within_binding_tolerance(valued, verified_revenue):
+            reasons.append(
+                f"valued revenue {valued:,.0f} does not equal the verified "
+                f"filing value {verified_revenue:,.0f}; the amount being "
+                "multiplied is not the amount the filing states"
+            )
+        else:
+            value_bound = True
+
+        # Currency must agree; no implicit conversion.
+        if verification.verified and verified_revenue is not None and reporting_currency:
+            fact = getattr(verification, "verified_fact", None)
+            fact_currency = str(getattr(fact, "currency", "") or "").upper()
+            if fact_currency and fact_currency != str(reporting_currency).upper():
+                value_bound = False
+                reasons.append(
+                    f"filing states this segment in {fact_currency} but the "
+                    f"valuation is in {str(reporting_currency).upper()}; no "
+                    "currency conversion is performed"
+                )
+
         multiple = _coerce_float(getattr(seg, "applied_multiple", None))
         basis = str(getattr(seg, "multiple_basis", "") or "").strip()
+        multiple_plausible = False
         valuation_ok = multiple is not None and bool(basis)
         if multiple is None:
             reasons.append("no applied multiple")
@@ -620,6 +971,77 @@ def assess_segment_set(
                 "multiple has no declared numerator/denominator basis "
                 "(a bare number is not a valuation methodology)"
             )
+        elif multiple <= 0:
+            reasons.append(f"applied multiple {multiple:g} is not positive")
+            valuation_ok = False
+        elif multiple > _MAX_PLAUSIBLE_EV_REVENUE_MULTIPLE:
+            # A self-consistent EV can still be forged by inflating the multiple:
+            # segment_ev = revenue × 1e9 passes any EV-vs-revenue check because
+            # the caller controls both sides. The magnitude itself is the tell.
+            reasons.append(
+                f"applied multiple {multiple:g}× exceeds the plausible ceiling "
+                f"{_MAX_PLAUSIBLE_EV_REVENUE_MULTIPLE:g}× — not a valuation "
+                "assumption but a multiplier for manufacturing an enterprise value"
+            )
+            valuation_ok = False
+        else:
+            multiple_plausible = True
+
+        # ---- Methodology semantics (T12) -----------------------------------
+        # ``multiple_basis`` is no longer trusted as arbitrary free text: it must
+        # resolve to a method in a closed vocabulary. This does NOT verify the
+        # multiple — a caller can name "EV/Revenue" and still supply 180× — and it
+        # deliberately does not require the denominator field to be present: T10
+        # binds the EV identity to *verified revenue* regardless of the declared
+        # basis, because revenue is the only quantity the resolver attests. What
+        # recognition buys is that an unrecognised label can no longer pass as a
+        # methodology, and that mixing can be reasoned about at set level.
+        # Provenance is a separate dimension (``multiple_evidence_verified``)
+        # that no source here can supply.
+        methodology = parse_multiple_methodology(basis)
+        methodology_ok = False
+        if multiple is not None and basis:
+            if not methodology.recognised:
+                reasons.append(
+                    f"multiple basis {basis!r} is not a recognised valuation "
+                    "methodology; the method cannot be inferred from a free-text "
+                    "label"
+                )
+                valuation_ok = False
+            else:
+                methodology_ok = True
+
+        # ---- Enterprise-value binding -------------------------------------
+        # ``value_bound`` only ties the *revenue* to the filing. The number SOTP
+        # actually sums is ``segment_ev``, so a verified $1e10 revenue can sit
+        # next to a forged $1e14 EV and the set would still read as evidence.
+        # The segment's own arithmetic is EV = revenue × multiple; require the
+        # summed EV to equal that identity.
+        #
+        # The denominator is deliberately the *verified* revenue even when the
+        # declared basis names EBIT/EBITDA: revenue is the only quantity the
+        # resolver attests. Binding against ebit/ebitda would let a caller set
+        # both the numerator and the (unverified) denominator and forge a
+        # self-consistent EV — reintroducing the exact hole this closes.
+        valued_ev = _coerce_float(getattr(seg, "segment_ev", None))
+        expected_ev: Optional[float] = None
+        ev_bound = False
+        if multiple is not None and multiple_plausible and verified_revenue is not None:
+            expected_ev = float(verified_revenue) * float(multiple)
+            if valued_ev is None:
+                reasons.append(
+                    "segment declares no enterprise value, so the summed amount "
+                    "cannot be bound to revenue × multiple"
+                )
+            elif not _values_within_binding_tolerance(valued_ev, expected_ev):
+                reasons.append(
+                    f"segment EV {valued_ev:,.0f} does not equal verified revenue "
+                    f"{verified_revenue:,.0f} × multiple {multiple:g} = "
+                    f"{expected_ev:,.0f}; the amount added to the total is not the "
+                    "amount the declared valuation produces"
+                )
+            else:
+                ev_bound = True
 
         if verification.verified and not verification.segment_associated:
             reasons.append(
@@ -643,6 +1065,19 @@ def assess_segment_set(
             source_kind=info["kind"],
             period_validated=period_ok,
             normalized_period=period,
+            value_bound=value_bound,
+            verified_value=verified_revenue,
+            valued_value=valued,
+            ev_bound=ev_bound,
+            expected_ev=expected_ev,
+            valued_ev=valued_ev,
+            methodology_validated=methodology_ok,
+            methodology=methodology.value,
+            # No source in this repository can attest a comparable-company
+            # multiple (T11). The verifier attests revenue only, so this stays
+            # False and no external segment can be formally eligible.
+            multiple_evidence_verified=False,
+            evidence_fingerprint=segment_evidence_fingerprint(seg),
             economic_activity_validated=bool(activity),
             valuation_basis_validated=valuation_ok,
             reconciliation_validated=False,
@@ -718,6 +1153,16 @@ def assess_segment_set(
             source_kind=prov.source_kind,
             period_validated=prov.period_validated,
             normalized_period=prov.normalized_period,
+            value_bound=prov.value_bound,
+            verified_value=prov.verified_value,
+            valued_value=prov.valued_value,
+            ev_bound=prov.ev_bound,
+            expected_ev=prov.expected_ev,
+            valued_ev=prov.valued_ev,
+            methodology_validated=prov.methodology_validated,
+            methodology=prov.methodology,
+            multiple_evidence_verified=prov.multiple_evidence_verified,
+            evidence_fingerprint=prov.evidence_fingerprint,
             economic_activity_validated=prov.economic_activity_validated,
             valuation_basis_validated=prov.valuation_basis_validated,
             reconciliation_validated=ok,
@@ -732,22 +1177,76 @@ def assess_segment_set(
         and all(p.validated for p in finalized)
         and not set_invalid
     )
+    # Formal eligibility is stricter than ``all_validated``: it additionally
+    # requires independent multiple evidence on every segment. Since no source in
+    # this repository can supply that, an external set is never formally
+    # eligible today, and SOLVED is therefore unreachable for external input.
+    all_formally_eligible = (
+        all_validated and all(p.formally_eligible for p in finalized)
+    )
     if len(finalized) < 2:
         set_reasons.append(
             f"only {len(finalized)} business segment(s); a sum-of-parts needs at least two"
         )
 
+    # ---- multiple-evidence set verdict (T12) ----------------------------
+    # ``any_multiple_unverified`` is the fail-closed trigger: every segment's
+    # revenue and EV arithmetic reconcile, but at least one multiple has no
+    # independent evidence. That is the normal state of every external segment
+    # today, so this is what maps a plausible fabricated multiple (180×, 999×)
+    # to diagnostic-only rather than SOLVED.
+    any_multiple_unverified = any(
+        p.revenue_evidence_valid
+        and p.ev_math_valid
+        and not p.multiple_evidence_verified
+        for p in finalized
+    )
+    if any_multiple_unverified:
+        set_reasons.append(
+            "at least one segment's applied multiple has no independent evidence; "
+            "a verified revenue and a consistent EV do not establish multiple "
+            "provenance, so the set cannot be formally SOLVED"
+        )
+
+    # The narrower condition: *only* multiple evidence is missing. When this
+    # holds the set is a coherent diagnostic valuation — the fail-closed policy
+    # maps it to APPROXIMATE / display-only rather than refusing it outright, so
+    # a caller keeps a reference number while losing formal standing.
+    only_multiple_unverified = (
+        len(finalized) >= 2
+        and not set_invalid
+        and all(p.evidence_complete_except_multiple for p in finalized)
+    )
+
+    # Mixed methodologies are legitimate in a real sum-of-parts, but an
+    # *unrecognised* basis alongside recognised ones means the caller is relying
+    # on free text the gate cannot reason about.
+    recognised = {p.methodology for p in finalized if p.methodology != "UNKNOWN"}
+    methodology_conflict = (
+        len(recognised) > 1 and any(p.methodology == "UNKNOWN" for p in finalized)
+    )
+    if methodology_conflict:
+        set_reasons.append(
+            "segments mix recognised and unrecognised multiple methodologies; the "
+            "unrecognised basis cannot be reasoned about"
+        )
+
     return SegmentProvenanceAssessment(
         segments=finalized,
         all_validated=all_validated,
+        all_formally_eligible=all_formally_eligible,
         any_pending_validation=any(p.pending_validation for p in finalized),
         set_invalid=set_invalid,
+        any_multiple_unverified=any_multiple_unverified,
+        only_multiple_unverified=only_multiple_unverified,
+        methodology_conflict=methodology_conflict,
         reasons=set_reasons,
     )
 
 
 __all__ = [
     "LocalFilingRegistryVerifier",
+    "MultipleMethodology",
     "SegmentProvenance",
     "SegmentProvenanceAssessment",
     "SourceVerification",
@@ -756,5 +1255,7 @@ __all__ = [
     "classify_source_reference",
     "extract_accession",
     "normalize_period",
+    "parse_multiple_methodology",
     "periods_match",
+    "segment_evidence_fingerprint",
 ]

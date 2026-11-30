@@ -214,9 +214,14 @@ def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts(
 ):
     """Independently valued parts with different multiples must not be refused.
 
-    V is a hybrid profile, so an all-independent result is reported as
-    APPROXIMATE (the conglomerate discount is unvalidated) rather than SOLVED —
-    but it is still a real valuation, not the mix-invariant display-only case.
+    The P0-2 invariant is arithmetic: distinct multiples make the result depend
+    on how revenue is split, so ``uniform_multiple`` is False and the number is
+    a genuine sum of parts rather than the mix-invariant whole-company figure.
+
+    T12 adds a *separate* reason for ``display_only``: the multiples have no
+    independent evidence. That is not the uniform-multiple defect — the two
+    flags must be distinguished, so this test asserts both, and asserts the
+    arithmetic one is clean.
     """
     from models.sotp import SOTPModel
 
@@ -243,9 +248,13 @@ def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts(
         ],
     )
     assert result.breakdown["uniform_multiple"] is False
-    assert result.breakdown["display_only"] is False
     assert result.breakdown["n_independent_segments"] == 2
     assert result.value_per_share is not None
+    # Display-only now comes from the T12 multiple-evidence policy, not from the
+    # uniform-multiple defect.
+    assert result.breakdown["display_only"] is True
+    assert result.breakdown["multiple_evidence_verified"] is False
+    assert result.breakdown["sotp_state"] == "APPROXIMATE"
 
 
 # --------------------------------------------------------------------- P0-3

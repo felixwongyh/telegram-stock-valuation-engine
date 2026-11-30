@@ -53,15 +53,34 @@ class _SyntheticResolver:
 
     Returns ``verified=True`` for the synthetic accession only, and declares
     ``segment_associated=True`` because the whole point of the positive control
-    is to model a resolver that *can* tie segment data to a filing. This is
-    fabricated test infrastructure, not evidence about any real company.
+    is to model a resolver that *can* tie segment data to a filing.
+
+    It also states the filing's **own** revenue, from ``VALUES`` — a fixed table
+    independent of whatever the segment claims. That independence matters: an
+    authoritative source does not echo the caller's number back. A resolver that
+    echoed the claim would make every value-binding test vacuous, so a segment
+    whose revenue is mutated away from ``VALUES`` still fails the binding gate.
+
+    This is fabricated test infrastructure, not evidence about any real company.
     """
 
     authority = "synthetic_test_resolver"
 
-    def __init__(self, *, associated: bool = True, period: str = _SYNTHETIC_PERIOD):
+    #: label -> the revenue the "filing" states. Fixed, never derived from input.
+    VALUES = {
+        "data processing": 1.0e10,
+        "transactions": 8.0e9,
+    }
+
+    def __init__(self, *, associated: bool = True, period: str = _SYNTHETIC_PERIOD,
+                 values: Optional[dict] = None):
         self.associated = associated
         self.period = period
+        self._values = (
+            {k.strip().lower(): v for k, v in values.items()}
+            if values is not None
+            else dict(self.VALUES)
+        )
 
     def verify(self, *, reference, ticker, claimed_period, label=None):
         from analysis.segment_provenance import SourceVerification
@@ -71,6 +90,7 @@ class _SyntheticResolver:
                 reference_kind="sec_accession",
                 reasons=["synthetic resolver: accession not in synthetic registry"],
             )
+        stated = self._values.get(str(label or "").strip().lower())
         return SourceVerification(
             verified=True,
             reference_kind="sec_accession",
@@ -78,6 +98,7 @@ class _SyntheticResolver:
             resolved_period=self.period,
             resolved_form="10-K",
             segment_associated=self.associated,
+            verified_values={"revenue": stated} if (self.associated and stated is not None) else {},
             authority=self.authority,
             reasons=["synthetic test evidence (not a real filing)"],
         )
@@ -213,12 +234,14 @@ def test_01_real_resolver_recognised_source_is_verified_but_not_associated(
     assert result.segment_associated is False
 
     # End to end: verification alone must not produce a trusted SOTP.
+    # Injected explicitly because this test pins the *registry* ceiling; the
+    # production default is now the SEC fact source.
     segs = [
         _seg(label="Data Processing", source=f"SEC: {real_accession}", activity="Card network data processing"),
         _seg(label="Transactions", segment_ev=1.1e11, revenue=8.0e9,
              source=f"SEC: {real_accession}", activity="Cross-border money transfer"),
     ]
-    res = _run(v_data, conglomerate_profile, segs)
+    res = _run(v_data, conglomerate_profile, segs, verifier=verifier)
     _assert_not_evidence(res)
     prov = res.breakdown["segment_provenance"]
     assert prov["segments"][0]["source_authoritatively_verified"] is True
@@ -273,7 +296,11 @@ def test_04_valid_source_with_mismatched_period_is_rejected(v_data, conglomerate
         _seg(label="B", segment_ev=1.1e11, revenue=8.0e9, source=f"SEC: {real_accession}",
              as_of="2019-01-31", activity="Retail banking"),
     ]
-    res = _run(v_data, conglomerate_profile, segs)
+    # Registry ceiling: real filing, wrong period -> verified but period-invalid.
+    from analysis.segment_provenance import LocalFilingRegistryVerifier
+
+    res = _run(v_data, conglomerate_profile, segs,
+               verifier=LocalFilingRegistryVerifier())
     _assert_not_evidence(res)
     prov = res.breakdown["segment_provenance"]
     assert prov["segments"][0]["source_authoritatively_verified"] is True
@@ -543,17 +570,29 @@ def test_22_pending_validation_note_is_emitted(v_data, conglomerate_profile):
 # --------------------------------------------------------------------------
 
 
-def test_23_two_verified_independent_segments_can_pass(v_data, conglomerate_profile):
+def test_23_two_verified_independent_segments_are_evidenced_but_not_formal(
+    v_data, conglomerate_profile
+):
+    """Revenue + EV evidence is complete, but the multiples are unattested.
+
+    T12 keeps this as the positive control for the *revenue/EV* contract: both
+    segments validate, ``all_validated`` holds, a per-share number is produced.
+    It no longer reaches SOLVED, because no source in this repository can attest
+    a comparable-company multiple. The result is a coherent diagnostic.
+    """
     res = _run(v_data, conglomerate_profile, _two_evidenced(),
                verifier=_SyntheticResolver())
     prov = res.breakdown["segment_provenance"]
     assert prov["all_validated"] is True
     assert prov["n_validated"] == 2
-    assert _state(res) == "SOLVED"
-    assert (res.comparability or {}).get("peer_valid") is True
-    assert res.is_success() is True
+    assert prov["all_formally_eligible"] is False
+    assert prov["any_multiple_unverified"] is True
+    assert _state(res) == "APPROXIMATE"
+    assert res.breakdown["display_only"] is True
+    assert (res.comparability or {}).get("peer_valid") is False
     assert res.value_per_share is not None
     assert prov["segments"][0]["verification_authority"] == "synthetic_test_resolver"
+    assert prov["segments"][0]["multiple_evidence_verified"] is False
 
 
 def test_24_a_genuine_conglomerate_is_not_universally_blocked(
@@ -561,8 +600,12 @@ def test_24_a_genuine_conglomerate_is_not_universally_blocked(
 ):
     res = _run(v_data, conglomerate_profile, _two_evidenced(),
                verifier=_SyntheticResolver())
-    assert res.breakdown["display_only"] is False
+    # Not refused outright: the set reconciles and keeps a diagnostic number.
+    # It is display-only because the multiples lack independent evidence.
+    assert res.breakdown["display_only"] is True
+    assert res.breakdown["sotp_state"] == "APPROXIMATE"
     assert res.breakdown["segment_provenance"]["set_invalid"] is False
+    assert res.value_per_share is not None
 
 
 def test_25_derived_path_unchanged_and_contract_external_only(v_data, v_profile):
@@ -717,7 +760,7 @@ def test_assessment_is_serializable():
 
     segs = [
         _seg(label="Data Processing", activity="Card network data processing"),
-        _seg(label="Transactions", segment_ev=1.1e11, revenue=8.0e9,
+        _seg(label="Transactions", segment_ev=8.0e10, revenue=8.0e9,
              activity="Cross-border money transfer"),
     ]
     from models.sotp import SOTPSegment
@@ -859,14 +902,26 @@ def test_trust_04_synthetic_verifier_cannot_reach_production_path(
 def test_trust_05_kwarg_refusal_does_not_leak_into_trusted_construction(
     v_data, conglomerate_profile
 ):
-    """The sanctioned path still works, so the fix is not a blanket ban."""
-    from models.sotp import SOTPModel
+    """The sanctioned path still works, so the fix is not a blanket ban.
 
-    res = _sotp_with_verifier(_EverythingVerifier()).run(
-        v_data, conglomerate_profile, segments=_fully_populated_but_unsourced()
+    Uses an authoritative resolver that states the filing's values: the point is
+    that the attribute path accepts a *legitimate* verifier, not that any
+    all-yes resolver can manufacture a SOLVED.
+    """
+    segs = [
+        dict(s, source=f"SEC: {_SYNTHETIC_ACCESSION}", as_of=_SYNTHETIC_PERIOD)
+        for s in _fully_populated_but_unsourced()
+    ]
+    res = _sotp_with_verifier(_SyntheticResolver()).run(
+        v_data, conglomerate_profile, segments=segs
     )
     assert res.breakdown["segment_provenance"]["all_validated"] is True
-    assert _state(res) == "SOLVED"
+    # T12: the sanctioned path still works — revenue and EV are evidenced and a
+    # number is produced. It is not SOLVED because the multiple itself has no
+    # independent evidence; that is the fail-closed policy, not a broken path.
+    assert _state(res) == "APPROXIMATE"
+    assert res.breakdown["display_only"] is True
+    assert res.value_per_share is not None
 
 
 def test_trust_06_caller_flags_cannot_substitute_for_a_verifier(
@@ -910,14 +965,14 @@ def test_trust_08_explicit_verifier_still_wins_over_default():
 
     segs = [
         type("S", (), {
-            "label": "A", "segment_ev": 1.0e11, "revenue": 1.0e10,
+            "label": "Data Processing", "segment_ev": 1.0e11, "revenue": 1.0e10,
             "ebit": None, "ebitda": None, "applied_multiple": 10.0,
             "multiple_basis": "EV/Revenue", "source": f"SEC: {_SYNTHETIC_ACCESSION}",
             "as_of": _SYNTHETIC_PERIOD, "activity": "Payments network",
             "is_adjustment": False, "confidence": 1.0,
         })(),
         type("S", (), {
-            "label": "B", "segment_ev": 2.0e11, "revenue": 9.0e9,
+            "label": "Transactions", "segment_ev": 9.6e10, "revenue": 8.0e9,
             "ebit": None, "ebitda": None, "applied_multiple": 12.0,
             "multiple_basis": "EV/Revenue", "source": f"SEC: {_SYNTHETIC_ACCESSION}",
             "as_of": _SYNTHETIC_PERIOD, "activity": "Retail banking",
@@ -975,11 +1030,20 @@ def test_trust_12_constructor_attack_cannot_reach_solved(v_data, conglomerate_pr
 
 
 def test_trust_13_router_uses_only_the_trusted_production_verifier(v_data, conglomerate_profile):
-    """The router's SOTP instance carries no injected verifier."""
+    """The router's SOTP instance carries the trusted SEC verifier, not None.
+
+    ``None`` was the old fail-closed posture and it is now a *weaker* outcome
+    than the SEC verifier: ``None`` falls back to the filing-registry default,
+    which can confirm a filing exists but never binds a value. The router must
+    carry the real source so external segments can actually be verified — and
+    must never carry something injected by a caller.
+    """
     from models.router import NAME_TO_MODEL
+    from analysis.verified_fact import SecVerifiedFactVerifier
 
     sotp = NAME_TO_MODEL["SOTP"]
-    assert sotp._source_verifier is None
+    assert isinstance(sotp._source_verifier, SecVerifiedFactVerifier)
+    assert sotp._source_verifier.authority == "sec_xbrl_segment"
 
 
 def test_trust_14_router_result_on_unverified_segments_is_not_evidence(
@@ -1048,3 +1112,53 @@ def test_trust_17_association_claim_alone_cannot_grant_evidence(
     assert all(s["segment_associated"] is False for s in prov["segments"])
     assert prov["all_validated"] is False
     _assert_not_evidence(res)
+
+
+def test_trust_18_associated_segment_with_mismatched_value_is_refused(
+    v_data, conglomerate_profile
+):
+    """The mission's core guarantee: an associated segment still fails when the
+    valued revenue is not the value the filing states.
+
+    ``_SyntheticResolver`` associates the segment and states the filing's own
+    revenue (``VALUES``). Here the segment claims a different revenue, so the
+    value-binding gate must reject it. Without this, "segment associated" alone
+    would license *any* number a caller writes next to it.
+    """
+    resolver = _SyntheticResolver()
+    segs = [
+        dict(s, source=f"SEC: {_SYNTHETIC_ACCESSION}", as_of=_SYNTHETIC_PERIOD)
+        for s in _fully_populated_but_unsourced()
+    ]
+    # Mutate the first segment's revenue away from what the "filing" states.
+    segs[0]["revenue"] = 4.2e10  # resolver states 1.0e10 for this label
+    res = _sotp_with_verifier(resolver).run(
+        v_data, conglomerate_profile, segments=segs
+    )
+    prov = res.breakdown["segment_provenance"]
+    first = prov["segments"][0]
+    assert first["segment_associated"] is True
+    assert first["validated"] is False
+    assert any("does not equal the verified" in r for r in first["reasons"])
+    assert prov["all_validated"] is False
+    _assert_not_evidence(res)
+
+
+def test_trust_19_matching_value_is_accepted_control(
+    v_data, conglomerate_profile
+):
+    """Positive control for trust_18: the same set passes once the value matches.
+
+    Confirms trust_18 fails for the *value*, not for some unrelated reason.
+    """
+    resolver = _SyntheticResolver()
+    segs = [
+        dict(s, source=f"SEC: {_SYNTHETIC_ACCESSION}", as_of=_SYNTHETIC_PERIOD)
+        for s in _fully_populated_but_unsourced()
+    ]
+    res = _sotp_with_verifier(resolver).run(
+        v_data, conglomerate_profile, segments=segs
+    )
+    prov = res.breakdown["segment_provenance"]
+    assert prov["segments"][0]["validated"] is True
+    assert prov["all_validated"] is True

@@ -68,14 +68,23 @@ class TestSpecialModels:
         # Every business segment must be non-independent (circular).
         assert r.breakdown["n_independent_segments"] == 0
 
-        # ---- Independent external segments ⇒ SOLVED --------------------------
+        # ---- Independent external segments ⇒ evidenced but diagnostic -------
         # Supplying segments is not by itself evidence, and a well-formed
         # citation is not a verified filing. This test proves the contract
         # *admits* genuinely verified input, so it injects the synthetic test
         # resolver from conftest (fabricated accession, not a real filing).
-        from tests.conftest import SYNTHETIC_SOTP_ACCESSION
+        #
+        # T12: revenue and EV are evidenced (all_validated), but the applied
+        # multiples have no independent evidence — no source in this repository
+        # can attest a comparable-company multiple. The set is therefore
+        # APPROXIMATE / display-only, not SOLVED.
+        from tests.conftest import SYNTHETIC_SOTP_ACCESSION, SyntheticSourceVerifier
 
-        r_ok = sotp_with_verifier(synthetic_source_verifier).run(
+        r_ok = sotp_with_verifier(
+            SyntheticSourceVerifier(
+                values={"energy": 1.0e10, "utilities": 5.0e9}
+            )
+        ).run(
             d, profile,
             segments=[
                 {"label": "Energy", "segment_ev": 5.0e10, "revenue": 1.0e10,
@@ -88,7 +97,9 @@ class TestSpecialModels:
                  "activity": "Regulated electric utility distribution"},
             ],
         )
-        assert r_ok.is_success()
-        assert r_ok.breakdown["sotp_state"] == "SOLVED"
+        assert r_ok.breakdown["segment_provenance"]["all_validated"] is True
+        assert r_ok.breakdown["sotp_state"] == "APPROXIMATE"
         assert r_ok.breakdown["n_independent_segments"] == 2
-        assert r_ok.breakdown["display_only"] is False
+        assert r_ok.breakdown["display_only"] is True
+        assert r_ok.breakdown["multiple_evidence_verified"] is False
+        assert (r_ok.comparability or {}).get("peer_valid") is False

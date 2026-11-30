@@ -667,6 +667,15 @@ class ModelAgreementAnalyzer:
                     # (otherwise total = solved + failed + not_applicable breaks).
                     display_only.append(name)
                     continue
+                # A model may self-declare display-only *even when it succeeded*.
+                # T12: an external SOTP whose multiples have no independent
+                # evidence is APPROXIMATE (so ``is_success()`` is True) but
+                # ``display_only=True``. Checking this before the success branch
+                # is what keeps a plausible fabricated multiple out of the
+                # median — status alone would have admitted it at weight 0.5.
+                if (r.breakdown or {}).get("display_only") is True:
+                    display_only.append(name)
+                    continue
                 solved[name] = value_per_share
                 # ---- per-model quality weight -------------------------------
                 w = 1.0

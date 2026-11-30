@@ -1240,12 +1240,20 @@ class SecSegmentXbrlResolver:
         claimed: Optional[Dict[str, float]] = None,
         claimed_period: Optional[str] = None,
         member_qname: Optional[str] = None,
+        authoritative_read: bool = False,
     ) -> SegmentXbrlEvidence:
         """Associate one claimed segment with facts in ``filing``.
 
         ``claimed`` maps metric name (``revenue`` / ``ebit``) to the asserted
         value. Association requires the filing to disclose those metrics for the
         matched member; a label alone is never sufficient.
+
+        ``authoritative_read`` inverts the direction of trust: instead of
+        checking a caller-supplied number against the filing, it reports the
+        number the filing itself states. Use it to *construct* a verified fact
+        (see :mod:`analysis.verified_fact`); it never accepts caller values, so
+        it cannot be used to launder a claim. Only one metric may be read at a
+        time — a fact binds exactly one concept.
         """
         ev = SegmentXbrlEvidence(
             issuer_cik=filing.cik,
@@ -1298,6 +1306,9 @@ class SecSegmentXbrlResolver:
             member=member,
             claimed=claimed or {},
             period=period,
+            authoritative_metric=(
+                next(iter(claimed), None) if authoritative_read and claimed else None
+            ),
         )
 
         ev.context_ids = sorted({f.context_id for f in fact_result["facts"]})
@@ -1388,12 +1399,19 @@ class SecSegmentXbrlResolver:
         member: str,
         claimed: Dict[str, float],
         period: Optional[str],
+        authoritative_metric: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Find and validate the segment's financial facts.
 
         Enforces exact axis+member (no borrowed facts carrying extra
         dimensions), duration semantics, period equality, currency unit, and
         value equality within the reported ``decimals`` precision.
+
+        ``authoritative_metric`` switches to read mode: the filing's own value
+        for that single metric is returned and no caller-supplied number is
+        consulted. Every structural check (member, period, unit, ambiguity)
+        still applies, so read mode is strictly harder to satisfy than write
+        mode, not a bypass of it.
         """
         from analysis.segment_provenance import normalize_period
 
@@ -1447,6 +1465,11 @@ class SecSegmentXbrlResolver:
                 f"match the claimed period {target_period}"
             )
             return out
+
+        if authoritative_metric is not None:
+            return self._read_authoritative_metric(
+                period_facts, member_local, authoritative_metric, target_period, out
+            )
 
         if not claimed:
             out["status"] = INSUFFICIENT_DATA
@@ -1574,6 +1597,74 @@ class SecSegmentXbrlResolver:
             unit = "/".join(fact.unit_measures) if fact.unit_measures else fact.unit_ref
             return fact, unit, None
         return None, "", "ABSENT"
+
+    def _read_authoritative_metric(
+        self,
+        period_facts: Sequence[XbrlFact],
+        member_local: str,
+        metric: str,
+        target_period: Optional[str],
+        out: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Read one metric's value from the filing, without any caller input.
+
+        Shares the ambiguity and unit rules with write mode so the two cannot
+        disagree about what the filing says. A metric the filing does not state
+        is a refusal, never a zero.
+        """
+        concepts = METRIC_CONCEPTS.get(metric)
+        if not concepts:
+            out["status"] = INSUFFICIENT_DATA
+            out["codes"].append("UNKNOWN_METRIC")
+            out["reasons"].append(f"no concept mapping for metric {metric!r}")
+            return out
+
+        hit, unit_label, problem = self._pick_fact(period_facts, concepts)
+        if problem == "AMBIGUOUS":
+            out["status"] = DIMENSION_AMBIGUOUS
+            out["codes"].append(f"{metric.upper()}_AMBIGUOUS")
+            dup = sorted({f.value for f in period_facts if f.concept in concepts})
+            out["reasons"].append(
+                f"{member_local} discloses {metric} more than once for "
+                f"{target_period} with different values {dup}; the filing is "
+                "internally ambiguous and no value is chosen"
+            )
+            return out
+        if hit is None:
+            out["status"] = FACT_NOT_FOUND
+            out["codes"].append(f"{metric.upper()}_NOT_DISCLOSED")
+            out["reasons"].append(
+                f"{member_local} does not disclose a {metric} concept for "
+                f"{target_period} (tried {', '.join(concepts[:4])})"
+            )
+            return out
+
+        if not _unit_is_currency(hit.unit_measures):
+            out["status"] = UNIT_MISMATCH
+            out["codes"].append("NON_MONETARY_UNIT")
+            out["reasons"].append(
+                f"{metric} fact for {member_local} is reported in "
+                f"{hit.unit_measures}, not a currency"
+            )
+            return out
+
+        candidates = {
+            f.context_id: f.value for f in period_facts if f.concept in concepts
+        }
+        if len({round(v, 6) for v in candidates.values()}) > 1:
+            out.setdefault("alternatives", {})[metric] = candidates
+
+        out["facts"] = [hit]
+        out["values"][metric] = hit.value
+        out["units"][metric] = unit_label
+        out["periods"][metric] = hit.period_end or ""
+        out["decimals"][metric] = hit.decimals
+        out["codes"].append("AUTHORITATIVE_READ")
+        out["reasons"].append(
+            f"{metric} read from the filing's own fact: {hit.value:,.0f} "
+            f"({unit_label}, context {hit.context_id})"
+        )
+        return out
 
 
 # ---------------------------------------------------------------------------

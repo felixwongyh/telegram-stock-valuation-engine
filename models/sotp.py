@@ -22,7 +22,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from analysis.segment_provenance import assess_segment_set
+from analysis.segment_provenance import (
+    assess_segment_set,
+    segment_evidence_fingerprint,
+)
 from config import ModelName, SolverStatus, get_logger
 from data.models import FinancialData
 from models.base import (
@@ -110,6 +113,38 @@ class SOTPSegment:
         """True when this business line is valued on its own evidence."""
         return bool(self.independent) and not self.is_adjustment
 
+    @classmethod
+    def from_verified_fact(
+        cls,
+        fact: Any,
+        *,
+        segment_ev: float,
+        applied_multiple: Optional[float] = None,
+        multiple_basis: str = "",
+        activity: str = "",
+        confidence: float = 0.0,
+    ) -> "SOTPSegment":
+        """Build a segment whose revenue *is* the filing's stated value.
+
+        This is the safe construction path: the amount valued cannot drift from
+        the amount verified because it is copied from the fact, not supplied
+        alongside it. ``segment_ev`` is passed separately because the enterprise
+        value comes from the multiple, not from the filing.
+        """
+        return cls(
+            label=str(getattr(fact, "segment_label", "") or ""),
+            segment_ev=float(segment_ev),
+            revenue=float(getattr(fact, "value")),
+            applied_multiple=applied_multiple,
+            multiple_basis=multiple_basis,
+            source=f"SEC {getattr(fact, 'accession_number', '')}",
+            revenue_source=_REV_REPORTED,
+            confidence=confidence,
+            as_of=getattr(fact, "fiscal_period", None),
+            independent=True,
+            activity=activity,
+        )
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "label": self.label,
@@ -137,21 +172,29 @@ class SOTPModel(ValuationModel):
     def __init__(self, conglomerate_discount: float = 0.10) -> None:
         super().__init__()
         self.conglomerate_discount = conglomerate_discount
-        #: Trusted source resolver. ``None`` means the fail-closed production
-        #: default (:class:`analysis.segment_provenance.LocalFilingRegistryVerifier`).
+        #: Trusted source resolver, created by the composition root in
+        #: :mod:`analysis.verified_fact`. It is the SEC-XBRL verifier, so an
+        #: external segment can now actually be verified against the filing that
+        #: states its revenue.
         #:
-        #: Deliberately not reachable from any supported interface. A verifier
-        #: decides whether a segment's evidence is real, so a caller able to
-        #: supply one could verify its own claim. Exposing it on the constructor
-        #: only moved that hole from ``calculate(**kwargs)`` to instantiation, so
-        #: no parameter and no classmethod here accepts one.
+        #: Not reachable from any supported interface. A verifier decides whether
+        #: a segment's evidence is real, so a caller able to supply one could
+        #: verify its own claim. Exposing it on the constructor only moved that
+        #: hole from ``calculate(**kwargs)`` to instantiation, so no parameter
+        #: and no classmethod here accepts one.
+        #:
+        #: It is never ``None``: a missing verifier would silently degrade to the
+        #: weaker registry default inside ``assess_segment_set``. When the SEC
+        #: source cannot be built the root returns a fail-closed stub instead.
         #:
         #: Test infrastructure injects through this attribute directly (see
         #: ``tests/conftest.py``). Writing it is ordinary in-process attribute
         #: assignment — equivalent to monkeypatching, and outside any library's
         #: trust boundary. The guarantee is that no *supported* interface accepts
         #: a verifier.
-        self._source_verifier = None
+        from analysis.verified_fact import build_production_verifier
+
+        self._source_verifier = build_production_verifier()
 
     def applicability_check(self, data: FinancialData, profile: Any) -> Tuple[bool, List[str]]:
         reasons: List[str] = []
@@ -220,7 +263,17 @@ class SOTPModel(ValuationModel):
 
         business = [s for s in segments if not s.is_adjustment]
         adjustments = [s for s in segments if s.is_adjustment]
-        total_ev = sum(float(s.segment_ev) for s in segments)
+        # Only business parts contribute enterprise value. An adjustment line is
+        # a cash/debt bridge item, and the EV→Equity bridge below already carries
+        # cash, debt, minority interest and preferred from the authoritative
+        # market record. Summing an externally supplied adjustment would both
+        # double-count it and — because it is not a business part — skip the
+        # provenance gate entirely while still inflating the total. The derived
+        # path never emits an adjustment, so this only ever refuses caller input.
+        #
+        # ``total_ev`` is re-summed after validation (see below) so a segment
+        # mutated between the gate and aggregation cannot leak into the total.
+        external_adjustments_refused = externally_supplied and bool(adjustments)
 
         # ---- Provenance contract (external input only) ----------------------
         # The derived path builds its own segments from first-party data and is
@@ -250,7 +303,27 @@ class SOTPModel(ValuationModel):
                 consolidated_revenue=consolidated_revenue,
                 ticker=getattr(data, "ticker", None),
                 verifier=self._source_verifier,
+                reporting_currency=getattr(data.market, "currency", None),
             )
+
+        # ---- Mutation integrity (T12) ---------------------------------------
+        # ``SOTPSegment`` is a mutable dataclass, and the EV above was summed
+        # before the gate ran. A caller holding a reference to one of the
+        # objects could therefore mutate it after validation and have the new
+        # value flow into the total while the stale "validated" verdict stands.
+        # Recompute each segment's evidence fingerprint immediately before
+        # aggregation and record whether it differs from the fingerprint the gate
+        # captured. This is a value-and-evidence check, not a stored boolean:
+        # changing revenue, EV, multiple, basis, source, period, currency,
+        # identity or activity all invalidate it. Applied as a hard downgrade
+        # *after* the state machine below so nothing can re-upgrade it.
+        mutated_labels: List[str] = []
+        if provenance is not None:
+            mutated_labels = [
+                prov.label
+                for seg, prov in zip(business, provenance.segments)
+                if segment_evidence_fingerprint(seg) != prov.evidence_fingerprint
+            ]
 
         # ---- Three-state evidence classification (P1-SOTP) ------------------
         n_independent = sum(1 for s in business if s.is_independent_evidence())
@@ -285,8 +358,69 @@ class SOTPModel(ValuationModel):
         else:
             evidence_state = SOTP_INSUFFICIENT
 
-        if provenance is not None and not provenance.all_validated:
+        # ---- Fail-closed multiple policy (T12) ------------------------------
+        # Revenue evidence, EV arithmetic and *multiple evidence* are separate
+        # dimensions. An external segment can pass the first two while its
+        # applied multiple is a fabricated but self-consistent number (180×,
+        # 999×). No source in this repository can independently attest a
+        # comparable-company multiple (T11 audit), so an external set that
+        # reconciles arithmetically but lacks multiple evidence must never be
+        # formal evidence.
+        #
+        # ``validated`` (and so ``all_validated``) keeps its T5–T10 meaning —
+        # revenue and EV evidence complete — precisely so existing guarantees are
+        # not redefined. Formal SOLVED is gated on the *stricter*
+        # ``all_formally_eligible``, which additionally requires independent
+        # multiple evidence and is therefore unreachable for external input
+        # today.
+        #
+        # Two outcomes for an external set whose multiples are unverified, both
+        # excluded from every formal output:
+        #   * reconciles in every dimension except multiple evidence →
+        #     APPROXIMATE / display_only (a coherent diagnostic valuation);
+        #   * anything else already incoherent → INSUFFICIENT.
+        multiple_evidence_missing = bool(
+            provenance is not None and provenance.any_multiple_unverified
+        )
+        # Nothing in this repository attests a comparable-company multiple, for
+        # external *or* derived segments. Report that honestly rather than
+        # implying the derived path's multiples are verified.
+        multiples_attested = bool(
+            provenance is not None and provenance.all_formally_eligible
+        )
+        if multiple_evidence_missing:
+            # Only a set the *earlier* rules were willing to call solved or
+            # approximate can be downgraded to a coherent diagnostic. A set
+            # already refused for another reason (uniform multiple, incoherent
+            # arithmetic, unreconciled segments) keeps that stronger refusal —
+            # T12 must never re-upgrade it.
+            if (
+                evidence_state in (SOTP_SOLVED, SOTP_APPROXIMATE)
+                and provenance is not None
+                and provenance.only_multiple_unverified
+            ):
+                evidence_state = SOTP_APPROXIMATE
+            else:
+                evidence_state = SOTP_INSUFFICIENT
+        elif provenance is not None and not provenance.all_validated:
             evidence_state = SOTP_INSUFFICIENT
+
+        # An externally supplied adjustment line has no provenance path (the gate
+        # only sees business parts) and no place in a sum-of-parts total. Refuse
+        # the set outright rather than silently dropping the amount, so a caller
+        # relying on it fails loudly instead of getting a quietly different number.
+        if external_adjustments_refused:
+            evidence_state = SOTP_INSUFFICIENT
+
+        # Mutation is a hard refusal: a segment that changed after validation has
+        # no trustworthy value, so the set is refused outright regardless of what
+        # the arithmetic now says. Applied last so nothing re-upgrades it.
+        if mutated_labels:
+            evidence_state = SOTP_INSUFFICIENT
+
+        # Aggregate only after validation, from the same objects the fingerprints
+        # were just taken over, so the summed EV is the EV that was validated.
+        total_ev = sum(float(s.segment_ev) for s in business)
 
         debt = float(data.market.total_debt or 0.0)
         cash = float(data.market.cash_and_equivalents or 0.0)
@@ -336,7 +470,23 @@ class SOTPModel(ValuationModel):
             discount = base_discount
             discount_validated = True
         status = _STATE_TO_STATUS[evidence_state]
-        display_only = evidence_state == SOTP_INSUFFICIENT
+        # ``display_only`` normally means INSUFFICIENT. T12 extends it: an
+        # external set that reconciles but lacks multiple evidence is
+        # APPROXIMATE *and* display-only, so it keeps a reference number while
+        # being excluded from every formal output. This is what makes the
+        # fabricated 180× multiple a diagnostic figure instead of a published
+        # target — ModelAgreement checks ``display_only`` before status.
+        # ``formal_evidence`` answers one question: does this result have formal
+        # standing? It is true only for a genuinely SOLVED set whose multiples
+        # are attested — never for a diagnostic, a refusal or a mutated set.
+        formal_evidence = bool(
+            evidence_state == SOTP_SOLVED
+            and not multiple_evidence_missing
+            and not mutated_labels
+        )
+        display_only = (evidence_state == SOTP_INSUFFICIENT) or (
+            multiple_evidence_missing and externally_supplied
+        )
         value_per_share = (equity_value * (1 - discount)) / shares
 
         assumptions = [
@@ -356,7 +506,21 @@ class SOTPModel(ValuationModel):
         ]
         notes.extend(bridge.notes)
         if evidence_state == SOTP_INSUFFICIENT:
-            if uniform_multiple:
+            if mutated_labels:
+                notes.append(
+                    "⚠️ 外部传入分部在校验后被修改（INSUFFICIENT_DATA）："
+                    f"以下分部的证据指纹与校验时不一致：{', '.join(mutated_labels)}。"
+                    "分部对象在校验后被改动会使其证据失效，故整组拒绝，"
+                    "结果仅作展示参考，不计入共识中位数。"
+                )
+            elif external_adjustments_refused:
+                notes.append(
+                    "⚠️ 外部传入的调整项（现金/债务桥接行）不予采信（INSUFFICIENT_DATA）："
+                    "SOTP 的企业价值仅由业务分部构成，现金/债务/少数股东权益等已由 EV→Equity "
+                    "桥接从权威市场记录中统一处理。外部调整项既不在证据契约的校验范围内，"
+                    "又会与桥接重复计入，故整组拒绝。结果仅作展示参考，不计入共识中位数。"
+                )
+            elif uniform_multiple:
                 notes.append(
                     "⚠️ 不构成分部估值（INSUFFICIENT_DATA）：所有业务线使用同一倍数 "
                     f"（{business[0].applied_multiple:.2f}×），Σ(收入ᵢ×m) ≡ m×Σ收入ᵢ，"
@@ -368,7 +532,9 @@ class SOTPModel(ValuationModel):
                     notes.append(
                         "⚠️ 外部传入分部来源待验证（PENDING_VALIDATION / INSUFFICIENT_DATA）："
                         "引用格式合规不等于文件真实存在，更不等于该文件披露了所声称的分部数据。"
-                        "本仓库无解析器可把外部分部数值绑定到具体申报文件，因此不予采信。"
+                        "本引擎会解析所引用的 SEC 申报文件，并只在"
+                        "「文件确为该发行人该期申报、披露了该分部、且所乘的收入数值与文件自报数值一致」"
+                        "时才采信；任一环节不成立即不予采信。"
                         "结果仅作展示参考，不计入共识中位数。"
                     )
                 else:
@@ -390,10 +556,20 @@ class SOTPModel(ValuationModel):
                     "结果仅作展示参考，不计入共识中位数。"
                 )
         elif evidence_state == SOTP_APPROXIMATE:
-            notes.append(
-                f"分部证据部分可得（APPROXIMATE）：{n_reported}/{len(business)} 个分部有真实收入，"
-                "但适用倍数为公司自身口径，未使用独立同行倍数。"
-            )
+            if multiple_evidence_missing:
+                notes.append(
+                    "⚠️ 外部传入分部的适用倍数缺乏独立证据（APPROXIMATE / 仅展示）："
+                    "分部收入已由申报文件证实、企业价值也满足 EV = 收入 × 倍数的算术一致性，"
+                    "但倍数本身（同行可比公司倍数）在本仓库中没有任何独立验证来源。"
+                    "算术自洽不等于倍数可信 —— 180× 或 999× 的伪造倍数同样自洽。"
+                    "因此该结果不计入共识中位数、不构成正式每股目标、peer_valid=False。"
+                    "（1000× 上限仅为异常量级防护，并非倍数来源验证。）"
+                )
+            else:
+                notes.append(
+                    f"分部证据部分可得（APPROXIMATE）：{n_reported}/{len(business)} 个分部有真实收入，"
+                    "但适用倍数为公司自身口径，未使用独立同行倍数。"
+                )
         if not discount_validated:
             notes.append(
                 "⚠️ Conglomerate discount NOT VALIDATED: classification uncertain (Unknown or Low "
@@ -413,6 +589,8 @@ class SOTPModel(ValuationModel):
             "segments_detail": [s.as_dict() for s in segments],
             "sotp_state": evidence_state,
             "display_only": display_only,
+            "formal_evidence": formal_evidence,
+            "multiple_evidence_verified": multiples_attested,
             "uniform_multiple": uniform_multiple,
             "n_business_segments": len(business),
             "n_independent_segments": n_independent,
@@ -447,13 +625,14 @@ class SOTPModel(ValuationModel):
             # comparable anchor. When the parts are the company's own EV/Revenue
             # split by ML weights (APPROXIMATE / INSUFFICIENT) the peer basis is
             # the subject itself — peer_valid=False so the gate can keep it out
-            # of the consensus median.
+            # of the consensus median. T12: an external set without independent
+            # multiple evidence can never be SOLVED, so it is never peer_valid.
             comparability=make_comparability(
                 currency=getattr(data.market, "currency", None),
                 financial_period="TTM",
                 valuation_date=getattr(data.market, "as_of", None),
                 value_basis="equity_per_share",
-                peer_valid=(evidence_state == SOTP_SOLVED),
+                peer_valid=formal_evidence,
             ),
         )
 
@@ -501,6 +680,7 @@ class SOTPModel(ValuationModel):
                     confidence=float(raw.get("confidence", 1.0) or 1.0),
                     as_of=raw.get("as_of"),
                     independent=True,
+                    is_adjustment=bool(raw.get("is_adjustment", False)),
                     activity=str(raw.get("activity", "") or ""),
                 ))
                 continue
