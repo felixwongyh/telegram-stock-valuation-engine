@@ -77,16 +77,20 @@ _REVENUE_LOCALS = frozenset(
     }
 )
 
-# Axes that describe *where* revenue comes from, in preference order. Business
-# segments are the truest "composition"; product/service and geography are
-# coarse fallbacks; only ONE axis is ever used so mixes are never double-counted.
+#: Only genuine operating-segment axes, in preference order. Product and
+#: geography axes are deliberately absent: they describe a different cut of the
+#: business, so treating them as segments fabricates a segment mix the filing
+#: never disclosed.
 _AXIS_PRIORITY = (
     "StatementBusinessSegmentsAxis",
-    "ProductOrServiceAxis",
     "SegmentsAxis",  # ifrs-full
-    "StatementGeographicalAxis",
 )
 _SEGMENT_AXES = frozenset(_AXIS_PRIORITY)
+
+#: Axes that label a fact as "the operating-segment view" without narrowing it.
+_NON_SUBDIVIDING_AXES = frozenset({
+    "ConsolidationItemsAxis",
+})
 
 # XBRL report helper files that are never the instance document.
 _NON_INSTANCE_XML = re.compile(r"^(r\d+|filingsummary)\.xml$|_(cal|def|lab|pre|ref)\.xml$")
@@ -230,6 +234,12 @@ class FilingBusinessExtractor:
             return None
 
     def _get(self, url: str, headers: Optional[Dict[str, str]] = None):
+        if self._offline:
+            # Offline mode is a hard guarantee: no socket is opened, and a
+            # caller that needs the network gets None rather than a silent
+            # live fetch. Every public entry point funnels through here, so
+            # this is the single place the guarantee has to hold.
+            return None
         client = self._client
         if client is None:
             import httpx
@@ -301,7 +311,7 @@ def parse_segment_revenue(xml_text: str) -> List[Tuple[str, float]]:
         ctx = contexts.get(cref)
         if not ctx:
             continue
-        end, axis, member = ctx
+        end, axis, member, _extra = ctx
         if not axis or not member or not end:
             continue
         value = _to_float(el.text)
@@ -318,9 +328,22 @@ def parse_segment_revenue(xml_text: str) -> List[Tuple[str, float]]:
     return []
 
 
-def _parse_contexts(root: ET.Element) -> Dict[str, Tuple[Optional[str], Optional[str], Optional[str]]]:
-    """Map ``context id -> (endDate, axis, member)`` for segment contexts."""
-    out: Dict[str, Tuple[Optional[str], Optional[str], Optional[str]]] = {}
+def _parse_contexts(root: ET.Element) -> Dict[str, Tuple[Optional[str], Optional[str], Optional[str], int]]:
+    """Map ``context id -> (endDate, axis, member, extra_dimension_count)``.
+
+    Only contexts whose dimensional shape makes them usable as a segment total
+    are represented as having a segment axis:
+
+    * the context must carry exactly one segment axis, and
+    * any other dimension must be a non-subdividing presentation marker.
+
+    ``ProductOrServiceAxis`` and ``StatementGeographicalAxis`` are *not*
+    segment axes: a product or geography breakdown is a different cut of the
+    business, and promoting it to "segment" is precisely the shortcut that
+    produced fabricated segment mixes. They are counted as extra dimensions so
+    such a fact is rejected rather than relabelled.
+    """
+    out: Dict[str, Tuple[Optional[str], Optional[str], Optional[str], int]] = {}
     for el in root.iter():
         if _local(el.tag) != "context":
             continue
@@ -328,18 +351,29 @@ def _parse_contexts(root: ET.Element) -> Dict[str, Tuple[Optional[str], Optional
         if not cid:
             continue
         end: Optional[str] = None
-        axis: Optional[str] = None
-        member: Optional[str] = None
+        axes: List[Tuple[str, str]] = []
         for sub in el.iter():
             lname = _local(sub.tag)
             if lname == "endDate" and sub.text and end is None:
                 end = sub.text.strip()
             elif lname == "explicitMember":
                 dim = _local_attr(sub.get("dimension") or "")
-                if dim in _SEGMENT_AXES and sub.text:
-                    axis = dim
-                    member = sub.text.strip().split(":", 1)[-1]
-        out[cid] = (end, axis, member)
+                member = (sub.text or "").strip().split(":", 1)[-1]
+                if dim and member:
+                    axes.append((dim, member))
+
+        segment_axes = [(a, m) for a, m in axes if a in _SEGMENT_AXES]
+        others = [
+            (a, m)
+            for a, m in axes
+            if a not in _SEGMENT_AXES and a not in _NON_SUBDIVIDING_AXES
+        ]
+        # Exactly one business-segment axis, and no subdividing companion.
+        if len(segment_axes) == 1 and not others:
+            axis, member = segment_axes[0]
+            out[cid] = (end, axis, member, 0)
+        else:
+            out[cid] = (end, None, None, len(others) + max(0, len(segment_axes) - 1))
     return out
 
 
