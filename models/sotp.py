@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from analysis.segment_provenance import assess_segment_set
 from config import ModelName, SolverStatus, get_logger
 from data.models import FinancialData
 from models.base import (
@@ -100,6 +101,10 @@ class SOTPSegment:
     as_of: Optional[str] = None
     independent: bool = False
     is_adjustment: bool = False  # cash / debt bridge line (not a business part)
+    #: What the segment actually does. Required by the provenance contract: a
+    #: label is not an economic-activity description, and without one two
+    #: relabelled copies of the same business cannot be told apart.
+    activity: str = ""
 
     def is_independent_evidence(self) -> bool:
         """True when this business line is valued on its own evidence."""
@@ -122,6 +127,7 @@ class SOTPSegment:
             "confidence": round(float(self.confidence), 3),
             "as_of": self.as_of,
             "independent": self.independent,
+            "activity": self.activity,
         }
 
 
@@ -131,6 +137,21 @@ class SOTPModel(ValuationModel):
     def __init__(self, conglomerate_discount: float = 0.10) -> None:
         super().__init__()
         self.conglomerate_discount = conglomerate_discount
+        #: Trusted source resolver. ``None`` means the fail-closed production
+        #: default (:class:`analysis.segment_provenance.LocalFilingRegistryVerifier`).
+        #:
+        #: Deliberately not reachable from any supported interface. A verifier
+        #: decides whether a segment's evidence is real, so a caller able to
+        #: supply one could verify its own claim. Exposing it on the constructor
+        #: only moved that hole from ``calculate(**kwargs)`` to instantiation, so
+        #: no parameter and no classmethod here accepts one.
+        #:
+        #: Test infrastructure injects through this attribute directly (see
+        #: ``tests/conftest.py``). Writing it is ordinary in-process attribute
+        #: assignment — equivalent to monkeypatching, and outside any library's
+        #: trust boundary. The guarantee is that no *supported* interface accepts
+        #: a verifier.
+        self._source_verifier = None
 
     def applicability_check(self, data: FinancialData, profile: Any) -> Tuple[bool, List[str]]:
         reasons: List[str] = []
@@ -201,6 +222,36 @@ class SOTPModel(ValuationModel):
         adjustments = [s for s in segments if s.is_adjustment]
         total_ev = sum(float(s.segment_ev) for s in segments)
 
+        # ---- Provenance contract (external input only) ----------------------
+        # The derived path builds its own segments from first-party data and is
+        # judged by the evidence rules below; it cannot claim independence
+        # because it sets ``independent=False`` on everything it emits. The
+        # external path is where a caller can assert evidence it does not have,
+        # so the decomposed contract runs there and can only ever withhold.
+        #
+        # The verifier is read from ``self``, never from ``kwargs``. Accepting it
+        # as valuation input would let a caller supply both the claim and its
+        # verdict; ``segment_verifier`` in kwargs is refused outright rather than
+        # silently ignored, so a caller relying on it fails loudly instead of
+        # believing their resolver took effect.
+        provenance = None
+        if externally_supplied:
+            if kwargs.get("segment_verifier") is not None:
+                raise TypeError(
+                    "segment_verifier is a trusted dependency, not valuation input: "
+                    "no supported interface accepts a source verifier"
+                )
+            consolidated_revenue = (
+                float(data.ttm.revenue) if getattr(data, "ttm", None) and data.ttm.revenue
+                else None
+            )
+            provenance = assess_segment_set(
+                business,
+                consolidated_revenue=consolidated_revenue,
+                ticker=getattr(data, "ticker", None),
+                verifier=self._source_verifier,
+            )
+
         # ---- Three-state evidence classification (P1-SOTP) ------------------
         n_independent = sum(1 for s in business if s.is_independent_evidence())
         n_reported = sum(1 for s in business if s.revenue_source == _REV_REPORTED)
@@ -219,6 +270,12 @@ class SOTPModel(ValuationModel):
         # first let caller-supplied segments (force-marked independent) skip the
         # invariant and publish a mix-invariant number as a solved SOTP, with
         # breakdown contradicting itself (uniform_multiple=True, display_only=False).
+        #
+        # The provenance verdict is applied *last*, after the arithmetic and
+        # independence tests, so it can only ever downgrade. An external set
+        # that fails the contract cannot be SOLVED or APPROXIMATE no matter what
+        # ``independent`` flags its caller set, because those flags are not
+        # evidence (see analysis/segment_provenance.py).
         if uniform_multiple:
             evidence_state = SOTP_INSUFFICIENT
         elif business and n_independent == len(business):
@@ -226,6 +283,9 @@ class SOTPModel(ValuationModel):
         elif n_independent > 0 or n_reported > 0:
             evidence_state = SOTP_APPROXIMATE
         else:
+            evidence_state = SOTP_INSUFFICIENT
+
+        if provenance is not None and not provenance.all_validated:
             evidence_state = SOTP_INSUFFICIENT
 
         debt = float(data.market.total_debt or 0.0)
@@ -303,6 +363,26 @@ class SOTPModel(ValuationModel):
                     "结果只取决于公司总营收、与分部拆分无关 —— 等价于用公司自身倍数重述整体，"
                     "不是分部分别定价。结果仅作展示参考，不计入共识中位数。"
                 )
+            elif provenance is not None and not provenance.all_validated:
+                if provenance.any_pending_validation:
+                    notes.append(
+                        "⚠️ 外部传入分部来源待验证（PENDING_VALIDATION / INSUFFICIENT_DATA）："
+                        "引用格式合规不等于文件真实存在，更不等于该文件披露了所声称的分部数据。"
+                        "本仓库无解析器可把外部分部数值绑定到具体申报文件，因此不予采信。"
+                        "结果仅作展示参考，不计入共识中位数。"
+                    )
+                else:
+                    detail = "；".join(
+                        list(provenance.reasons[:3])
+                        + [r for s in provenance.segments[:2] for r in s.reasons[:2]]
+                    )
+                    notes.append(
+                        "⚠️ 外部传入分部未通过证据契约（INSUFFICIENT_DATA）："
+                        "分部身份/数据来源/报告期/估值方法/集团层面勾稽须逐项验证，"
+                        "仅提供标签、不同倍数或自称 independent 均不构成独立证据。"
+                        + (f" 未通过原因：{detail}。" if detail else "")
+                        + "结果仅作展示参考，不计入共识中位数。"
+                    )
             else:
                 notes.append(
                     "⚠️ 分部证据不足（INSUFFICIENT_DATA）：各分部由 ML 业务暴露度按公司自身 "
@@ -338,6 +418,7 @@ class SOTPModel(ValuationModel):
             "n_independent_segments": n_independent,
             "n_reported_revenue_segments": n_reported,
             "n_adjustment_segments": len(adjustments),
+            "segment_provenance": provenance.as_dict() if provenance is not None else None,
             "total_segment_ev": total_ev,
             "debt": debt,
             "cash": cash,
@@ -384,11 +465,20 @@ class SOTPModel(ValuationModel):
     ) -> List[SOTPSegment]:
         """Turn caller-supplied segments into :class:`SOTPSegment` records.
 
-        ``calculate(..., segments=...)`` is the *independent* path: the caller
-        brings real segment values, so those parts are treated as independent
-        evidence (SOLVED). Rich records (``SOTPSegment`` or dicts carrying
-        revenue / multiple / source) keep their detail; a plain ``{label: ev}``
-        map is accepted too (revenue detail then shows as N/A).
+        Supplying segments does **not** make them evidence. The
+        ``independent`` flag set below only records that the caller *claims*
+        these are standalone parts; whether the claim holds is decided by
+        :func:`analysis.segment_provenance.assess_segment_set`, which validates
+        source verification, period, activity, valuation basis and
+        reconciliation separately.
+
+        A well-formed citation is not a verified filing. Because this repository
+        has no resolver that ties an external segment's numbers to a filing, the
+        default verifier cannot set ``segment_associated``, so external segments
+        land in ``PENDING_VALIDATION`` and are downgraded to INSUFFICIENT_DATA.
+
+        No supported interface accepts a source verifier: not ``calculate``
+        kwargs, not the constructor. See :meth:`__init__`.
         """
         out: List[SOTPSegment] = []
         items = supplied.items() if isinstance(supplied, dict) else enumerate(supplied)
@@ -411,6 +501,7 @@ class SOTPModel(ValuationModel):
                     confidence=float(raw.get("confidence", 1.0) or 1.0),
                     as_of=raw.get("as_of"),
                     independent=True,
+                    activity=str(raw.get("activity", "") or ""),
                 ))
                 continue
             # Plain float value ⇒ an externally supplied segment EV.

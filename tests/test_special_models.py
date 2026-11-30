@@ -28,7 +28,7 @@ class TestSpecialModels:
         assert r.value_per_share is not None
         assert r.value_per_share > 0
 
-    def test_sotp_model_runs(self):
+    def test_sotp_model_runs(self, synthetic_source_verifier, sotp_with_verifier):
         d = SyntheticDataProvider().get_financial_data("AAPL")
         d = FinancialNormalizer.normalize_all(d)
         d = DataValidator.validate(d)
@@ -69,13 +69,23 @@ class TestSpecialModels:
         assert r.breakdown["n_independent_segments"] == 0
 
         # ---- Independent external segments ⇒ SOLVED --------------------------
-        r_ok = SOTPModel().run(
+        # Supplying segments is not by itself evidence, and a well-formed
+        # citation is not a verified filing. This test proves the contract
+        # *admits* genuinely verified input, so it injects the synthetic test
+        # resolver from conftest (fabricated accession, not a real filing).
+        from tests.conftest import SYNTHETIC_SOTP_ACCESSION
+
+        r_ok = sotp_with_verifier(synthetic_source_verifier).run(
             d, profile,
             segments=[
                 {"label": "Energy", "segment_ev": 5.0e10, "revenue": 1.0e10,
-                 "applied_multiple": 5.0, "source": "external comps"},
+                 "applied_multiple": 5.0, "multiple_basis": "EV/EBITDA",
+                 "source": f"SEC: {SYNTHETIC_SOTP_ACCESSION}", "as_of": "2025-09-30",
+                 "activity": "Upstream oil and gas production"},
                 {"label": "Utilities", "segment_ev": 3.0e10, "revenue": 5.0e9,
-                 "applied_multiple": 6.0, "source": "external comps"},
+                 "applied_multiple": 6.0, "multiple_basis": "EV/EBITDA",
+                 "source": f"SEC: {SYNTHETIC_SOTP_ACCESSION}", "as_of": "2025-09-30",
+                 "activity": "Regulated electric utility distribution"},
             ],
         )
         assert r_ok.is_success()

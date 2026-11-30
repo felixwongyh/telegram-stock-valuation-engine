@@ -209,7 +209,9 @@ def test_p0_2_uniform_multiple_wins_over_caller_supplied_independence():
     assert not (result.breakdown["uniform_multiple"] and not result.breakdown["display_only"])
 
 
-def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts():
+def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts(
+    synthetic_source_verifier, sotp_with_verifier
+):
     """Independently valued parts with different multiples must not be refused.
 
     V is a hybrid profile, so an all-independent result is reported as
@@ -221,14 +223,23 @@ def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts():
     data = _load("V")
     profile = _ml_profile(data)
 
-    result = SOTPModel().run(
+    # Verified provenance is required, so this test injects the synthetic test
+    # resolver from conftest (fabricated accession, not a real filing). The P0-2
+    # invariant under test is the arithmetic one, not source authority.
+    from tests.conftest import SYNTHETIC_SOTP_ACCESSION
+
+    result = sotp_with_verifier(synthetic_source_verifier).run(
         data,
         profile,
         segments=[
             {"label": "Data Processing", "segment_ev": 3.0e11, "revenue": 1.0e10,
-             "applied_multiple": 30.0, "source": "peer comps"},
-            {"label": "Transactions", "segment_ev": 1.0e11, "revenue": 1.0e10,
-             "applied_multiple": 10.0, "source": "peer comps"},
+             "applied_multiple": 30.0, "multiple_basis": "EV/EBIT",
+             "source": f"SEC: {SYNTHETIC_SOTP_ACCESSION}", "as_of": "2025-09-30",
+             "activity": "Card network data processing"},
+            {"label": "Transactions", "segment_ev": 1.0e11, "revenue": 8.0e9,
+             "applied_multiple": 12.5, "multiple_basis": "EV/Revenue",
+             "source": f"SEC: {SYNTHETIC_SOTP_ACCESSION}", "as_of": "2025-09-30",
+             "activity": "Cross-border money transfer"},
         ],
     )
     assert result.breakdown["uniform_multiple"] is False
