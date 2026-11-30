@@ -2161,6 +2161,8 @@ class MLHybridClassifier:
         from classification.classifier import (
             CLASSIFICATION_STATUS_AMBIGUOUS as _CLS_AMBIGUOUS,
             CLASSIFICATION_STATUS_CONFIDENT as _CLS_CONFIDENT,
+            CLASSIFICATION_STATUS_PENDING as _CLS_PENDING,
+            identity_evidence_insufficient as _identity_insufficient,
             map_sector_industry as _map_sector_industry,
             resolve_identity_economics_status as _resolve_cls_status,
         )
@@ -2184,6 +2186,17 @@ class MLHybridClassifier:
                     f"(p={float(raw_ml_snapshot.get('top1_prob') or 0.0):.1%}) → "
                     f"保守估值路由 {_route_bt.value}"
                 )
+
+        # P0-3 fail-closed: the ML distribution cannot establish an identity
+        # that the underlying evidence does not support. Missing sector *and*
+        # industry means the model set (including DCF) would rest on a guess.
+        if _identity_insufficient(data.market.sector, data.market.industry):
+            cls_status = _CLS_PENDING
+            conflict_note = (
+                "业务身份证据不足：sector/industry 均缺失 → 不路由任何估值模型"
+                "（PENDING_VALIDATION）"
+            )
+            reasons.append(conflict_note)
 
         # ---- M-32: taxonomy participates in routing (cross-family gate) ----
         # Built before model applicability so the structured identity can direct

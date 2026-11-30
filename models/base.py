@@ -225,7 +225,27 @@ class ValuationModel(ABC):
         ...
 
     def run(self, data: Any, profile: Any, **kwargs) -> ValuationResult:
-        """Full pipeline: check applicability, run, validate, gate per-share output."""
+        """Full pipeline: enforce eligibility, check applicability, run, validate, gate.
+
+        Eligibility is enforced *first* and at this boundary, not only in the
+        router. The scenario and Monte Carlo layers call models directly (they
+        vary drivers per draw, which ``run`` cannot express), so a router-only
+        check would leave those paths unguarded — which is exactly how an insurer
+        (CB) came to report three Bank RIM scenarios and a Bank RIM Monte Carlo.
+
+        Order matters: the instrument-level share-basis check runs before the
+        eligibility check, because a wrong share count invalidates every model's
+        per-share output regardless of whether that model was authorized. Both
+        are data-identity verdicts and neither upgrades a status.
+        """
+        basis = share_basis_gate(data)
+        refusal = self._eligibility_refusal(profile)
+        if refusal is not None:
+            if basis.blocks_per_share and refusal.value_per_share is None:
+                # The share basis is the more fundamental defect: report it, and
+                # keep the eligibility verdict attached so neither is lost.
+                refusal.notes = list(refusal.notes or []) + [basis.note()]
+            return refusal
         ok, reasons = self.applicability_check(data, profile)
         if not ok:
             return ValuationResult(
@@ -237,6 +257,43 @@ class ValuationModel(ABC):
         result = self._validate(result)
         result = apply_share_basis_gate(data, result)
         return result
+
+    def _eligibility_refusal(self, profile: Any) -> Optional[ValuationResult]:
+        """Return a refusal result when routing has not authorized this model.
+
+        A profile with no ``applicable_models`` list is *not* an exemption from
+        the share-basis gate — but it does mean the caller never routed, so there
+        is no eligibility claim to contradict. Synthetic profiles in tests
+        therefore keep working without declaring a model set, while any profile
+        that *did* route is held to its own decision.
+        """
+        from analysis.model_eligibility import (
+            IDENTITY_BLOCK_STATUS,
+            classification_unverified,
+            participates_in_routing_contract,
+        )
+
+        if classification_unverified(profile):
+            return ValuationResult(
+                model_name=self.model_name,
+                status=IDENTITY_BLOCK_STATUS,
+                notes=[
+                    "业务身份证据不足（PENDING_VALIDATION）：未建立可执行的模型资格，"
+                    f"拒绝执行 {self.model_name}"
+                ],
+            )
+        if not participates_in_routing_contract(profile):
+            return None
+        from analysis.model_eligibility import check_model_eligibility
+
+        verdict = check_model_eligibility(profile, self.model_name)
+        if verdict.eligible:
+            return None
+        return ValuationResult(
+            model_name=self.model_name,
+            status=verdict.status,
+            notes=[verdict.note()],
+        )
 
     def _validate(self, result: ValuationResult) -> ValuationResult:
         if result.value_per_share is not None:

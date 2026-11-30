@@ -752,6 +752,19 @@ class SolverStatus(str, Enum):
     # range" (benchmark), "constraint interval empty" (dashboard) or a fetch
     # failure (INSUFFICIENT_DATA).
     SHARE_BASIS_UNVERIFIED = "Share Basis Unverified"
+    # The model is not applicable to this business (routing said so, or the
+    # business identity is too weak to establish applicability). A *data/
+    # eligibility* verdict, not a math result: the solver was never entitled to
+    # run, so nothing about its convergence is being reported. Kept separate
+    # from INSUFFICIENT_DATA (an input was missing) and from INFEASIBLE (the
+    # maths found the assumptions contradictory).
+    MODEL_INELIGIBLE = "Model Not Applicable (Eligibility)"
+    # Business identity could not be established well enough to route at all
+    # (e.g. provider omitted both sector and industry, or two candidates tied and
+    # no independent evidence resolved it). Distinct from MODEL_INELIGIBLE: here
+    # no model set was ever authorized, rather than a specific model being
+    # refused by an established route.
+    CLASSIFICATION_UNVERIFIED = "Business Identity Unverified"
     # ---- Phase 2 diagnostics (Session #18): constraint-based implied solver ----
     NON_MONOTONIC = "Non-Monotonic Objective"
     MULTIPLE_ROOTS = "Multiple Roots In Range"

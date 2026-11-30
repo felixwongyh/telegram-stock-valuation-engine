@@ -54,6 +54,29 @@ _REV_ALLOCATED = "allocated"  # 由 ML 权重（或单一营业整体）分摊�
 _REV_NONE = "none"            # 无营收明细（外部仅提供 EV）
 
 
+def _uniform_business_multiple(business: List["SOTPSegment"]) -> bool:
+    """True when every business line is scaled by the *same* multiple.
+
+    With one shared multiple ``m`` the part values are ``revenue_i × m``, so the
+    sum is ``m × Σrevenue_i`` — a function of total revenue only. The segment mix
+    then has no effect on the answer, which means the calculation is not a
+    sum-of-parts at all: it cannot express "segment A is worth more per dollar
+    than segment B", the one thing SOTP exists to do.
+
+    Requires at least two business lines, each with a known multiple, and no
+    adjustment lines counted. Segments carrying distinct multiples are genuine
+    multi-multiple evidence and are unaffected.
+    """
+    multiples = [
+        float(s.applied_multiple)
+        for s in business
+        if s.applied_multiple is not None
+    ]
+    if len(multiples) < 2 or len(multiples) != len(business):
+        return False
+    return max(multiples) - min(multiples) <= 1e-9
+
+
 @dataclass
 class SOTPSegment:
     """One business line of the SOTP with its evidence provenance (P1-SOTP).
@@ -181,7 +204,24 @@ class SOTPModel(ValuationModel):
         # ---- Three-state evidence classification (P1-SOTP) ------------------
         n_independent = sum(1 for s in business if s.is_independent_evidence())
         n_reported = sum(1 for s in business if s.revenue_source == _REV_REPORTED)
-        if business and n_independent == len(business):
+        # A sum-of-parts is only informative when the parts are valued
+        # *differently*. If every business line is scaled by the same multiple m,
+        # then Σ(revenue_i × m) = m × Σrevenue_i, so the answer is a function of
+        # total revenue alone and is **invariant to how revenue is split**. Such
+        # a "SOTP" restates one company-wide multiple; it is not a valuation of
+        # separately valued parts. Reported segment revenue does not rescue it:
+        # a real revenue mix multiplied by one uniform multiple still collapses
+        # to the whole, which is exactly how V (4 revenue lines, one 10× cap)
+        # published $200.10 for a $401.87 stock.
+        uniform_multiple = _uniform_business_multiple(business)
+        # Order matters: the uniform-multiple test is a property of the
+        # *arithmetic*, not of where the segments came from. Checking SOLVED
+        # first let caller-supplied segments (force-marked independent) skip the
+        # invariant and publish a mix-invariant number as a solved SOTP, with
+        # breakdown contradicting itself (uniform_multiple=True, display_only=False).
+        if uniform_multiple:
+            evidence_state = SOTP_INSUFFICIENT
+        elif business and n_independent == len(business):
             evidence_state = SOTP_SOLVED
         elif n_independent > 0 or n_reported > 0:
             evidence_state = SOTP_APPROXIMATE
@@ -256,11 +296,19 @@ class SOTPModel(ValuationModel):
         ]
         notes.extend(bridge.notes)
         if evidence_state == SOTP_INSUFFICIENT:
-            notes.append(
-                "⚠️ 分部证据不足（INSUFFICIENT_DATA）：各分部由 ML 业务暴露度按公司自身 "
-                "EV/Revenue 拆分 → 循环估值，既非独立分部财务数据、亦非独立同行倍数。"
-                "结果仅作展示参考，不计入共识中位数。"
-            )
+            if uniform_multiple:
+                notes.append(
+                    "⚠️ 不构成分部估值（INSUFFICIENT_DATA）：所有业务线使用同一倍数 "
+                    f"（{business[0].applied_multiple:.2f}×），Σ(收入ᵢ×m) ≡ m×Σ收入ᵢ，"
+                    "结果只取决于公司总营收、与分部拆分无关 —— 等价于用公司自身倍数重述整体，"
+                    "不是分部分别定价。结果仅作展示参考，不计入共识中位数。"
+                )
+            else:
+                notes.append(
+                    "⚠️ 分部证据不足（INSUFFICIENT_DATA）：各分部由 ML 业务暴露度按公司自身 "
+                    "EV/Revenue 拆分 → 循环估值，既非独立分部财务数据、亦非独立同行倍数。"
+                    "结果仅作展示参考，不计入共识中位数。"
+                )
         elif evidence_state == SOTP_APPROXIMATE:
             notes.append(
                 f"分部证据部分可得（APPROXIMATE）：{n_reported}/{len(business)} 个分部有真实收入，"
@@ -285,6 +333,7 @@ class SOTPModel(ValuationModel):
             "segments_detail": [s.as_dict() for s in segments],
             "sotp_state": evidence_state,
             "display_only": display_only,
+            "uniform_multiple": uniform_multiple,
             "n_business_segments": len(business),
             "n_independent_segments": n_independent,
             "n_reported_revenue_segments": n_reported,

@@ -119,7 +119,103 @@ class ScenarioAnalyzer:
                 sv.blocked = True
         return results
 
+    def _eligibility_refusal(
+        self, data: FinancialData, profile: Any
+    ) -> Optional[Dict[str, ScenarioValuation]]:
+        """Return a refusal band when no scenario model may run.
+
+        Two independent refusals, in order of how fundamental they are:
+
+        1. **Share basis** — if the share count and the quoted price are not the
+           same unit/class, no per-share scenario value is publishable at all,
+           whatever the model. This is an instrument-level data-identity verdict.
+        2. **Model eligibility** — routing did not authorize the model the band
+           would have used.
+
+        Returns the three canonical keys so every consumer's ``scenarios.get(...)``
+        keeps working. An empty dict would render as a header with no rows; a bare
+        ``None`` would look like a solver failure. ``scenario_kind="ineligible"``
+        lets the report say "not applicable" instead of "no solution".
+        """
+        from analysis.model_eligibility import block_reason_for
+        from models.base import share_basis_gate
+
+        model = "Bank RIM" if self._wants_cost_of_equity(profile) else "DCF"
+        basis = share_basis_gate(data)
+        verdict = basis.describe()
+        ineligible = block_reason_for(profile, model)
+        if basis.blocks_per_share:
+            # Both defects can be present at once (BRK-B: Class-A-equivalent
+            # count vs Class-B quote, and no bank model authorized). Report the
+            # instrument-level one as the headline but never drop the other.
+            notes = [basis.note()] + ([ineligible] if ineligible else [])
+            return self._refusal_band(
+                profile,
+                model=model,
+                reasons=notes,
+                share_basis=verdict,
+                blocked=True,
+            )
+        if ineligible is None:
+            return None
+        return self._refusal_band(profile, model=model, reasons=[ineligible])
+
+    @staticmethod
+    def _refusal_band(
+        profile: Any,
+        *,
+        model: str,
+        reasons: List[str],
+        share_basis: Optional[Dict[str, Any]] = None,
+        blocked: bool = False,
+    ) -> Dict[str, ScenarioValuation]:
+        from valuation.caliber import build_caliber_contract
+
+        # Carry the engine-declared caliber so the band cannot read as a
+        # main-model / scenario disagreement. The refusal is *not* a valuation,
+        # but it belongs to the same caliber branch, and a report comparing
+        # labels must see one caliber, not two.
+        discount_label = build_caliber_contract(profile).discount.value
+        return {
+            st.value: ScenarioValuation(
+                scenario=st.value,
+                value_per_share=None,
+                wacc=0.0,
+                terminal_growth=0.0,
+                notes=list(reasons),
+                scenario_kind="ineligible",
+                assumptions={
+                    "model": model,
+                    "ineligible": True,
+                    "discount_label": discount_label,
+                },
+                blocked=blocked,
+                share_basis=share_basis,
+            )
+            for st in ScenarioType
+        }
+
+    @staticmethod
+    def _wants_cost_of_equity(profile: Any) -> bool:
+        """Which model the scenario band would have used, before eligibility.
+
+        Mirrors the branch in :meth:`run_all` so the refusal names the model that
+        was actually about to run.
+        """
+        from valuation.caliber import DiscountCaliber, build_caliber_contract
+
+        contract = build_caliber_contract(profile)
+        return contract.discount is DiscountCaliber.COST_OF_EQUITY
+
     def run_all(self, data: FinancialData, profile: Any) -> Dict[str, ScenarioValuation]:
+        # Eligibility is enforced before either branch runs. The financial branch
+        # calls ``BankRIMModel.calculate`` directly (it must vary β and ROE per
+        # scenario, which ``run`` cannot express), so a check inside ``run`` alone
+        # would never fire for the very path that produced CB's three Bank RIM
+        # scenario values.
+        refusal = self._eligibility_refusal(data, profile)
+        if refusal is not None:
+            return refusal
         # The discount caliber is an ENGINE output (CaliberContract), not a
         # render-time guess. When the engine declares a cost-of-equity caliber
         # (banks / insurers) the DCF path is a forbidden caliber here.
@@ -316,6 +412,9 @@ class ScenarioAnalyzer:
         (WACC / terminal growth) is the cost-of-capital sensitivity, so we
         delegate to ``run_all`` and relabel.
         """
+        refusal = self._eligibility_refusal(data, profile)
+        if refusal is not None:
+            return refusal
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             return self._gate_results(
@@ -410,6 +509,9 @@ class ScenarioAnalyzer:
         For non-financials: the existing operating Bear/Base/Bull (revenue /
         margin multipliers → CapEx / D&A / NWC → FCF), holding WACC at base.
         """
+        refusal = self._eligibility_refusal(data, profile)
+        if refusal is not None:
+            return refusal
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             return self._gate_results(
@@ -511,6 +613,9 @@ class ScenarioAnalyzer:
         different forecast paths). Returns an explanatory empty dict so the
         report shows a clear N/A.
         """
+        refusal = self._eligibility_refusal(data, profile)
+        if refusal is not None:
+            return refusal
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             results = self._run_financial_scenarios(data, profile, contract)
@@ -680,6 +785,9 @@ class ScenarioAnalyzer:
     def run_operating(
         self, data: FinancialData, profile: Any
     ) -> Dict[str, ScenarioValuation]:
+        refusal = self._eligibility_refusal(data, profile)
+        if refusal is not None:
+            return refusal
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             # DCF operating scenarios (revenue/margin/CapEx/FCF) are a forbidden

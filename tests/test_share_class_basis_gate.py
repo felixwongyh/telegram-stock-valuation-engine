@@ -277,7 +277,14 @@ def test_gate_never_upgrades_an_unsuccessful_result():
             return ValuationResult(model_name="X", status=SolverStatus.INSUFFICIENT_DATA,
                                    notes=["no inputs"])
 
-    r = _Declining(name="X").run(_load("BRK-B"), _profile(_load("BRK-B")))
+    model = _Declining(name="X")
+    profile = _profile(_load("BRK-B"))
+    # The synthetic model is not part of any real routing decision, so it has to
+    # be authorized explicitly; otherwise the eligibility contract (which runs
+    # first) refuses it and this test would no longer be exercising the
+    # share-basis gate at all.
+    profile.applicable_models = list(profile.applicable_models) + [model.model_name]
+    r = model.run(_load("BRK-B"), profile)
     assert r.status is SolverStatus.INSUFFICIENT_DATA
     assert r.value_per_share is None
 

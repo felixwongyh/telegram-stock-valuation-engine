@@ -258,23 +258,36 @@ class SensitivityAnalyzer:
 
         return resolve_forecast_horizon(business_type_from_profile(profile))
 
-    def _blocked_matrix(self, data: FinancialData, title: str) -> Optional[SensitivityMatrix]:
-        """Return a withheld matrix when the share basis is unsound, else None.
+    def _blocked_matrix(
+        self, data: FinancialData, title: str, profile: Any = None
+    ) -> Optional[SensitivityMatrix]:
+        """Return a withheld matrix when the grid must not be published.
 
-        Both matrices divide an equity value by ``shares_outstanding`` per cell,
-        so a dual-class unit error scales the entire grid. Withhold rather than
-        print a table of numbers that are wrong by a constant factor.
+        Two independent refusals, in order of how fundamental they are:
+
+        1. **Share basis** — every cell divides an equity value by
+           ``shares_outstanding``, so a dual-class unit error scales the entire
+           grid by a constant factor.
+        2. **Model eligibility** — both matrices are DCF wrappers. When routing
+           did not authorize DCF for this business, the grid is a DCF valuation
+           by another name and must be withheld like one. ``profile`` is optional
+           so pre-routing callers keep their existing share-basis-only behaviour.
         """
         from models.base import share_basis_gate
 
         assessment = share_basis_gate(data)
-        if not assessment.blocks_per_share:
+        reason = assessment.note() if assessment.blocks_per_share else None
+        if reason is None and profile is not None:
+            from analysis.model_eligibility import block_reason_for
+
+            reason = block_reason_for(profile, "DCF")
+        if reason is None:
             return None
         return SensitivityMatrix(
             title=title,
             rows=[], cols=[], row_label="WACC", col_label="Terminal g",
             values=[],
-            blocked_reason=assessment.note(),
+            blocked_reason=reason,
         )
 
     def wacc_vs_terminal_growth(
@@ -290,7 +303,9 @@ class SensitivityAnalyzer:
         from config import ScenarioType
 
         blocked = self._blocked_matrix(
-            data, "WACC vs Terminal Growth — Value per Share ($) (centered on actual base)"
+            data,
+            "WACC vs Terminal Growth — Value per Share ($) (centered on actual base)",
+            profile,
         )
         if blocked is not None:
             return blocked
@@ -421,7 +436,7 @@ class SensitivityAnalyzer:
         self, data: FinancialData, profile: Any
     ) -> SensitivityMatrix:
         blocked = self._blocked_matrix(
-            data, "Revenue CAGR vs Op Margin — Value per Share ($)"
+            data, "Revenue CAGR vs Op Margin — Value per Share ($)", profile
         )
         if blocked is not None:
             return blocked

@@ -106,9 +106,35 @@ class TestMarginBounds:
 # ---------------------------------------------------------------------------
 
 class TestHistoricalFallback:
-    def test_bank_falls_back_to_historical(self):
+    def test_bank_never_runs_the_dcf_monte_carlo(self):
+        """A bank must not reach the DCF simulation at all.
+
+        The DCF Monte Carlo perturbs revenue CAGR / operating margin / WACC /
+        terminal growth, none of which is defined for a borrowing business. This
+        used to fall back to historical mode *inside* the DCF simulator, which
+        still meant a bank's distribution came from DCF drivers. Eligibility now
+        refuses the DCF simulator outright; the bank distribution comes from
+        ``run_bank`` (Bank RIM, Ke × ROE) instead.
+        """
         data, profile = _load("JPM")
         assert _dcf_value(data, profile) is None  # bank: DCF is a forbidden caliber
+        res = MonteCarloSimulator().run(data, profile, mode=MODE_BASE_CASE, dcf_value=None)
+        assert res.n_simulations == 0
+        assert res.percentiles == {}
+        assert any("模型不适用" in n for n in res.notes), res.notes
+
+    def test_bank_uses_the_bank_simulator(self):
+        """The authorized bank path is Bank RIM, not the DCF drivers."""
+        data, profile = _load("JPM")
+        assert "Bank RIM" in profile.applicable_models
+        res = MonteCarloSimulator().run_bank(data, profile)
+        assert res.is_bank is True
+        assert res.n_simulations > 0
+
+    def test_unsolved_dcf_still_falls_back_to_historical(self):
+        """The historical fallback is for an eligible-but-unsolved DCF."""
+        data, profile = _load("MSFT")
+        assert "DCF" in profile.applicable_models
         res = MonteCarloSimulator().run(data, profile, mode=MODE_BASE_CASE, dcf_value=None)
         assert res.mode == MODE_HISTORICAL
         assert any("回退" in n for n in res.notes), res.notes

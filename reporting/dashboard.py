@@ -38,6 +38,8 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.FLAT_OBJECTIVE.value: "不可解（对该假设无敏感度）",
     SolverStatus.INFEASIBLE.value: "不可解（约束假设互相冲突）",
     SolverStatus.SHARE_BASIS_UNVERIFIED.value: "不适用（股数口径无法核实）",
+    SolverStatus.MODEL_INELIGIBLE.value: "不适用（模型资格未通过）",
+    SolverStatus.CLASSIFICATION_UNVERIFIED.value: "不适用（业务身份证据不足）",
 }
 
 # Reader-facing labels for the Reverse-DCF growth-band verdict. The verdict is

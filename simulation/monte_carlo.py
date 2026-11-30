@@ -277,6 +277,47 @@ class MonteCarloSimulator:
             "margin_offsets": margin_offsets,
         }
 
+    def _eligibility_refusal(
+        self, data: FinancialData, profile: Any, model: str, *, is_bank: bool
+    ) -> Optional["MonteCarloResult"]:
+        """Return an N/A result when this simulation must not run.
+
+        Two independent refusals, in the same order the model layer uses:
+
+        1. **Share basis** — the simulation divides equity by a share count and
+           publishes per-share percentiles with no status field to demote, so a
+           unit/class mismatch invalidates the whole distribution.
+        2. **Model eligibility** — the simulated model was not authorized.
+
+        Both entry points need this. The bot picks ``run_bank`` from
+        ``profile.is_financial_institution`` — an archetype flag, not an
+        eligibility decision — so an insurer with only P/E and P/B eligible
+        still reached the Bank RIM simulator and published a 2,000-draw
+        distribution. The flag is not permission; the applicable-model set is.
+        """
+        from analysis.model_eligibility import block_reason_for
+        from data.share_class import blocking_reason
+
+        notes: List[str] = []
+        basis_reason = blocking_reason(data)
+        if basis_reason is not None:
+            notes.append(basis_reason)
+        ineligible = block_reason_for(profile, model)
+        if ineligible is not None:
+            notes.append(ineligible)
+        if not notes:
+            return None
+        return MonteCarloResult(
+            n_simulations=0,
+            values=[],
+            percentiles={},
+            mean_value=0.0,
+            median_value=0.0,
+            std_dev=0.0,
+            notes=notes,
+            is_bank=is_bank,
+        )
+
     def run(
         self,
         data: FinancialData,
@@ -284,26 +325,17 @@ class MonteCarloSimulator:
         mode: Optional[str] = None,
         dcf_value: Optional[float] = None,
     ) -> MonteCarloResult:
+        # The DCF Monte Carlo perturbs DCF assumptions, so it is authorized only
+        # when DCF itself is eligible for this business.
+        refusal = self._eligibility_refusal(data, profile, "DCF", is_bank=False)
+        if refusal is not None:
+            return refusal
         ttm = data.ttm
         if ttm is None or ttm.revenue is None or ttm.shares_outstanding is None or ttm.shares_outstanding <= 0:
             return MonteCarloResult(
                 n_simulations=0, values=[],
                 percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
                 notes=["Insufficient TTM data for Monte Carlo"],
-            )
-
-        # Fail-closed on an unsound share basis: the simulation divides equity by
-        # ``ttm.shares_outstanding`` and reports per-share percentiles, so a
-        # unit/class mismatch would publish a wrong distribution with no status
-        # field to demote. Withhold the simulation entirely instead.
-        from data.share_class import blocking_reason
-
-        _basis = blocking_reason(data)
-        if _basis is not None:
-            return MonteCarloResult(
-                n_simulations=0, values=[],
-                percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
-                notes=[_basis],
             )
 
         run_mode = (mode or getattr(self.cfg, "mode", None) or MODE_BASE_CASE).lower()
@@ -726,18 +758,12 @@ class MonteCarloSimulator:
             _book_equity_per_share,
         )
 
-        # Same fail-closed basis check as ``run``: the bank path divides book
-        # equity by a share count and reports per-share percentiles.
-        from data.share_class import blocking_reason
-
-        _basis = blocking_reason(data)
-        if _basis is not None:
-            return MonteCarloResult(
-                n_simulations=0, values=[],
-                percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
-                notes=[_basis],
-                is_bank=True,
-            )
+        # The bank path re-runs Bank RIM per draw, so Bank RIM must be eligible.
+        # ``is_financial_institution`` alone is not evidence of that: CB is a
+        # financial institution with no bank model in its eligible set.
+        refusal = self._eligibility_refusal(data, profile, "Bank RIM", is_bank=True)
+        if refusal is not None:
+            return refusal
 
         ttm = data.ttm
         price = data.market.current_price

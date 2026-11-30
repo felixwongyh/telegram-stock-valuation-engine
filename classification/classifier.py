@@ -54,7 +54,14 @@ ASSET_LIGHT_TYPES: frozenset = frozenset({
 # identity, we must not silently adopt the top-1 as the valuation prototype.
 CLASSIFICATION_STATUS_CONFIDENT: str = "confident"
 CLASSIFICATION_STATUS_AMBIGUOUS: str = "ambiguous / review_required"
+# Business identity could not be established from the available evidence (no
+# sector *and* no industry, or a top-score tie). Nothing may be routed: the
+# eligibility layer refuses every model for this status (P0-3 fail-closed).
+CLASSIFICATION_STATUS_PENDING: str = "PENDING_VALIDATION"
 IDENTITY_CONFLICT_RATIO_FLOOR: float = 2.0
+# Two candidates within this absolute score difference are a tie: the rule
+# engine has no evidence to prefer one, so enum order must not decide.
+SCORE_TIE_EPSILON: float = 1e-9
 # Technology-family identities. A disagreement that stays inside this family
 # (ML says Semiconductor, industry says Software) is a *prototype* conflict →
 # collapse to the broad large-cap tech route instead of either narrow label.
@@ -125,6 +132,36 @@ def resolve_identity_economics_status(
         f"不静默采用 top-1 作为估值原型，保守路由 → {route.value}"
     )
     return CLASSIFICATION_STATUS_AMBIGUOUS, route, note
+
+
+def identity_evidence_insufficient(
+    sector: Optional[str], industry: Optional[str]
+) -> bool:
+    """True when neither sector nor industry is known.
+
+    Without either field there is no external fact about what the company sells.
+    The rule engine then falls back to keyword hits and a "Conglomerate" default,
+    which previously produced a *confident* industrial-DCF route from zero
+    identity evidence (P0-3). Absent both fields the honest answer is "identity
+    not established", not a prototype.
+    """
+    return not (sector or industry)
+
+
+def top_score_is_tie(sorted_scores: List[Tuple[Any, float]]) -> bool:
+    """True when the top two candidates cannot be separated by evidence.
+
+    ``sorted`` is stable, so with equal scores the winner is decided by dict
+    insertion (i.e. enum declaration) order — a coin flip presented as a
+    confident classification (P0-3). A tie means the engine has no basis to
+    prefer either candidate, so it must not route as if it did.
+    """
+    if len(sorted_scores) < 2:
+        return False
+    top, second = sorted_scores[0][1], sorted_scores[1][1]
+    if top <= 0:
+        return False
+    return abs(top - second) <= SCORE_TIE_EPSILON
 
 # ---------------------------------------------------------------------------
 # Sector/Industry → BusinessType hard mapping
@@ -647,6 +684,18 @@ class BusinessClassifier:
             best_bt = BusinessType.UNKNOWN
             reasons.append("No strong signals; defaulting to Unknown")
 
+        # P0-3: a top-score tie is not evidence. Without this, `sorted`'s
+        # stability lets enum declaration order pick the winner (Insurance
+        # before Conglomerate for BRK-B) and the result is still reported as
+        # confident with 0.80 confidence.
+        score_tie = top_score_is_tie(sorted_scores)
+        if score_tie:
+            runner_up = sorted_scores[1][0]
+            reasons.append(
+                f"Top-score tie: '{best_bt.value}' and '{runner_up.value}' both score "
+                f"{best_score:.2f}; no evidence prefers either — identity not established"
+            )
+
         # ================================================================
         # ISSUE #1 — Confidence transparency audit trail (rule-engine version)
         # ================================================================
@@ -678,6 +727,23 @@ class BusinessClassifier:
                     reason=f"sector/industry missing from data provider; confidence capped to 55% (was {old:.1%})",
                 ))
             reasons.append("sector/industry missing; classification confidence capped")
+
+        # A tied top score carries no more information than a coin flip, so the
+        # confidence must reflect that rather than inherit 0.80 from the score.
+        if score_tie:
+            old = confidence
+            confidence = min(confidence, 0.50)
+            delta = round(confidence - old, 4)
+            if abs(delta) > 1e-6:
+                adjustments.append(ConfidenceAdjustment(
+                    step_name="Top-score tie cap",
+                    delta=delta,
+                    reason=(
+                        f"top-1 tie between '{best_bt.value}' and "
+                        f"'{sorted_scores[1][0].value}' (both {best_score:.2f}); "
+                        f"confidence capped to 50% (was {old:.1%})"
+                    ),
+                ))
 
         # ================================================================
         # ISSUE #1b — Asset-light prototype conflict (rule-engine mirror)
@@ -763,6 +829,30 @@ class BusinessClassifier:
                 f"Classification {cls_status}: identity '{identity_bt.value if identity_bt else 'N/A'}' "
                 f"vs top-1 '{best_bt.value}' (ratio={ratio:.2f}) → 保守估值路由 {routing_bt.value}"
             )
+
+        # P0-3 fail-closed: with no sector *and* no industry there is no external
+        # fact about what the company sells, so no prototype is defensible. The
+        # eligibility layer refuses every model for PENDING_VALIDATION, which is
+        # what stops "provider dropped the labels" from becoming a confident
+        # industrial DCF.
+        if identity_evidence_insufficient(data.market.sector, data.market.industry):
+            cls_status = CLASSIFICATION_STATUS_PENDING
+            conflict_note = (
+                "业务身份证据不足：sector/industry 均缺失 → 不路由任何估值模型"
+                "（PENDING_VALIDATION）"
+            )
+            reasons.append(conflict_note)
+        elif score_tie and cls_status == CLASSIFICATION_STATUS_CONFIDENT:
+            # A tie is evidence that two archetypes fit equally well, not a
+            # licence to let enum order decide. Downgrade to review_required so
+            # the winner is never presented as a confident identity.
+            cls_status = CLASSIFICATION_STATUS_AMBIGUOUS
+            conflict_note = (
+                f"业务身份不唯一：'{best_bt.value}' 与 "
+                f"'{sorted_scores[1][0].value}' 得分并列（{best_score:.2f}），"
+                "不以枚举顺序择一作为确定身份（review_required）"
+            )
+            reasons.append(conflict_note)
 
         # ---- M-32: taxonomy participates in routing (cross-family gate) ----
         # Build the taxonomy profile here — before model applicability — so the
