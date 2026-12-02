@@ -353,7 +353,8 @@ class TestStatusLabelIsInert:
         assert _status_label(SolverStatus.SOLVED) == "Solved"
         assert _status_label(SolverStatus.INFEASIBLE) == "Infeasible Assumptions"
         assert _status_label("plain") == "plain"
-        assert _status_label(None) == "NoneType"
+        # R3.5.3: unknown objects get the fixed neutral label, not a class name.
+        assert _status_label(None) == "<unknown status>"
 
     def test_no_property_or_dunder_executes(self):
         from models.base import _status_label
@@ -383,7 +384,8 @@ class TestStatusLabelIsInert:
                 calls["getattr"] += 1
                 raise RuntimeError(item)
 
-        assert _status_label(Hostile()) == "Hostile"
+        # R3.5.3: the class name is no longer echoed, so the label is neutral.
+        assert _status_label(Hostile()) == "<unknown status>"
         assert calls == {"value": 0, "name": 0, "str": 0, "repr": 0, "getattr": 0}
 
     def test_str_subclass_does_not_donate_a_solved_label(self):
@@ -397,7 +399,8 @@ class TestStatusLabelIsInert:
             def __hash__(self):
                 return 0
 
-        assert _status_label(LyingStr("Solved")) == "LyingStr"
+        # R3.5.3: a subclass name is not echoed either; the label is neutral.
+        assert _status_label(LyingStr("Solved")) == "<unknown status>"
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +468,9 @@ class TestDisplayClassification:
 
         line, result = self._render_status(Lying())
         assert result.is_success() is False
-        assert "Lying" in line
+        # R3.5.3: the class name is not echoed at all, so neither "Lying" nor a
+        # forged "Solved" can appear.
+        assert "Lying" not in line
         assert "**DCF-X:** Solved" not in line
 
     def test_genuine_failure_status_keeps_its_verdict(self):

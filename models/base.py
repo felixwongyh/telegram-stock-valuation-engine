@@ -664,10 +664,15 @@ def _status_label(status: Any) -> str:
     * an exact :class:`SolverStatus` member is mapped through its identity, so
       even its own ``.value`` is never fetched;
     * an exact built-in ``str`` is its own label;
-    * anything else — including a ``str`` subclass, a same-named clone, or an
-      object with a hostile ``__hash__``/``__eq__``/``__str__``/``.value`` —
-      falls back to the type's *name*, which requires no attribute access on the
-      instance and no formatting of it.
+    * **anything else gets the fixed** :data:`_UNKNOWN_STATUS_LABEL`.
+
+    The last branch is deliberately *not* the type's name. A class name is
+    attacker-chosen when the class is created dynamically, so echoing it lets a
+    result forge a label (``type("Solved\\n", (), {})()`` renders as a solve) or
+    inject fabricated report lines. Reading ``__name__`` also executes a
+    metaclass ``__name__`` property. A diagnostic label is not worth running
+    caller code or printing caller text, so unknown objects are all reported
+    identically.
 
     Identity — never ``==`` — decides whether the real enum is present.
     """
@@ -675,13 +680,7 @@ def _status_label(status: Any) -> str:
         return _STATUS_LABELS_BY_IDENTITY.get(id(status), _UNKNOWN_STATUS_LABEL)
     if type(status) is str:
         return status
-    try:
-        # ``type(...)`` reads no instance attribute; ``__name__`` on a class is
-        # still guarded because a hostile metaclass can expose a descriptor.
-        name = type.__getattribute__(type(status), "__name__")
-    except Exception:  # noqa: BLE001 - a label must not fail on hostile input
-        return _UNKNOWN_STATUS_LABEL
-    return name if type(name) is str else _UNKNOWN_STATUS_LABEL
+    return _UNKNOWN_STATUS_LABEL
 
 
 def _declared_slot_names(cls: type) -> List[str]:

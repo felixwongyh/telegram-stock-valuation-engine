@@ -554,9 +554,11 @@ class TestAnalyzerSurvivesHostileStatus:
                 raise RuntimeError("boom")
 
         assert _status_label(SolverStatus.SOLVED) == "Solved"
-        assert _status_label(_Bare()) == "_Bare"
-        assert _status_label(_RaisingValue()) == "_RaisingValue"
-        assert _status_label(None) == "NoneType"
+        # R3.5.3: an unknown object gets a fixed neutral label, never its own
+        # class name — a class name is attacker-chosen and was forgeable.
+        assert _status_label(_Bare()) == "<unknown status>"
+        assert _status_label(_RaisingValue()) == "<unknown status>"
+        assert _status_label(None) == "<unknown status>"
 
     def test_unapproved_status_does_not_abort_analysis(self):
         import json

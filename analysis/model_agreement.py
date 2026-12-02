@@ -222,6 +222,36 @@ def _level_from_cv(cv: float) -> str:
     return "Very Weak"
 
 
+#: Basis value used when a declared basis is absent or cannot be trusted.
+UNKNOWN_SHARE_BASIS = "unknown"
+
+
+def trusted_share_basis(value: Any) -> Optional[str]:
+    """The basis as a trusted primitive, or ``None`` when it cannot be trusted.
+
+    ``basis`` lives on a ``ValuationResult.share_count``, which crosses the
+    consumer boundary, so it may be any object at all. Only an exact built-in
+    ``str`` is accepted; everything else (a ``str`` subclass, an object with a
+    lying ``__eq__``/``__str__``/``__format__``) is rejected.
+
+    ``type(value) is str`` rather than ``isinstance``: a ``str`` subclass can
+    override ``__eq__``/``__ne__``/``__hash__``/``__str__``/``__format__``, and
+    every consumer compares the result and interpolates it into a report line.
+    No method on ``value`` is ever called here.
+
+    This is the only place the basis trust boundary is crossed, so the audit
+    row, the ``share_count_bases`` field and the human-readable note cannot
+    disagree about what a basis is.
+    """
+    return value if type(value) is str else None
+
+
+def normalize_share_basis(value: Any) -> str:
+    """``trusted_share_basis()`` as a printable primitive (unknown when absent)."""
+    text = trusted_share_basis(value)
+    return UNKNOWN_SHARE_BASIS if text is None else text
+
+
 @dataclass
 class ShareCountAuditRow:
     """One row of the Share Count Audit Table (Phase F / P2).
@@ -728,7 +758,13 @@ class ModelAgreementAnalyzer:
                 # An unapproved status yields ``is_success() is False`` (R-1) and
                 # lands in this bucket; raising on ``.value`` would let one
                 # malformed result abort the whole agreement computation.
-                reason = "; ".join(r.notes) if r.notes else _status_label(r.status)
+                # R3.5.3 — ``notes`` is caller-supplied too. Only exact ``str``
+                # members are joined; a hostile ``__str__`` would otherwise
+                # abort ``analyze()``, which production calls unguarded.
+                _note_text = "; ".join(
+                    n for n in (getattr(r, "notes", None) or [])
+                    if type(n) is str)
+                reason = _note_text or _status_label(r.status)
                 if (r.breakdown or {}).get("display_only") and value_per_share is not None:
                     # A model may self-declare display-only (P1-SOTP: an SOTP
                     # whose parts are just ML exposures split by the company's
@@ -763,7 +799,11 @@ class ModelAgreementAnalyzer:
         for _name, _r in results.items():
             _sc = getattr(_r, "share_count", None)
             if _sc is not None:
-                share_bases[_name] = _sc.basis
+                # Normalized at the boundary: ``share_bases`` is rendered in a
+                # note and exposed on ``share_count_bases``, so it must never
+                # hold the caller's object.
+                share_bases[_name] = normalize_share_basis(
+                    getattr(_sc, "basis", UNKNOWN_SHARE_BASIS))
         share_ref, share_ref_src = self._resolve_share_reference(data, solved, results)
         # P0-3: gate the per-share conclusion on the *independent* share-count
         # evidence (market-implied vs filing period-end vs diluted weighted
@@ -804,13 +844,16 @@ class ModelAgreementAnalyzer:
             # with a lying ``__eq__``/``__ne__`` must not be able to make a
             # mismatched denominator read as expected: unapproved values are
             # reported as unknown rather than silently equivalent.
-            _basis_text = _basis if type(_basis) is str else None
-            if _exp is not None and _basis_text is not None and _basis_text != "unknown":
+            _basis_text = trusted_share_basis(_basis)
+            # One classification drives both the audit row and the note below,
+            # so the two can never disagree.
+            _basis_label = UNKNOWN_SHARE_BASIS if _basis_text is None else _basis_text
+            if _exp is not None and _basis_text is not None and _basis_text != UNKNOWN_SHARE_BASIS:
                 _basis_ok = (_basis_text == _exp)
             elif _exp is not None and _basis_text is None and _basis is not None:
                 _basis_ok = False
             share_audit.append(ShareCountAuditRow(
-                _name, _used, _basis_text if _basis_text is not None else "unknown",
+                _name, _used, _basis_label,
                 _dev, _comparable,
                 source=getattr(_sc, "source", "") or "",
                 as_of=getattr(_sc, "as_of", None),
@@ -819,7 +862,7 @@ class ModelAgreementAnalyzer:
             if not _comparable and _name in solved:
                 share_incomparable.append((
                     _name,
-                    f"股数 {float(_used):,.0f}（{_basis}）vs 参考 {share_ref:,.0f}"
+                    f"股数 {float(_used):,.0f}（{_basis_label}）vs 参考 {share_ref:,.0f}"
                     f"（偏差 {abs(_dev):.0%}）",
                 ))
         _incomp_names = {n for n, _ in share_incomparable}

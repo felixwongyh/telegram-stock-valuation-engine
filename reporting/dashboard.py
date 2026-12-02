@@ -933,7 +933,10 @@ class ValuationReportBuilder:
                             f"(WACC={_fmt_pct(r.breakdown.get('wacc_lo_industry',0))}) → {_fmt_share(w_lo)}  "
                             f"| 行业上沿 (WACC={_fmt_pct(r.breakdown.get('wacc_hi_industry',0))}) → {_fmt_share(w_hi)}"
                         )
-                for n in r.notes:
+                # R3.5.3: notes are caller-supplied result state. Only exact
+                # str members are rendered, so a hostile ``__str__`` cannot
+                # abort the report for every other model.
+                for n in _safe_notes(getattr(r, "notes", None)):
                     lines.append(f"    ‣ {n}")
                 if name.startswith("DCF") and getattr(r, "breakdown", None):
                     dcf_breakdown = r.breakdown
@@ -964,9 +967,8 @@ class ValuationReportBuilder:
                         else:
                             _label = _status_text
                 lines.append(f"• **{name}:** {_label}")
-                if r.notes:
-                    for n in r.notes[:2]:
-                        lines.append(f"    ‣ {n}")
+                for n in _safe_notes(getattr(r, "notes", None))[:2]:
+                    lines.append(f"    ‣ {n}")
 
         # ---- Peer-multiple provenance (Phase 3.2) ---------------------------
         # The report must state HOW each relative multiple's peer anchor was
