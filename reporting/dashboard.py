@@ -17,6 +17,7 @@ from config import (
 from data.models import CompanyProfile, FinancialData
 
 from analysis.model_agreement import _EXCLUDED_FROM_MEDIAN
+from models.base import _status_label
 from models.multiples import PEER_SOURCE_LABELS
 from reporting.math_audit import valuation_band_from_model_gap
 from valuation.caliber import DiscountCaliber, MetricMeaning, build_caliber_contract
@@ -710,7 +711,11 @@ class ValuationReportBuilder:
                 if _verdict.get("blocks_per_share"):
                     _label = _MODEL_STATUS_LABELS[SolverStatus.SHARE_BASIS_UNVERIFIED.value]
                 else:
-                    _label = _MODEL_STATUS_LABELS.get(r.status.value, r.status.value)
+                    # T12.1.4R3.5.1 — a caller-supplied status may be any object,
+                    # so it is read as a string defensively rather than via
+                    # ``.value``; one malformed result must not abort the report.
+                    _status_text = _status_label(r.status)
+                    _label = _MODEL_STATUS_LABELS.get(_status_text, _status_text)
                 lines.append(f"• **{name}:** {_label}")
                 if r.notes:
                     for n in r.notes[:2]:

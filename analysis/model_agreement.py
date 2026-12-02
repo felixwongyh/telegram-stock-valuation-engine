@@ -46,7 +46,7 @@ from statistics import median, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import get_logger, SHARE_COUNT_COMPARABLE_TOL, SolverStatus
-from models.base import ValuationResult
+from models.base import ValuationResult, _status_label
 
 log = get_logger("analysis.model_agreement")
 
@@ -661,7 +661,7 @@ class ModelAgreementAnalyzer:
             # would tell the reader the maths broke when the inputs did.
             _basis_verdict = getattr(r, "share_basis", None) or {}
             _basis_blocked = bool(_basis_verdict.get("blocks_per_share")) or (
-                r.status == SolverStatus.SHARE_BASIS_UNVERIFIED
+                r.status is SolverStatus.SHARE_BASIS_UNVERIFIED
             )
             if r.is_success() and value_per_share is not None:
                 values_all[name] = value_per_share
@@ -689,7 +689,7 @@ class ModelAgreementAnalyzer:
                 # only for models that survive the share-basis and comparability
                 # gates below — see ``candidate_weights`` → ``weights``.
                 w = 1.0
-                if r.status == SolverStatus.APPROXIMATE:
+                if r.status is SolverStatus.APPROXIMATE:
                     approx_names.append(name)
                     w = 0.5
                     # A multiple whose peer bucket came from a low-confidence
@@ -723,7 +723,12 @@ class ModelAgreementAnalyzer:
                 # enter the median. ``weights`` is derived from the survivors.
                 candidate_weights[name] = w
             else:
-                reason = "; ".join(r.notes) if r.notes else r.status.value
+                # T12.1.4R3.5.1 (finding R-2) — ``status`` is caller-supplied
+                # and may be any object at all, so it is read defensively here.
+                # An unapproved status yields ``is_success() is False`` (R-1) and
+                # lands in this bucket; raising on ``.value`` would let one
+                # malformed result abort the whole agreement computation.
+                reason = "; ".join(r.notes) if r.notes else _status_label(r.status)
                 if (r.breakdown or {}).get("display_only") and value_per_share is not None:
                     # A model may self-declare display-only (P1-SOTP: an SOTP
                     # whose parts are just ML exposures split by the company's
@@ -733,7 +738,7 @@ class ModelAgreementAnalyzer:
                     # bucket accounting stays honest.
                     values_all[name] = value_per_share
                     display_only.append(name)
-                elif r.status == SolverStatus.INSUFFICIENT_DATA:
+                elif r.status is SolverStatus.INSUFFICIENT_DATA:
                     values_all[name] = None
                     not_applicable.append((name, reason))
                 elif _basis_blocked:

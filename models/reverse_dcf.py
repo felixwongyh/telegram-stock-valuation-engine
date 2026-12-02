@@ -936,7 +936,7 @@ class ReverseDCFModel(ValuationModel):
         # demotes: a status that claims SOLVED but cannot prove every clause is
         # reported as APPROXIMATE with the failing conditions named, so a reader
         # sees *why* the claim was withdrawn rather than a silent downgrade.
-        if status == SolverStatus.SOLVED:
+        if status is SolverStatus.SOLVED:
             from models.solved_eligibility import check_solved_eligibility
 
             eligibility = check_solved_eligibility(
@@ -1638,7 +1638,7 @@ class ReverseDCFModel(ValuationModel):
                 "⚠️ 终期 FCF ≤ 0，终值已抑制：隐含营收 CAGR 仅由显式期现金流支撑"
                 "（需明确转型 turnaround 假设），非正常永续经营价值"
             )
-            if status == SolverStatus.SOLVED:
+            if status is SolverStatus.SOLVED:
                 status = SolverStatus.APPROXIMATE
         return rev_cagr, status, notes, proj
 
