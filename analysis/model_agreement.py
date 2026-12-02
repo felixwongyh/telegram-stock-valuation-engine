@@ -799,10 +799,19 @@ class ModelAgreementAnalyzer:
             # happens to sit close to the reference).
             _exp = _EXPECTED_SHARE_BASIS.get(_name)
             _basis_ok = True
-            if _exp is not None and _basis and _basis != "unknown":
-                _basis_ok = (_basis == _exp)
+            # ``_basis`` is caller-supplied result state, so it is classified by
+            # exact type before it is compared. A ``str`` subclass or an object
+            # with a lying ``__eq__``/``__ne__`` must not be able to make a
+            # mismatched denominator read as expected: unapproved values are
+            # reported as unknown rather than silently equivalent.
+            _basis_text = _basis if type(_basis) is str else None
+            if _exp is not None and _basis_text is not None and _basis_text != "unknown":
+                _basis_ok = (_basis_text == _exp)
+            elif _exp is not None and _basis_text is None and _basis is not None:
+                _basis_ok = False
             share_audit.append(ShareCountAuditRow(
-                _name, _used, _basis, _dev, _comparable,
+                _name, _used, _basis_text if _basis_text is not None else "unknown",
+                _dev, _comparable,
                 source=getattr(_sc, "source", "") or "",
                 as_of=getattr(_sc, "as_of", None),
                 basis_expected=_basis_ok,

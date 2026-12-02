@@ -639,34 +639,49 @@ def _as_plain_str(value: Any) -> str:
     return str.__str__(value) if isinstance(value, str) else str(value)
 
 
+#: Approved status labels keyed by object identity (``id`` of the enum member).
+#: Built once so classification is a plain ``int`` lookup: no ``.value`` is read
+#: from a caller-supplied object and no attacker ``__hash__``/``__eq__`` runs.
+_STATUS_LABELS_BY_IDENTITY: Dict[int, str] = {
+    id(member): member.value for member in SolverStatus
+}
+
+_UNKNOWN_STATUS_LABEL = "<unknown status>"
+
+
 def _status_label(status: Any) -> str:
     """A printable label for a status, without trusting its type.
 
     ``status`` is normally a :class:`~config.SolverStatus` member, but a result
-    crossed the consumer boundary may carry any object at all. This is only ever
-    used for display or diagnostic text, so it must never raise: a hostile
+    that crossed the consumer boundary may carry any object at all. This is only
+    ever used for display or diagnostic text, so it must never raise: a hostile
     ``__getattr__`` or a property that raises would otherwise turn a label into
     a crash (and, inside a report loop, into a denial of service for every other
     model in the basket).
 
+    The exact type is established *before* anything is read from the object:
+
+    * an exact :class:`SolverStatus` member is mapped through its identity, so
+      even its own ``.value`` is never fetched;
+    * an exact built-in ``str`` is its own label;
+    * anything else — including a ``str`` subclass, a same-named clone, or an
+      object with a hostile ``__hash__``/``__eq__``/``__str__``/``.value`` —
+      falls back to the type's *name*, which requires no attribute access on the
+      instance and no formatting of it.
+
     Identity — never ``==`` — decides whether the real enum is present.
     """
+    if type(status) is SolverStatus:
+        return _STATUS_LABELS_BY_IDENTITY.get(id(status), _UNKNOWN_STATUS_LABEL)
+    if type(status) is str:
+        return status
     try:
-        value = getattr(status, "value", None)
+        # ``type(...)`` reads no instance attribute; ``__name__`` on a class is
+        # still guarded because a hostile metaclass can expose a descriptor.
+        name = type.__getattribute__(type(status), "__name__")
     except Exception:  # noqa: BLE001 - a label must not fail on hostile input
-        value = None
-    if type(value) is str:
-        return value
-    try:
-        name = getattr(status, "name", None)
-    except Exception:  # noqa: BLE001
-        name = None
-    if type(name) is str:
-        return name
-    try:
-        return type(status).__name__
-    except Exception:  # noqa: BLE001
-        return "<unknown status>"
+        return _UNKNOWN_STATUS_LABEL
+    return name if type(name) is str else _UNKNOWN_STATUS_LABEL
 
 
 def _declared_slot_names(cls: type) -> List[str]:
