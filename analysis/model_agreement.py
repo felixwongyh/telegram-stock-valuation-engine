@@ -157,24 +157,28 @@ _EXPECTED_SHARE_BASIS: Dict[str, str] = {
 
 
 def _as_iso_date(v) -> Optional[str]:
-    """Best-effort ISO date (YYYY-MM-DD) from a str / datetime / date.
+    """ISO date (YYYY-MM-DD) from an approved value, else ``None``.
 
-    A ``str`` subclass is rejected before it is sliced: ``v[:10]`` dispatches to
-    a caller-defined ``__getitem__``, which would let a malformed comparability
-    declaration raise out of ``analyze()``. The result is interpolated into a
-    report line, so only an exact ``str`` may supply it.
+    Accepted: ``None``, exact ``str``, exact ``date``/``datetime``. Those are
+    the only types the two producers emit (``market.as_of`` is a ``datetime``;
+    ``comparability['valuation_date']`` is always an exact ``str``).
+
+    Anything else — including a date-like duck type with its own ``isoformat`` —
+    yields ``None`` without touching an attribute on it. Calling
+    ``getattr(v, "isoformat")()`` executed caller code through the unprotected
+    ``data.market.as_of``. ``None`` renders as unavailable and is skipped by the
+    date-gap check, so a rejected date is never treated as current.
     """
+    import datetime as _dt
+
     if v is None:
         return None
     if type(v) is str:
         return v[:10]
-    iso = getattr(v, "isoformat", None)
-    if callable(iso):
-        try:
-            text = iso()
-        except Exception:  # pragma: no cover - defensive
-            return None
-        return text[:10] if type(text) is str else None
+    if type(v) is _dt.datetime:
+        return _dt.date.isoformat(_dt.date(v.year, v.month, v.day))
+    if type(v) is _dt.date:
+        return _dt.date.isoformat(v)
     return None
 
 
