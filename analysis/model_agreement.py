@@ -157,18 +157,25 @@ _EXPECTED_SHARE_BASIS: Dict[str, str] = {
 
 
 def _as_iso_date(v) -> Optional[str]:
-    """Best-effort ISO date (YYYY-MM-DD) from a str / datetime / date."""
+    """Best-effort ISO date (YYYY-MM-DD) from a str / datetime / date.
+
+    A ``str`` subclass is rejected before it is sliced: ``v[:10]`` dispatches to
+    a caller-defined ``__getitem__``, which would let a malformed comparability
+    declaration raise out of ``analyze()``. The result is interpolated into a
+    report line, so only an exact ``str`` may supply it.
+    """
     if v is None:
         return None
-    if isinstance(v, str):
+    if type(v) is str:
         return v[:10]
     iso = getattr(v, "isoformat", None)
     if callable(iso):
         try:
-            return str(iso())[:10]
+            text = iso()
         except Exception:  # pragma: no cover - defensive
             return None
-    return str(v)[:10]
+        return text[:10] if type(text) is str else None
+    return None
 
 
 def _days_between(a: str, b: str) -> Optional[int]:
@@ -250,6 +257,17 @@ def normalize_share_basis(value: Any) -> str:
     """``trusted_share_basis()`` as a printable primitive (unknown when absent)."""
     text = trusted_share_basis(value)
     return UNKNOWN_SHARE_BASIS if text is None else text
+
+
+def _exact_str(value: Any) -> str:
+    """``value`` when it is exactly ``str``, else ``""``.
+
+    Used for the caller-supplied ``share_count`` provenance fields, which are
+    interpolated into the report's source/period block. A ``str`` subclass can
+    override ``__format__``/``__str__``, so the exact type is required before
+    the value is rendered. No method on ``value`` is called here.
+    """
+    return value if type(value) is str else ""
 
 
 @dataclass
@@ -855,8 +873,11 @@ class ModelAgreementAnalyzer:
             share_audit.append(ShareCountAuditRow(
                 _name, _used, _basis_label,
                 _dev, _comparable,
-                source=getattr(_sc, "source", "") or "",
-                as_of=getattr(_sc, "as_of", None),
+                # ``source``/``as_of`` are caller-supplied too, and both are
+                # rendered in the provenance block below. Only exact ``str`` is
+                # kept, so a hostile ``__format__`` cannot abort the report.
+                source=_exact_str(getattr(_sc, "source", None)),
+                as_of=_exact_str(getattr(_sc, "as_of", None)) or None,
                 basis_expected=_basis_ok,
             ))
             if not _comparable and _name in solved:

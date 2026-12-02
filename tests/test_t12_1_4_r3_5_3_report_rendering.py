@@ -449,6 +449,41 @@ class TestStaticGuardTrustBoundary:
                     hits.append(node.lineno)
         return sorted(hits)
 
+    # -- rule 5: audit-row provenance must pass an exact-str filter ----------
+    @classmethod
+    def _scan_raw_provenance_in_audit_row(cls, tree: ast.AST) -> List[int]:
+        """``ShareCountAuditRow(..., source=<raw>, as_of=<raw>)``.
+
+        Both fields are interpolated into the report's provenance block, so they
+        must be filtered (``_exact_str``) rather than copied from the caller.
+        """
+        hits = []
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "ShareCountAuditRow"):
+                continue
+            for kw in node.keywords:
+                if kw.arg not in ("source", "as_of"):
+                    continue
+                if not cls._is_exact_str_expr(kw.value):
+                    hits.append(node.lineno)
+        return sorted(hits)
+
+    @classmethod
+    def _is_exact_str_expr(cls, node: ast.AST) -> bool:
+        """A value already filtered to an exact ``str``."""
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, str)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            return node.func.id == "_exact_str"
+        if isinstance(node, ast.BoolOp):        # ``_exact_str(x) or None``
+            return all(
+                cls._is_exact_str_expr(v)
+                or (isinstance(v, ast.Constant) and v.value is None)
+                for v in node.values)
+        return False
+
     # -- rule 4: _status_label must not read caller class metadata -----------
     @classmethod
     def _scan_status_label_class_metadata(cls, tree: ast.AST) -> List[int]:
@@ -475,6 +510,7 @@ class TestStaticGuardTrustBoundary:
             + self._scan_raw_basis_in_fstring(tree)
             + self._scan_raw_basis_store(tree)
             + self._scan_status_label_class_metadata(tree)
+            + self._scan_raw_provenance_in_audit_row(tree)
         ))
 
     @pytest.mark.parametrize("path", MODULES, ids=lambda p: p.name)
@@ -537,6 +573,18 @@ class TestStaticGuardTrustBoundary:
             "    return type(status).__name__\n"
         )
         assert self._scan_status_label_class_metadata(tree) == [2]
+
+    def test_guard_catches_raw_provenance_in_audit_row(self):
+        tree = ast.parse(
+            "def f(ShareCountAuditRow, _name, _used, _basis_label, _dev,"
+            " _comparable, _basis_ok, _sc, _exact_str):\n"
+            "    ShareCountAuditRow(\n"
+            "        _name, _used, _basis_label, _dev, _comparable,\n"
+            "        source=_exact_str(getattr(_sc, 'source', None)),\n"
+            "        as_of=getattr(_sc, 'as_of', None),\n"   # raw: flagged
+            "        basis_expected=_basis_ok)\n"
+        )
+        assert self._scan_raw_provenance_in_audit_row(tree) == [2]
 
     def test_guard_allows_normalized_forms(self):
         tree = ast.parse(
@@ -703,3 +751,88 @@ class TestNumericNormalizerDisposition:
         assert not offenders, (
             "a producer now emits a non-builtin scalar; revisit the strict "
             f"numeric filter: {offenders[:5]}")
+
+
+# ---------------------------------------------------------------------------
+# Phase 6b — share_count provenance fields are caller-supplied too
+# ---------------------------------------------------------------------------
+class TestShareCountProvenanceSinks:
+    """``share_count.source`` / ``.as_of`` reach the report's provenance block.
+
+    Found by auditing the audit-row construction after F-4-R1: both fields were
+    copied straight from the caller's object and interpolated, so a hostile
+    ``__format__`` aborted the whole report. ``as_of`` additionally passes
+    through ``_as_iso_date``, where ``v[:10]`` dispatches to a subclass
+    ``__getitem__``.
+    """
+
+    @staticmethod
+    def _render_with_hostile_field(field):
+        import copy
+
+        from analysis.model_agreement import ModelAgreementAnalyzer
+        from tests.golden_report import render_report, run_pipeline
+
+        class _Raising:
+            def __format__(self, spec):
+                raise RuntimeError("format blocked")
+
+            def __str__(self):
+                raise RuntimeError("str blocked")
+
+            def __getitem__(self, key):
+                raise RuntimeError("getitem blocked")
+
+        ctx = run_pipeline("AAPL")
+        mr = dict(ctx["model_results"])
+        r = copy.copy(mr["DCF"])
+        sc = copy.copy(r.share_count)
+        object.__setattr__(sc, field, _Raising())
+        object.__setattr__(r, "share_count", sc)
+        mr["DCF"] = r
+        ctx["model_results"] = mr
+        ctx["agreement"] = ModelAgreementAnalyzer().analyze(
+            mr, ctx["data"].market.current_price,
+            data=ctx["data"], profile=ctx["profile"],
+        )
+        return render_report(ctx)
+
+    def test_hostile_source_does_not_abort(self):
+        assert self._render_with_hostile_field("source").strip()
+
+    def test_hostile_as_of_does_not_abort(self):
+        assert self._render_with_hostile_field("as_of").strip()
+
+    def test_iso_date_rejects_str_subclass(self):
+        from analysis.model_agreement import _as_iso_date
+
+        class _S(str):
+            def __getitem__(self, key):
+                raise RuntimeError("getitem blocked")
+
+        assert _as_iso_date(_S("2024-01-01")) is None
+        assert _as_iso_date("2024-01-01") == "2024-01-01"
+
+    def test_legitimate_provenance_still_renders(self):
+        """The filter must not drop a real source / period."""
+        import copy
+
+        from analysis.model_agreement import ModelAgreementAnalyzer
+        from tests.golden_report import render_report, run_pipeline
+
+        ctx = run_pipeline("AAPL")
+        mr = dict(ctx["model_results"])
+        r = copy.copy(mr["DCF"])
+        sc = copy.copy(r.share_count)
+        object.__setattr__(sc, "source", "R3.5.3 财报股数来源")
+        object.__setattr__(sc, "as_of", "2024-09-30")
+        object.__setattr__(r, "share_count", sc)
+        mr["DCF"] = r
+        ctx["model_results"] = mr
+        ctx["agreement"] = ModelAgreementAnalyzer().analyze(
+            mr, ctx["data"].market.current_price,
+            data=ctx["data"], profile=ctx["profile"],
+        )
+        md = render_report(ctx)
+        assert "R3.5.3 财报股数来源" in md
+        assert "2024-09-30" in md
