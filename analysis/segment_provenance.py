@@ -70,12 +70,16 @@ confidence, and every failure is recorded with a reason so a report can say why.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import math
 import re
-from dataclasses import dataclass, field
+import secrets
+import weakref
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from data.provenance import DataAvailability, ProvenanceTier
 
@@ -230,6 +234,12 @@ class SourceVerification:
     #: gate requires the *valued* revenue to equal this; a verifier that leaves
     #: it empty can confirm a filing exists but cannot authorise a value.
     verified_values: Dict[str, float] = field(default_factory=dict)
+    #: The methodology a ``verified_values["multiple"]`` attestation is expressed
+    #: in (e.g. ``"EV/Revenue"``). A multiple is a ratio, not a bare number: the
+    #: same ``30.0`` means different things as EV/Revenue and as P/E. An
+    #: attestation without a basis therefore authorises nothing, because the
+    #: gate cannot tell which quantity it verified.
+    verified_multiple_basis: Optional[str] = None
     #: The immutable fact this verification rests on (``VerifiedSegmentFact``).
     #: Carried for reporting; never trusted as authority on its own.
     verified_fact: Any = None
@@ -245,6 +255,7 @@ class SourceVerification:
             "resolved_form": self.resolved_form,
             "segment_associated": self.segment_associated,
             "verified_values": dict(self.verified_values),
+            "verified_multiple_basis": self.verified_multiple_basis,
             "verified_fact": (
                 self.verified_fact.as_dict()
                 if hasattr(self.verified_fact, "as_dict")
@@ -253,6 +264,35 @@ class SourceVerification:
             "authority": self.authority,
             "reasons": list(self.reasons),
         }
+
+
+def _attested_metrics_of(verifier: Any) -> frozenset:
+    """The metric names ``verifier`` can attest, from its own declaration.
+
+    A verifier that does not declare ``verifiable_metrics`` is treated as able
+    to attest nothing: an undeclared capability is not a capability, and the
+    conservative answer keeps the SOTP capability report honest for any resolver
+    this module has never seen (including a test double).
+
+    The declaration is a *reporting* input only. It never widens what the
+    provenance gate accepts — the gate still reads ``verified_values`` from the
+    verification itself. This function exists so the result can say, in
+    structured form, *why* formal eligibility is out of reach.
+    """
+    declared = getattr(verifier, "verifiable_metrics", None)
+    if declared is None:
+        return frozenset()
+    try:
+        return frozenset(str(m).strip().lower() for m in declared)
+    except TypeError:
+        return frozenset()
+
+
+#: The metric whose independent attestation is required for a segment multiple
+#: to be evidence. No production verifier declares it (see
+#: ``analysis.verified_fact``); the name is defined here so the capability
+#: report and the provenance gate agree on what "attested" means.
+MULTIPLE_EVIDENCE_METRIC = "multiple"
 
 
 @runtime_checkable
@@ -455,7 +495,10 @@ class SegmentProvenance:
     verification_authority: str = "none"
     tier: ProvenanceTier = ProvenanceTier.UNKNOWN_LEGACY
     availability: DataAvailability = DataAvailability.MISSING
-    reasons: List[str] = field(default_factory=list)
+    #: A tuple, not a list: ``frozen=True`` blocks attribute rebinding but not
+    #: ``reasons.append``, which would let a caller edit an assessment after the
+    #: verdict was formed.
+    reasons: Tuple[str, ...] = ()
 
     @property
     def pending_validation(self) -> bool:
@@ -607,15 +650,28 @@ class SegmentProvenance:
 
 @dataclass(frozen=True)
 class SegmentProvenanceAssessment:
-    """Assessment of the whole segment set, not just each segment alone."""
+    """Assessment of the whole segment set, not just each segment alone.
 
-    segments: List[SegmentProvenance] = field(default_factory=list)
+    **Trust boundary (T12.1.1).** This object is immutable in depth: every
+    collection is a tuple, so ``frozen=True`` covers the contents and not just
+    attribute rebinding. Even so, the *verdict* is not read from a stored field
+    — :meth:`formal_eligibility` recomputes it from the segment primitives every
+    time it is asked. ``all_formally_eligible`` is retained for reporting, and
+    rewriting it changes nothing a caller can act on.
+    """
+
+    #: Tuple, not list: a frozen dataclass still allows ``segments.append(...)``.
+    segments: Tuple[SegmentProvenance, ...] = ()
     #: True only when at least two segments exist and every one is validated.
     all_validated: bool = False
     #: True only when every segment is *formally eligible* — validated AND its
     #: multiple independently evidenced. Strictly stronger than
     #: ``all_validated``; the only condition that may authorise formal SOLVED
     #: for an externally supplied set. Always False today (no multiple source).
+    #:
+    #: **Reporting only.** This is a cached restatement of
+    #: :meth:`formal_eligibility`, which recomputes from the segment records.
+    #: Never branch on this field — it is a plain boolean a caller can rewrite.
     all_formally_eligible: bool = False
     #: True when at least one segment is well formed but unverifiable.
     any_pending_validation: bool = False
@@ -633,7 +689,21 @@ class SegmentProvenanceAssessment:
     #: every segment otherwise reconciles. This is the coherent diagnostic case
     #: the fail-closed policy maps to APPROXIMATE / display-only.
     only_multiple_unverified: bool = False
-    reasons: List[str] = field(default_factory=list)
+    reasons: Tuple[str, ...] = ()
+    #: Digest of the verdict-bearing fields, set once by the assessment path
+    #: (:func:`assess_segment_set` / :func:`_assess_with_verifier`) after the
+    #: verdict is computed. Compared by
+    #: :meth:`is_intact` at decision time; an empty seal means "never sealed" and
+    #: fails closed.
+    content_seal: str = ""
+    #: Issuance receipt (T12.1.2). An HMAC under a process-private key, over
+    #: this object's identity, its ``content_seal`` and the identity of each
+    #: segment. Minted only where a verifier was consulted — the private
+    #: :func:`_assess_with_verifier` body behind :func:`assess_segment_set`.
+    #: A caller can compute
+    #: ``content_seal`` but not this, so a hand-built assessment cannot pass
+    #: :meth:`formal_eligibility`. Deliberately absent from :meth:`as_dict`.
+    _issuance: str = field(default="", repr=False, compare=False)
 
     @property
     def n_validated(self) -> int:
@@ -643,10 +713,141 @@ class SegmentProvenanceAssessment:
     def n_formally_eligible(self) -> int:
         return sum(1 for s in self.segments if s.formally_eligible)
 
+    def formal_eligibility(self) -> bool:
+        """Recompute the formal verdict from the segment records.
+
+        This is the **only** value the eligibility decision may consult. It is
+        derived on every call from :attr:`segments` — each of which recomputes
+        its own ``formally_eligible`` from its primitives — so rewriting the
+        cached ``all_formally_eligible`` field, or any other stored boolean,
+        cannot change the answer.
+
+        The rule is the same one the assessment path applies when it builds
+        the cached field: at least two business segments, the set not
+        internally invalid, and every segment formally eligible.
+
+        **T12.1.2 — authenticity.** A structurally perfect, correctly sealed
+        assessment is still not evidence unless an authorized verifier issued
+        it. The receipt minted by :func:`_assess_with_verifier` is therefore
+        checked first. Public construction plus ``seal()`` produces an
+        assessment that satisfies every content check but carries no receipt,
+        so it cannot grant formal standing.
+        """
+        segments = self.segments
+        if not isinstance(segments, tuple) or len(segments) < 2:
+            return False
+        if not all(isinstance(s, SegmentProvenance) for s in segments):
+            return False
+        if self.set_invalid:
+            return False
+        # Every numeric primitive must be a real, finite number. NaN would make
+        # all comparisons false and Infinity would poison any arithmetic
+        # derived from it; neither can describe a filing.
+        if not all(
+            _is_finite_number(v)
+            for s in segments
+            for v in (s.valued_value, s.verified_value, s.valued_ev, s.expected_ev)
+            if v is not None
+        ):
+            return False
+        if not _is_issued(self):
+            return False
+        return all(s.formally_eligible for s in segments)
+
+    def seal(self) -> str:
+        """Digest of every field the formal verdict is derived from.
+
+        Recorded once by the assessment path, immediately after the verdict is
+        computed. Recomputing it later and comparing detects any
+        edit made in between — including ``object.__setattr__`` on a nested
+        segment, which ``frozen=True`` does not prevent.
+        """
+        payload = {
+            "set_invalid": self.set_invalid,
+            "segments": [
+                {
+                    "label": s.label,
+                    "source_authoritatively_verified": s.source_authoritatively_verified,
+                    "segment_associated": s.segment_associated,
+                    "value_bound": s.value_bound,
+                    "ev_bound": s.ev_bound,
+                    "period_validated": s.period_validated,
+                    "methodology_validated": s.methodology_validated,
+                    "multiple_evidence_verified": s.multiple_evidence_verified,
+                    "economic_activity_validated": s.economic_activity_validated,
+                    "valuation_basis_validated": s.valuation_basis_validated,
+                    "reconciliation_validated": s.reconciliation_validated,
+                    "evidence_fingerprint": s.evidence_fingerprint,
+                    # The live evidence identity, recomputed from the segment's
+                    # *current* values. Covering the stored fingerprint alone
+                    # would miss an edit to ``segment_ev``/revenue/multiple/
+                    # currency/basis/identity, because the stored copy is what
+                    # the edit leaves behind.
+                    "live_fingerprint": segment_evidence_fingerprint(s),
+                    # The derived amounts the report shows. Not consulted by
+                    # ``formal_eligibility`` (which reads the booleans above),
+                    # but a change here would make the report disagree with the
+                    # evidence, so it must break the seal too.
+                    "verified_value": _canonical_number(s.verified_value),
+                    "valued_value": _canonical_number(s.valued_value),
+                    "expected_ev": _canonical_number(s.expected_ev),
+                    "valued_ev": _canonical_number(s.valued_ev),
+                }
+                for s in self.segments
+            ],
+        }
+        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def is_intact(self) -> bool:
+        """True when no verdict-bearing field changed after the seal was set."""
+        if not isinstance(self.content_seal, str) or not self.content_seal:
+            return False
+        return self.content_seal == self.seal()
+
+    def matches_segment_payload(self, segments_detail: Any) -> bool:
+        """True when this assessment describes exactly the recorded segments.
+
+        The assessment is bound to the segment payload it was computed from, by
+        re-deriving each segment's evidence fingerprint from
+        ``breakdown["segments_detail"]`` and comparing it with the fingerprint
+        captured during validation. This is what makes an assessment
+        non-transferable: one lifted from a different result, or one left over
+        after the segment was edited, no longer matches and is refused.
+
+        A missing payload fails closed — an assessment with nothing to check
+        against cannot be trusted.
+        """
+        if not isinstance(segments_detail, list):
+            return False
+        if len(segments_detail) != len(self.segments):
+            return False
+        for recorded, prov in zip(segments_detail, self.segments):
+            if not isinstance(recorded, dict):
+                return False
+            if segment_evidence_fingerprint(_PayloadView(recorded)) != prov.evidence_fingerprint:
+                return False
+        return True
+
+    def __getitem__(self, key: str) -> Any:
+        """Read-only mapping access, for report consumers written against the
+        former ``as_dict()`` payload. Kept so the stored value can be the
+        immutable object itself without breaking reporting code."""
+        return self.as_dict()[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.as_dict().get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.as_dict()
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "all_validated": self.all_validated,
-            "all_formally_eligible": self.all_formally_eligible,
+            # Report the recomputed verdict, not the stored boolean, so a caller
+            # that rewrote the field cannot make the report disagree with the
+            # decision that was actually taken.
+            "all_formally_eligible": self.formal_eligibility(),
             "any_pending_validation": self.any_pending_validation,
             "set_invalid": self.set_invalid,
             "any_multiple_unverified": self.any_multiple_unverified,
@@ -672,6 +873,66 @@ def _coerce_float(value: Any) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+#: Significant digits retained by the canonical numeric form.
+#:
+#: Chosen to survive a JSON round-trip: CPython's ``repr`` (and therefore
+#: ``json.dumps``) emits the shortest decimal that round-trips a double, which
+#: needs at most 17 significant digits. 15 leaves headroom while still
+#: collapsing binary-representation noise, so ``0.1 + 0.2`` and ``0.3``
+#: canonicalise to the same string.
+_CANONICAL_SIGNIFICANT_DIGITS = 15
+
+
+
+def _canonical_number(value: Any) -> Optional[str]:
+    """One canonical decimal string for a numeric fingerprint input.
+
+    Every fingerprint — issuance, payload serialization and revalidation — must
+    derive its representation through *this* function, so a value cannot
+    fingerprint one way when recorded and another when checked.
+
+    ``None`` is a distinct state and is preserved as ``None``; it is never
+    collapsed into ``0``.
+
+    The double is rendered at :data:`_CANONICAL_SIGNIFICANT_DIGITS` significant
+    digits, which is what makes ``0.1 + 0.2`` and ``0.3`` agree: they differ
+    only at the 17th significant digit, which is binary-representation noise,
+    not economics.
+
+    Non-finite values (NaN, ±Infinity) return a stable sentinel instead of a
+    platform-dependent literal. They are rejected by the authorization gate (see
+    :meth:`SegmentProvenanceAssessment.formal_eligibility`), so the sentinel can
+    only ever appear in a diagnostic assessment.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        # ``bool`` is an ``int`` subclass; a fingerprint must not confuse the
+        # number 1 with the flag True.
+        raise TypeError("boolean is not a numeric fingerprint input")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"not a numeric fingerprint input: {value!r}") from exc
+    if not math.isfinite(number):
+        return "<non-finite>"
+    if number == 0.0:
+        # Collapse -0.0 into 0; they are economically identical and would
+        # otherwise fingerprint differently.
+        return "0"
+    return format(number, f".{_CANONICAL_SIGNIFICANT_DIGITS}g")
+
+
+def _is_finite_number(value: Any) -> bool:
+    """True when ``value`` is a real, finite number (not bool/None/NaN/inf)."""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
 
 
 def _financial_signature(segment: Any) -> Optional[tuple]:
@@ -743,6 +1004,24 @@ def _values_within_binding_tolerance(valued: float, verified: float) -> bool:
     exactly the $80.40B-vs-$78.39B defect.
     """
     return abs(float(valued) - float(verified)) <= abs(float(verified)) * 1e-9 + 1e-6
+
+
+class _PayloadView:
+    """Attribute view over a recorded segment dict.
+
+    ``segment_evidence_fingerprint`` reads the same fields from either an
+    ``SOTPSegment`` or a plain dict. This adapter lets the fingerprint be
+    re-derived from the serialized payload without reconstructing the model
+    object.
+    """
+
+    __slots__ = ("_d",)
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        object.__setattr__(self, "_d", data)
+
+    def __getattr__(self, name: str) -> Any:
+        return self._d.get(name)
 
 
 #: Sanity ceiling for a segment multiple expressed as EV / revenue. A going
@@ -830,15 +1109,20 @@ def segment_evidence_fingerprint(segment: Any) -> str:
     provenance evidence identity. Recomputed immediately before aggregation,
     status determination and per-share calculation, so a segment mutated after
     it was validated no longer matches its own record and loses eligibility.
+
+    Every numeric input goes through :func:`_canonical_number`, so the digest of
+    a live segment equals the digest of its serialized payload. Without that,
+    ``as_dict()`` rounding made the two disagree and a valid result was refused
+    (T12.1.1R Finding 1).
     """
     payload = {
         "label": str(getattr(segment, "label", "") or ""),
         "activity": str(getattr(segment, "activity", "") or ""),
-        "segment_ev": _coerce_float(getattr(segment, "segment_ev", None)),
-        "revenue": _coerce_float(getattr(segment, "revenue", None)),
-        "ebit": _coerce_float(getattr(segment, "ebit", None)),
-        "ebitda": _coerce_float(getattr(segment, "ebitda", None)),
-        "applied_multiple": _coerce_float(getattr(segment, "applied_multiple", None)),
+        "segment_ev": _canonical_number(getattr(segment, "segment_ev", None)),
+        "revenue": _canonical_number(getattr(segment, "revenue", None)),
+        "ebit": _canonical_number(getattr(segment, "ebit", None)),
+        "ebitda": _canonical_number(getattr(segment, "ebitda", None)),
+        "applied_multiple": _canonical_number(getattr(segment, "applied_multiple", None)),
         "multiple_basis": str(getattr(segment, "multiple_basis", "") or ""),
         "source": str(getattr(segment, "source", "") or ""),
         "as_of": str(getattr(segment, "as_of", "") or ""),
@@ -849,25 +1133,145 @@ def segment_evidence_fingerprint(segment: Any) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+# ---------------------------------------------------------------------------
+# Evidence issuance (T12.1.2)
+# ---------------------------------------------------------------------------
+#
+# T12.1.1 proved that a *sealed* assessment cannot be edited. It did not prove
+# that a sealed assessment was ever *issued*: any caller could construct
+# ``SegmentProvenance`` records with every flag set, wrap them in an
+# ``SegmentProvenanceAssessment`` and call the public ``seal()``. Integrity is
+# not authenticity.
+#
+# A receipt is minted only where a :class:`SourceVerifier` is consulted — the
+# :func:`_assess_with_verifier` body shared by :func:`assess_segment_set` and the
+# SOTP composition root — and is an HMAC under a process-private
+# key over the assessment's identity, its seal and the identity of every
+# segment object. It is therefore:
+#
+#   * unforgeable without the key (a caller cannot compute one);
+#   * non-transferable (it names the exact objects it was minted for);
+#   * non-reproducible after a copy (``deepcopy`` makes new segment objects);
+#   * not serializable (``as_dict()`` omits it, so a reload cannot restore it).
+#
+# This closes forgery by an ordinary caller using public constructors. It does
+# not, and cannot, defend against a caller who executes arbitrary code in this
+# process: such a caller can read the key, mint receipts, or patch this module.
+# That boundary is documented, not papered over.
+
+_ISSUANCE_KEY: bytes = secrets.token_bytes(32)
+
+
+def _issuance_receipt(
+    assessment: "SegmentProvenanceAssessment",
+) -> str:
+    """HMAC binding ``assessment`` to its identity, seal and segment objects."""
+    payload = {
+        "assessment_id": id(assessment),
+        "content_seal": assessment.content_seal,
+        "segments": [id(s) for s in assessment.segments],
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hmac.new(_ISSUANCE_KEY, blob.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+#: Live assessments that carry authorization, keyed by ``id`` and holding a
+#: weak reference so the entry dies with the object. Identity alone is not
+#: enough: ``id`` is only unique among *live* objects, so a freed address can be
+#: reused. Requiring the registry entry to resolve to this exact object closes
+#: that window, and a copy (which has a different ``id``) never gets an entry.
+_ISSUED: "Dict[int, Tuple[Any, str]]" = {}
+
+
+def _issue(assessment: "SegmentProvenanceAssessment") -> "SegmentProvenanceAssessment":
+    """Attach a valid receipt. Only :func:`_assess_with_verifier` calls this."""
+    receipt = _issuance_receipt(assessment)
+    object.__setattr__(assessment, "_issuance", receipt)
+    key = id(assessment)
+    _ISSUED[key] = (weakref.ref(assessment), receipt)
+    # Drop the entry when the assessment dies, so a long-running process does
+    # not accumulate one record per assessment ever created.
+    weakref.finalize(assessment, _ISSUED.pop, key, None)
+    return assessment
+
+
+def _is_issued(assessment: "SegmentProvenanceAssessment") -> bool:
+    """True only for an assessment issued here that is still the same object."""
+    entry = _ISSUED.get(id(assessment))
+    if entry is None:
+        return False
+    ref, recorded = entry
+    # A stale entry means the address was reused: the weak reference is dead or
+    # now points at a different object.
+    if ref() is not assessment:
+        return False
+    receipt = getattr(assessment, "_issuance", "")
+    if not isinstance(receipt, str) or not receipt:
+        return False
+    if not hmac.compare_digest(receipt, recorded):
+        return False
+    return hmac.compare_digest(recorded, _issuance_receipt(assessment))
+
+
 def assess_segment_set(
     segments: Sequence[Any],
     *,
     consolidated_revenue: Optional[float] = None,
     require_activity: bool = True,
     ticker: Optional[str] = None,
-    verifier: Optional[SourceVerifier] = None,
     reporting_currency: Optional[str] = None,
 ) -> SegmentProvenanceAssessment:
     """Validate a set of ``SOTPSegment``-like objects against the contract.
 
     ``segments`` is duck-typed so this can run on caller dicts or internal
-    segments. ``verifier`` defaults to :class:`LocalFilingRegistryVerifier`;
-    inject an authoritative resolver to make external segments verifiable.
+    segments.
+
+    **T12.1.3 — no verifier parameter.** This function is the public entry point
+    and it consults only the trusted default verifier
+    (:class:`LocalFilingRegistryVerifier`). It deliberately takes *no*
+    ``verifier`` argument: a verifier decides whether evidence is real, so a
+    caller able to supply one could verify its own claim and obtain a
+    legitimate-looking issuance receipt for a fabricated set. Removing the
+    parameter (rather than validating it) is what closes the hole — there is no
+    value of ``verifier`` that makes this function safe, because the danger is
+    the *presence* of caller control, not a particular verifier.
+
+    Production code that owns a trusted verifier (the SOTP model) calls the
+    private :func:`_assess_with_verifier` directly. That is not a supported
+    interface: like any in-process name, it is reachable by a caller who can
+    execute code here, and such a caller is already outside every trust
+    boundary in this module.
 
     ``reporting_currency`` is the currency the valuation is expressed in. When
     the verifier reports the filing's currency, the two must agree: a segment
     valued in one currency against a filing stated in another is not evidence,
     and no implicit conversion is performed.
+    """
+    return _assess_with_verifier(
+        segments,
+        verifier=None,
+        consolidated_revenue=consolidated_revenue,
+        require_activity=require_activity,
+        ticker=ticker,
+        reporting_currency=reporting_currency,
+    )
+
+
+def _assess_with_verifier(
+    segments: Sequence[Any],
+    *,
+    verifier: Optional[SourceVerifier],
+    consolidated_revenue: Optional[float] = None,
+    require_activity: bool = True,
+    ticker: Optional[str] = None,
+    reporting_currency: Optional[str] = None,
+) -> SegmentProvenanceAssessment:
+    """Assessment body that consults an explicit verifier.
+
+    Private on purpose. ``verifier`` is a trusted dependency supplied by the
+    composition root (:class:`models.sotp.SOTPModel`), never valuation input.
+    ``None`` selects the import-time trusted default, so a caller cannot
+    degrade the check by passing nothing.
     """
     active_verifier: SourceVerifier = _resolve_verifier(verifier)
     business = [s for s in segments if not getattr(s, "is_adjustment", False)]
@@ -926,6 +1330,18 @@ def assess_segment_set(
         valued = _coerce_float(getattr(seg, "revenue", None))
         verified_values = getattr(verification, "verified_values", None) or {}
         verified_revenue = _coerce_float(verified_values.get("revenue"))
+        # A comparator multiple (e.g. the peer median EV/Revenue) is the one
+        # quantity beyond revenue a resolver could attest. Only an explicit,
+        # finite, positive figure from the verifier itself counts — the caller's
+        # own ``applied_multiple`` is never consulted for this. No production
+        # resolver supplies it yet, so this stays False in production and the
+        # fail-closed policy holds.
+        attested_multiple = _coerce_float(verified_values.get("multiple"))
+        multiple_attested = (
+            attested_multiple is not None
+            and math.isfinite(attested_multiple)
+            and attested_multiple > 0
+        )
         value_bound = False
         if not verification.verified or not verification.segment_associated:
             pass  # already recorded above; no value can be bound
@@ -1048,6 +1464,41 @@ def assess_segment_set(
                 "verified filing does not establish the claimed segment data"
             )
 
+        # An attested multiple authorizes *only* its own value, *in its own
+        # methodology*. A multiple is a ratio, so the bare number is not the
+        # evidence: an attested 30× EV/Revenue says nothing about a 30× P/E.
+        # Requiring the verifier to name the basis it attested closes that gap;
+        # an attestation with no basis authorises nothing.
+        multiple_verified = False
+        if multiple_attested:
+            attested_basis = parse_multiple_methodology(
+                getattr(verification, "verified_multiple_basis", None)
+            )
+            if multiple is None or not math.isclose(
+                float(multiple), float(attested_multiple), rel_tol=1e-9, abs_tol=1e-9
+            ):
+                reasons.append(
+                    f"applied multiple {multiple!r} does not match the "
+                    f"verifier-attested multiple {attested_multiple:g}; an "
+                    "attestation authorizes only the value it attests"
+                )
+            elif attested_basis is MultipleMethodology.UNKNOWN:
+                reasons.append(
+                    "verifier attested a multiple without naming the "
+                    "methodology it is expressed in; a bare ratio cannot "
+                    "authorize an applied multiple whose basis is "
+                    f"{basis!r}"
+                )
+            elif attested_basis is not methodology:
+                reasons.append(
+                    f"verifier attested {attested_multiple:g}x as "
+                    f"{attested_basis.value!r} but the segment applies it as "
+                    f"{methodology.value!r}; an attestation is bound to its "
+                    "own methodology"
+                )
+            else:
+                multiple_verified = True
+
         tier = ProvenanceTier.UNKNOWN_LEGACY
         if verification.verified and verification.reference_kind == "sec_accession":
             tier = ProvenanceTier.COMPANY_REPORTED
@@ -1073,10 +1524,11 @@ def assess_segment_set(
             valued_ev=valued_ev,
             methodology_validated=methodology_ok,
             methodology=methodology.value,
-            # No source in this repository can attest a comparable-company
-            # multiple (T11). The verifier attests revenue only, so this stays
-            # False and no external segment can be formally eligible.
-            multiple_evidence_verified=False,
+            # No production resolver attests a comparator multiple (T11), so
+            # this is False unless the verifier explicitly reported one under
+            # ``verified_values["multiple"]``. The caller's own
+            # ``applied_multiple`` never reaches this line.
+            multiple_evidence_verified=multiple_verified,
             evidence_fingerprint=segment_evidence_fingerprint(seg),
             economic_activity_validated=bool(activity),
             valuation_basis_validated=valuation_ok,
@@ -1087,7 +1539,7 @@ def assess_segment_set(
                 DataAvailability.AVAILABLE if info["present"]
                 else DataAvailability.MISSING
             ),
-            reasons=reasons,
+            reasons=tuple(reasons),
         ))
 
     # ---- set-level checks ------------------------------------------------
@@ -1169,7 +1621,7 @@ def assess_segment_set(
             verification_authority=prov.verification_authority,
             tier=prov.tier,
             availability=prov.availability,
-            reasons=list(prov.reasons) + extra,
+            reasons=tuple(prov.reasons) + tuple(extra),
         ))
 
     all_validated = (
@@ -1231,8 +1683,8 @@ def assess_segment_set(
             "unrecognised basis cannot be reasoned about"
         )
 
-    return SegmentProvenanceAssessment(
-        segments=finalized,
+    assessment = SegmentProvenanceAssessment(
+        segments=tuple(finalized),
         all_validated=all_validated,
         all_formally_eligible=all_formally_eligible,
         any_pending_validation=any(p.pending_validation for p in finalized),
@@ -1240,8 +1692,14 @@ def assess_segment_set(
         any_multiple_unverified=any_multiple_unverified,
         only_multiple_unverified=only_multiple_unverified,
         methodology_conflict=methodology_conflict,
-        reasons=set_reasons,
+        reasons=tuple(set_reasons),
     )
+    # Seal last, over the finished object: this is the value the decision
+    # compares against, so any later edit to a verdict-bearing field shows up.
+    sealed = replace(assessment, content_seal=assessment.seal())
+    # ...then mint the issuance receipt. Only this function knows a verifier was
+    # consulted, so only this function may authorize formal standing.
+    return _issue(sealed)
 
 
 __all__ = [

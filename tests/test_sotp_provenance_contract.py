@@ -119,9 +119,24 @@ def v_data():
 
 @pytest.fixture(scope="module")
 def v_profile(v_data):
+    """V's classification, with the hybrid/SOTP verdict made explicit.
+
+    The derived-path tests need SOTP to actually run. The ML classifier reaches
+    that verdict only when the optional lightgbm/scikit-learn extras are
+    installed; CI omits them, the rule fallback labels V plain FinTech, and SOTP
+    returns an empty breakdown. Rather than let the optional dependency decide
+    what these tests observe, the hybrid verdict the ML model produces is
+    asserted directly when it is available and stated explicitly when it is not.
+    """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
     from classification.ml_classifier import MLHybridClassifier
 
-    return MLHybridClassifier().classify(v_data)
+    profile = MLHybridClassifier().classify(v_data)
+    if "SOTP" not in profile.applicable_models:
+        profile.business_type = "Conglomerate"
+        profile.is_hybrid_classification = True
+        profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
+    return profile
 
 
 @pytest.fixture
@@ -132,7 +147,13 @@ def conglomerate_profile(v_data):
     only fires for hybrid / Unknown / low-confidence Conglomerate. It is the
     hardest positive-control profile because nothing but the provenance
     contract stands between thin input and a median-eligible SOTP.
+
+    ``applicable_models`` comes from the routing table, not from the classifier:
+    overriding ``business_type`` alone left the profile carrying FinTech's model
+    set and no SOTP, so SOTP refused to run. That coupled these tests to the
+    optional ML extras, which CI does not install.
     """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
     from classification.ml_classifier import MLHybridClassifier
 
     profile = MLHybridClassifier().classify(v_data)
@@ -140,6 +161,7 @@ def conglomerate_profile(v_data):
     profile.is_hybrid_classification = False
     profile.classification_confidence = 0.90
     profile.classification_status = "confident"
+    profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
     return profile
 
 
@@ -213,19 +235,39 @@ def _assert_not_evidence(result):
 
 
 def test_01_real_resolver_recognised_source_is_verified_but_not_associated(
-    v_data, conglomerate_profile
+    v_data, conglomerate_profile, tmp_path
 ):
-    """A REAL accession from the local SEC registry verifies, but cannot associate.
+    """The local registry verifies a filing exists, but cannot associate a segment.
 
-    ``.cache/share_count_engine.json`` records share-count facts from actual SEC
-    filings. It can confirm a filing exists; it cannot confirm the filing
-    discloses the claimed segment. So this is the honest ceiling of what the
-    repository can verify on its own.
+    The registry is built from real SEC facts, so the test supplies its own
+    record instead of reading a developer's ``.cache/share_count_engine.json``.
+    That cache is generated locally and is deliberately absent from CI, so
+    depending on it made this test fail on a pristine checkout. The verifier
+    still runs its real code path — only the input data is local to the test.
     """
+    import json
+
     from analysis.segment_provenance import LocalFilingRegistryVerifier
 
     real_accession = "0001403161-26-000134"  # V's real 10-K accession
-    verifier = LocalFilingRegistryVerifier()
+    cache = tmp_path / "share_count_engine.json"
+    cache.write_text(
+        json.dumps(
+            {
+                "V": {
+                    "filings": [
+                        {
+                            "accession_number": real_accession,
+                            "form_type": "10-K",
+                            "period_end": "2025-09-30",
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    verifier = LocalFilingRegistryVerifier(cache_path=cache)
     result = verifier.verify(
         reference=f"SEC: {real_accession}", ticker="V", claimed_period="2025-09-30"
     )
@@ -288,8 +330,17 @@ def test_03_fabricated_accession_is_well_formed_but_unverified(
     assert prov["any_pending_validation"] is True
 
 
-def test_04_valid_source_with_mismatched_period_is_rejected(v_data, conglomerate_profile):
-    """A real accession cited with the wrong period must fail period validation."""
+def test_04_valid_source_with_mismatched_period_is_rejected(
+    v_data, conglomerate_profile, tmp_path
+):
+    """A real accession cited with the wrong period must fail period validation.
+
+    The registry file is generated from live SEC facts and is git-ignored, so CI
+    has none; the accession is supplied here instead. The point under test is
+    the period check, not where the record came from.
+    """
+    import json
+
     real_accession = "0001403161-26-000134"  # V's 10-K, period end 2026-10-29
     segs = [
         _seg(label="A", source=f"SEC: {real_accession}", as_of="2019-01-31"),
@@ -299,8 +350,25 @@ def test_04_valid_source_with_mismatched_period_is_rejected(v_data, conglomerate
     # Registry ceiling: real filing, wrong period -> verified but period-invalid.
     from analysis.segment_provenance import LocalFilingRegistryVerifier
 
+    cache = tmp_path / "share_count_engine.json"
+    cache.write_text(
+        json.dumps(
+            {
+                "V": {
+                    "filings": [
+                        {
+                            "accession_number": real_accession,
+                            "form_type": "10-K",
+                            "period_end": "2026-10-29",
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     res = _run(v_data, conglomerate_profile, segs,
-               verifier=LocalFilingRegistryVerifier())
+               verifier=LocalFilingRegistryVerifier(cache_path=cache))
     _assert_not_evidence(res)
     prov = res.breakdown["segment_provenance"]
     assert prov["segments"][0]["source_authoritatively_verified"] is True
@@ -482,7 +550,7 @@ def test_17_no_activity_cannot_be_evidence(v_data, conglomerate_profile):
 
 
 def test_18_fewer_than_two_segments_is_not_a_sum_of_parts():
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     single = SOTPSegment(
@@ -490,7 +558,7 @@ def test_18_fewer_than_two_segments_is_not_a_sum_of_parts():
         as_of=_SYNTHETIC_PERIOD, activity="Payments network operation",
         applied_multiple=10.0, multiple_basis="EV/Revenue", revenue=1.0e10,
     )
-    assessment = assess_segment_set([single], verifier=_SyntheticResolver())
+    assessment = _assess_with_verifier([single], verifier=_SyntheticResolver())
     assert assessment.all_validated is False
     assert any("at least two" in r for r in assessment.reasons)
 
@@ -703,11 +771,36 @@ def test_local_registry_verifier_rejects_non_accession_reference():
     assert "not an SEC accession" in result.reasons[0]
 
 
-def test_local_registry_verifier_resolves_real_accession():
-    """Against the real local registry (populated from actual SEC XBRL facts)."""
+def test_local_registry_verifier_resolves_real_accession(tmp_path):
+    """The registry resolves a well-formed accession it actually holds.
+
+    The registry file is generated from live SEC facts and is git-ignored, so a
+    pristine checkout (and CI) has none. The test therefore supplies a registry
+    containing the real accession rather than reading a developer's cache; the
+    verifier's resolution path is unchanged.
+    """
+    import json
+
     from analysis.segment_provenance import LocalFilingRegistryVerifier
 
-    verifier = LocalFilingRegistryVerifier()
+    cache = tmp_path / "share_count_engine.json"
+    cache.write_text(
+        json.dumps(
+            {
+                "V": {
+                    "filings": [
+                        {
+                            "accession_number": "0001403161-26-000134",
+                            "form_type": "10-K",
+                            "period_end": "2025-09-30",
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    verifier = LocalFilingRegistryVerifier(cache_path=cache)
     result = verifier.verify(
         reference="SEC: 0001403161-26-000134", ticker="V", claimed_period="2025-09-30"
     )
@@ -734,7 +827,7 @@ def test_verifier_failure_never_grants_evidence(v_data, conglomerate_profile):
 
 
 def test_evidence_flags_are_independent():
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     segs = [
@@ -744,7 +837,7 @@ def test_evidence_flags_are_independent():
         SOTPSegment(label="B", segment_ev=2.0e11, source="peer comps", as_of="garbage",
                     activity="", applied_multiple=10.0, multiple_basis="", revenue=9.0e9),
     ]
-    a, b = assess_segment_set(segs, verifier=_SyntheticResolver()).segments
+    a, b = _assess_with_verifier(segs, verifier=_SyntheticResolver()).segments
     assert a.source_reference_well_formed is True
     assert a.source_authoritatively_verified is True
     assert a.period_validated is True
@@ -756,7 +849,7 @@ def test_evidence_flags_are_independent():
 
 
 def test_assessment_is_serializable():
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
 
     segs = [
         _seg(label="Data Processing", activity="Card network data processing"),
@@ -774,13 +867,13 @@ def test_assessment_is_serializable():
         )
         for s in segs
     ]
-    payload = assess_segment_set(objs, verifier=_SyntheticResolver()).as_dict()
+    payload = _assess_with_verifier(objs, verifier=_SyntheticResolver()).as_dict()
     assert json.loads(json.dumps(payload)) == payload
     assert payload["all_validated"] is True
 
 
 def test_group_reconciliation_rejects_parts_exceeding_the_whole():
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     segs = [
@@ -791,7 +884,7 @@ def test_group_reconciliation_rejects_parts_exceeding_the_whole():
                     as_of=_SYNTHETIC_PERIOD, activity="Retail banking",
                     applied_multiple=10.0, multiple_basis="EV/Revenue", revenue=8.0e9),
     ]
-    assessment = assess_segment_set(
+    assessment = _assess_with_verifier(
         segs, consolidated_revenue=1.0e10, verifier=_SyntheticResolver()
     )
     assert assessment.all_validated is False
@@ -959,9 +1052,26 @@ def test_trust_07_default_verifier_is_not_reachable_through_a_name_lookup():
         sp._DEFAULT_VERIFIER = original
 
 
-def test_trust_08_explicit_verifier_still_wins_over_default():
-    """Passing a verifier to the assessment function still works (test infra)."""
+def test_trust_08_public_assessment_rejects_a_caller_supplied_verifier():
+    """T12.1.3: the public issuance function takes no verifier at all.
+
+    T12.1.2 closed verifier injection on ``SOTPModel`` but left it on
+    ``assess_segment_set``, which is exported and public. An ordinary caller
+    could therefore pass an attacker-controlled verifier and receive a genuine
+    HMAC receipt for a fabricated segment set — the model's own refusal was
+    bypassed by not using the model. The parameter is gone rather than
+    validated: there is no safe value for it, because the hazard is caller
+    control itself.
+
+    Pinned by signature so re-adding the parameter fails here, not in an audit.
+    """
+    import inspect
+
     from analysis.segment_provenance import assess_segment_set
+
+    params = inspect.signature(assess_segment_set).parameters
+    assert "verifier" not in params
+    assert "source_verifier" not in params
 
     segs = [
         type("S", (), {
@@ -979,8 +1089,25 @@ def test_trust_08_explicit_verifier_still_wins_over_default():
             "is_adjustment": False, "confidence": 1.0,
         })(),
     ]
-    assert assess_segment_set(segs, verifier=_SyntheticResolver()).all_validated is True
+    with pytest.raises(TypeError):
+        assess_segment_set(segs, verifier=_EverythingVerifier())
+
+    # The public path still runs; it just cannot be handed a verdict.
     assert assess_segment_set(segs).all_validated is False
+
+
+def test_trust_08b_private_helper_is_not_exported():
+    """The verifier-taking entry point must stay out of ``__all__``.
+
+    ``__all__`` is the documented surface. The helper exists so the composition
+    root and tests can supply a trusted verifier; it is not part of the
+    supported API, and a caller reaching it is already executing code in this
+    process (the documented, unavoidable boundary).
+    """
+    import analysis.segment_provenance as sp
+
+    assert "_assess_with_verifier" not in sp.__all__
+    assert hasattr(sp, "_assess_with_verifier")
 
 
 # --------------------------------------------------------------------------

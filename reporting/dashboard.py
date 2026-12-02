@@ -653,6 +653,7 @@ class ValuationReportBuilder:
         for name, r in model_results.items():
             if r.is_success() and r.value_per_share is not None:
                 pps = r.value_per_share
+                _display_only = not r.is_formal_evidence()
                 if name in _EXCLUDED_FROM_MEDIAN:
                     # ReverseDCF solves for the growth that justifies the CURRENT
                     # price, so its "value" is the current price by construction —
@@ -661,6 +662,16 @@ class ValuationReportBuilder:
                     lines.append(
                         f"• **{name}:** {_fmt_share(pps)}  "
                         "（反向求解＝当前价，非独立估值）"
+                    )
+                elif _display_only:
+                    # T12: a solved-but-display-only result (e.g. an external SOTP
+                    # whose multiples have no independent evidence) must not be
+                    # presented as a valuation against the current price. Showing
+                    # a ±% gap would invite reading it as a target, so the figure
+                    # is labelled diagnostic and no comparison is drawn.
+                    lines.append(
+                        f"• **{name}:** {_fmt_share(pps)}  "
+                        "（诊断值，非正式估值：证据未达正式标准）"
                     )
                 elif price and price > 0:
                     diff = (pps - price) / price

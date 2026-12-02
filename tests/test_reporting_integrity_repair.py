@@ -400,8 +400,10 @@ class TestPeerProvenance:
 class TestShareCountAudit:
     @staticmethod
     def _res(name: str, value: float, shares: float, basis: str) -> ValuationResult:
-        return ValuationResult(
-            model_name=name,
+        from tests._identity_support import stamped
+
+        return stamped(
+            name,
             status=SolverStatus.SOLVED,
             value_per_share=value,
             share_count=make_share_count(shares, f"{name} 分母", basis),

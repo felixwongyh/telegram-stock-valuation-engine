@@ -44,6 +44,25 @@ def _ml_profile(data):
     return MLHybridClassifier().classify(data)
 
 
+def _sotp_profile(data):
+    """A profile that authorizes SOTP, for the arithmetic-invariant tests.
+
+    The P0-2 tests assert properties of the SOTP *calculation* — that a uniform
+    multiple collapses to the whole, that the value ignores the segment mix.
+    They are not tests of the classifier, but SOTP only executes when the
+    business type admits a sum-of-parts and routing authorizes it. Both came
+    from the ML classifier, which labels V a hybrid only when the optional
+    lightgbm/scikit-learn extras are installed — CI does not install them, so
+    the fallback labeled V plain FinTech and SOTP returned an empty breakdown.
+    The precondition is therefore established explicitly.
+    """
+    profile = _ml_profile(data)
+    profile.business_type = "Conglomerate"
+    if "SOTP" not in profile.applicable_models:
+        profile.applicable_models = list(profile.applicable_models) + ["SOTP"]
+    return profile
+
+
 # --------------------------------------------------------------------- P0-1
 
 
@@ -141,7 +160,7 @@ def test_p0_2_one_shared_multiple_is_not_a_sum_of_parts():
     from models.sotp import SOTP_INSUFFICIENT, SOTPModel
 
     data = _load("V")
-    profile = _ml_profile(data)
+    profile = _sotp_profile(data)
 
     result = SOTPModel().run(data, profile)
     assert result.breakdown["sotp_state"] == SOTP_INSUFFICIENT
@@ -161,7 +180,7 @@ def test_p0_2_the_value_does_not_depend_on_the_segment_mix():
     from models.sotp import SOTPModel
 
     data = _load("V")
-    profile = _ml_profile(data)
+    profile = _sotp_profile(data)
     original = SOTPModel().run(data, profile).value_per_share
 
     rc = data.revenue_composition
@@ -190,7 +209,7 @@ def test_p0_2_uniform_multiple_wins_over_caller_supplied_independence():
     from models.sotp import SOTP_INSUFFICIENT, SOTPModel
 
     data = _load("V")
-    profile = _ml_profile(data)
+    profile = _sotp_profile(data)
 
     result = SOTPModel().run(
         data,
@@ -226,7 +245,7 @@ def test_p0_2_distinct_multiples_remain_a_genuine_sum_of_parts(
     from models.sotp import SOTPModel
 
     data = _load("V")
-    profile = _ml_profile(data)
+    profile = _sotp_profile(data)
 
     # Verified provenance is required, so this test injects the synthetic test
     # resolver from conftest (fabricated accession, not a real filing). The P0-2

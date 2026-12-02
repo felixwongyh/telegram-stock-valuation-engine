@@ -114,10 +114,9 @@ class TestBindingDoesNotContradictUndetermined:
         )
 
     def test_mechanism_asserted_only_when_direction_is_robust(self):
-        src = open(
-            "/workspace/telegram-stock-valuation-engine/models/reverse_dcf.py",
-            encoding="utf-8",
-        ).read()
+        import models.reverse_dcf as _rdcf
+
+        src = open(_rdcf.__file__, encoding="utf-8").read()
         # The mechanism wording must sit behind the undetermined guard.
         idx_guard = src.index("if direction_undetermined:")
         idx_mechanism = src.index("增长所需的再投资")

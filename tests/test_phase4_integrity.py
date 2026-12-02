@@ -47,9 +47,10 @@ def _result(
     status: SolverStatus = SolverStatus.SOLVED,
     breakdown: Optional[dict] = None,
 ) -> ValuationResult:
-    return ValuationResult(
-        model_name=name, status=status, value_per_share=value,
-        breakdown=breakdown or {},
+    from tests._identity_support import stamped
+
+    return stamped(
+        name, status=status, value_per_share=value, breakdown=breakdown or {},
     )
 
 

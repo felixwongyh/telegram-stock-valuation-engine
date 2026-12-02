@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from analysis.segment_provenance import (
-    assess_segment_set,
+    MULTIPLE_EVIDENCE_METRIC,
+    _assess_with_verifier,
+    _attested_metrics_of,
     segment_evidence_fingerprint,
 )
 from config import ModelName, SolverStatus, get_logger
@@ -146,14 +148,21 @@ class SOTPSegment:
         )
 
     def as_dict(self) -> Dict[str, Any]:
+        # No rounding here. ``breakdown["segments_detail"]`` is what
+        # ``matches_segment_payload`` re-derives the evidence fingerprint from,
+        # and ``segment_evidence_fingerprint`` is computed from the live object
+        # at validation time. Rounding the payload made the two disagree for any
+        # value that does not survive 2dp/3dp exactly, which refused valid
+        # results (T12.1.1R Finding 1). Precision is carried in full and the
+        # fingerprint canonicalises it identically on both sides.
         return {
             "label": self.label,
-            "segment_ev": round(float(self.segment_ev), 2),
-            "revenue": round(float(self.revenue), 2) if self.revenue is not None else None,
-            "ebit": round(float(self.ebit), 2) if self.ebit is not None else None,
-            "ebitda": round(float(self.ebitda), 2) if self.ebitda is not None else None,
+            "segment_ev": float(self.segment_ev),
+            "revenue": float(self.revenue) if self.revenue is not None else None,
+            "ebit": float(self.ebit) if self.ebit is not None else None,
+            "ebitda": float(self.ebitda) if self.ebitda is not None else None,
             "applied_multiple": (
-                round(float(self.applied_multiple), 3)
+                float(self.applied_multiple)
                 if self.applied_multiple is not None else None
             ),
             "multiple_basis": self.multiple_basis,
@@ -184,7 +193,7 @@ class SOTPModel(ValuationModel):
         #: and no classmethod here accepts one.
         #:
         #: It is never ``None``: a missing verifier would silently degrade to the
-        #: weaker registry default inside ``assess_segment_set``. When the SEC
+        #: weaker registry default inside the assessment. When the SEC
         #: source cannot be built the root returns a fail-closed stub instead.
         #:
         #: Test infrastructure injects through this attribute directly (see
@@ -284,21 +293,17 @@ class SOTPModel(ValuationModel):
         #
         # The verifier is read from ``self``, never from ``kwargs``. Accepting it
         # as valuation input would let a caller supply both the claim and its
-        # verdict; ``segment_verifier`` in kwargs is refused outright rather than
-        # silently ignored, so a caller relying on it fails loudly instead of
-        # believing their resolver took effect.
+        # verdict. The base-class guard (``models.base``) rejects
+        # ``segment_verifier`` and every other security-shaped keyword before
+        # this method is entered, so a caller relying on one fails loudly at the
+        # boundary instead of believing their resolver took effect.
         provenance = None
         if externally_supplied:
-            if kwargs.get("segment_verifier") is not None:
-                raise TypeError(
-                    "segment_verifier is a trusted dependency, not valuation input: "
-                    "no supported interface accepts a source verifier"
-                )
             consolidated_revenue = (
                 float(data.ttm.revenue) if getattr(data, "ttm", None) and data.ttm.revenue
                 else None
             )
-            provenance = assess_segment_set(
+            provenance = _assess_with_verifier(
                 business,
                 consolidated_revenue=consolidated_revenue,
                 ticker=getattr(data, "ticker", None),
@@ -386,8 +391,13 @@ class SOTPModel(ValuationModel):
         # external *or* derived segments. Report that honestly rather than
         # implying the derived path's multiples are verified.
         multiples_attested = bool(
-            provenance is not None and provenance.all_formally_eligible
+            provenance is not None and provenance.formal_eligibility()
         )
+        # R-2 (T12.1.4): state the capability boundary in structured form. A
+        # verifier that cannot attest a multiple makes formal eligibility
+        # unreachable, so the figure is diagnostic by construction — not by an
+        # accident of the input.
+        capability = self._capability_report(provenance)
         if multiple_evidence_missing:
             # Only a set the *earlier* rules were willing to call solved or
             # approximate can be downgraded to a coherent diagnostic. A set
@@ -483,10 +493,19 @@ class SOTPModel(ValuationModel):
             evidence_state == SOTP_SOLVED
             and not multiple_evidence_missing
             and not mutated_labels
+            # R-2: formal standing is impossible without an attesting verifier.
+            and capability["formal_eligibility_supported"]
         )
         display_only = (evidence_state == SOTP_INSUFFICIENT) or (
             multiple_evidence_missing and externally_supplied
         )
+        # R-2: a verifier that cannot attest a multiple makes formal eligibility
+        # unreachable, so no SOTP figure computed with it may be formal. This is
+        # the enforcement half of the capability report — without it the report
+        # would be a label rather than a rule. Only downgrades; it never
+        # re-upgrades a refusal.
+        if not capability["formal_eligibility_supported"]:
+            display_only = True
         value_per_share = (equity_value * (1 - discount)) / shares
 
         assumptions = [
@@ -570,6 +589,17 @@ class SOTPModel(ValuationModel):
                     f"分部证据部分可得（APPROXIMATE）：{n_reported}/{len(business)} 个分部有真实收入，"
                     "但适用倍数为公司自身口径，未使用独立同行倍数。"
                 )
+        # R-2: state the capability limitation once, unconditionally. Emitted
+        # for every state — including a would-be SOLVED set — because the
+        # limitation belongs to the verifier, not to the input.
+        if not capability["formal_eligibility_supported"]:
+            notes.append(
+                "⚠️ 正式证据资格在生产配置下不可达（仅展示）："
+                f"{capability['unsupported_reason']}。"
+                "因此本结果不计入共识中位数、不构成正式每股目标、peer_valid=False。"
+                "这是能力边界而非输入缺陷 —— 增加分部、提高倍数精度或标注 independent "
+                "都不会改变这一结论。"
+            )
         if not discount_validated:
             notes.append(
                 "⚠️ Conglomerate discount NOT VALIDATED: classification uncertain (Unknown or Low "
@@ -591,11 +621,18 @@ class SOTPModel(ValuationModel):
             "display_only": display_only,
             "formal_evidence": formal_evidence,
             "multiple_evidence_verified": multiples_attested,
+            # R-2: structured statement that formal eligibility is out of reach
+            # in production, with the reason. Reporting data only — the
+            # eligibility verdict still comes from ``evidence_authority``.
+            "formal_eligibility_capability": capability,
             "uniform_multiple": uniform_multiple,
             "n_business_segments": len(business),
             "n_independent_segments": n_independent,
             "n_reported_revenue_segments": n_reported,
             "n_adjustment_segments": len(adjustments),
+            # Reporting payload: stays a plain dict so the breakdown remains
+            # JSON-serializable. It is deliberately NOT the eligibility
+            # authority — a dict is mutable, so a caller could rewrite it.
             "segment_provenance": provenance.as_dict() if provenance is not None else None,
             "total_segment_ev": total_ev,
             "debt": debt,
@@ -621,6 +658,10 @@ class SOTPModel(ValuationModel):
             breakdown=breakdown,
             data_quality_score=data.quality.data_quality_score,
             share_count=_share_count,
+            # T12.1.2: the immutable, verifier-issued assessment lives on the
+            # result, not in the JSON-safe ``breakdown``. Only an assessment
+            # carrying a real issuance receipt can grant formal standing.
+            evidence_authority=provenance,
             # P1-8: only an SOTP whose parts rest on INDEPENDENT evidence is a
             # comparable anchor. When the parts are the company's own EV/Revenue
             # split by ML weights (APPROXIMATE / INSUFFICIENT) the peer basis is
@@ -693,6 +734,62 @@ class SOTPModel(ValuationModel):
                 independent=True,
             ))
         return out
+
+    # ------------------------------------------------------------------
+    # Production capability boundary (T12.1.4 / R-2)
+    # ------------------------------------------------------------------
+    def _capability_report(self, provenance: Any = None) -> Dict[str, Any]:
+        """State, structurally, whether formal SOTP eligibility is reachable.
+
+        This is the honest half of R-2. The mission's directive is that
+        production SOTP stays diagnostic-only *until an independently verifiable
+        peer-multiple pipeline exists*, and that no shortcut (the company's own
+        ``market.ev_to_ebitda``, a static sector table, a target-company
+        multiple, or a synthetic verifier) may be used to reach formal
+        eligibility. Rather than leave that as a comment, the result carries the
+        reason in machine-readable form.
+
+        Reachability is derived, never hardcoded, from the verifier's declared
+        capability (:attr:`verifiable_metrics`). Declaration is the *only*
+        input: a verifier that attested a multiple on one run without declaring
+        that it can is reporting an accident, not a capability, and an
+        undeclared capability is not a capability (the same rule
+        :func:`analysis.segment_provenance._attested_metrics_of` applies). So a
+        future composition root that installs a real peer-multiple verifier
+        declares ``"multiple"`` and flips this to reachable, while the
+        production SEC verifier — which reads revenue only — reports the
+        limitation honestly.
+
+        The keys are deliberately blunt so a consumer cannot mistake a
+        diagnostic figure for a target:
+
+        * ``formal_eligibility_supported`` — may a run ever reach formal
+          standing *with this verifier*?
+        * ``blocking_dimension`` — which evidence dimension is unreachable.
+        * ``unsupported_reason`` — a human sentence for the report.
+        * ``verifier_authority`` / ``verifier_metrics`` — what the verifier is
+          and what it can attest, so the claim is auditable.
+        """
+        verifier = getattr(self, "_source_verifier", None)
+        attested = _attested_metrics_of(verifier)
+        supported = MULTIPLE_EVIDENCE_METRIC in attested
+        return {
+            "formal_eligibility_supported": supported,
+            "blocking_dimension": None if supported else "multiple_evidence",
+            "unsupported_reason": (
+                None
+                if supported
+                else (
+                    "no independently verifiable peer-multiple evidence pipeline "
+                    "exists: the installed verifier attests "
+                    f"{sorted(attested) or 'nothing'} but not "
+                    f"{MULTIPLE_EVIDENCE_METRIC!r}, so formal SOTP eligibility is "
+                    "unreachable and any SOTP figure is diagnostic only"
+                )
+            ),
+            "verifier_authority": getattr(verifier, "authority", "none"),
+            "verifier_metrics": sorted(attested),
+        }
 
     def _derive_segments_from_profile(
         self, data: FinancialData, profile: Any

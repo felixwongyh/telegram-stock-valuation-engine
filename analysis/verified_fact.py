@@ -183,6 +183,13 @@ class SecVerifiedFactSource:
 
     authority = "sec_xbrl_segment"
 
+    #: Metrics this source can attest from a filing: the concepts
+    #: ``data.sec_segment_xbrl.METRIC_CONCEPTS`` maps are revenue and EBIT.
+    #: Neither is a comparable-company multiple, which is why formal SOTP
+    #: eligibility is unreachable through production initialisation — see
+    #: :meth:`models.sotp.SOTPModel._capability_report`.
+    verifiable_metrics = frozenset({"revenue", "ebit"})
+
     def __init__(
         self,
         *,
@@ -350,6 +357,12 @@ class SecVerifiedFactVerifier:
 
     authority = "sec_xbrl_segment"
 
+    #: Capability passthrough. ``verify`` asks the source for revenue only, so a
+    #: multiple can never be attested through this adapter. Declared at class
+    #: level so :func:`analysis.segment_provenance._attested_metrics_of` can read
+    #: it without constructing the source.
+    verifiable_metrics = frozenset({"revenue"})
+
     def __init__(self, source: Optional[SecVerifiedFactSource] = None) -> None:
         self._source = source or SecVerifiedFactSource()
 
@@ -459,10 +472,17 @@ class FailClosedVerifier:
 
     Never verifies anything, so the only outcome it permits is a refusal. Used
     instead of ``None`` because a ``None`` verifier silently degrades to a
-    weaker default in :func:`analysis.segment_provenance.assess_segment_set`.
+    weaker default in
+    :func:`analysis.segment_provenance._assess_with_verifier`.
     """
 
     authority = "unavailable"
+
+    #: A fail-closed stub attests nothing, so it declares no metrics. Declaring
+    #: an empty set (rather than omitting the attribute) keeps the capability
+    #: report explicit: "cannot verify anything" is a known state, not an
+    #: unknown one.
+    verifiable_metrics = frozenset()
 
     def __init__(self, reason: str = "trusted SEC verifier unavailable") -> None:
         self._reason = reason

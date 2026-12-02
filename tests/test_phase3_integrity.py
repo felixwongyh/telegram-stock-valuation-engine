@@ -311,7 +311,9 @@ def test_independent_evidence_counts_unique_models_individually():
 
 
 def _result(name: str, value: float, status: SolverStatus = SolverStatus.SOLVED) -> ValuationResult:
-    return ValuationResult(model_name=name, status=status, value_per_share=value)
+    from tests._identity_support import stamped
+
+    return stamped(name, status=status, value_per_share=value)
 
 
 def test_agreement_dedups_duplicate_family_for_cap():
@@ -338,7 +340,10 @@ def test_agreement_no_dedup_note_without_duplicates():
         "DCF": _result("DCF", 100.0),
         "EV/EBITDA": _result("EV/EBITDA", 101.0),
         "P/B": _result("P/B", 102.0),
-        "SOTP": _result("SOTP", 99.0),
+        # A bare SOTP result is no longer formal evidence (T12.1.3), so it would
+        # drop out of ``solved`` and change the count. "FCF Yield" is unmapped in
+        # ``_MODEL_FAMILY``, hence a distinct family, which is what this test needs.
+        "FCF Yield": _result("FCF Yield", 99.0),
     }
     ma = ModelAgreementAnalyzer().analyze(results, current_price=100.0)
     assert ma.n_independent_evidence == 4

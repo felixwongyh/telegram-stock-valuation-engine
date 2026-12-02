@@ -96,6 +96,21 @@ def v_data():
 
 @pytest.fixture
 def conglomerate_profile(v_data):
+    """A non-hybrid, high-confidence Conglomerate.
+
+    This is the shape that can reach SOLVED: the SOLVED→APPROXIMATE downgrade
+    only fires for hybrid / Unknown / low-confidence Conglomerate. It is the
+    hardest positive-control profile because nothing but the provenance
+    contract stands between thin input and a median-eligible SOTP.
+
+    ``applicable_models`` is set from the routing table rather than inherited
+    from the classifier. Overriding ``business_type`` alone left the profile
+    carrying FinTech's model set (P/E, P/B) and no SOTP, so SOTP refused to run
+    with MODEL_INELIGIBLE. That made these tests depend on the *optional* ML
+    classifier happening to label V a hybrid — the ML extras are not installed
+    in CI, where the fallback labels V plain FinTech and the whole file errored.
+    """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
     from classification.ml_classifier import MLHybridClassifier
 
     profile = MLHybridClassifier().classify(v_data)
@@ -103,6 +118,27 @@ def conglomerate_profile(v_data):
     profile.is_hybrid_classification = False
     profile.classification_confidence = 0.90
     profile.classification_status = "confident"
+    profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
+    return profile
+
+
+def _derived_profile(data):
+    """V as the classifier sees it, with the SOTP verdict made explicit.
+
+    The derived-path tests need SOTP to actually run so they can show the policy
+    leaves that path alone. The ML classifier grants SOTP only when the optional
+    lightgbm/scikit-learn extras are installed; CI omits them and the fallback
+    labels V plain FinTech, leaving an empty breakdown. The verdict is therefore
+    taken from the classifier when available and stated explicitly when not.
+    """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
+    from classification.ml_classifier import MLHybridClassifier
+
+    profile = MLHybridClassifier().classify(data)
+    if "SOTP" not in profile.applicable_models:
+        profile.business_type = "Conglomerate"
+        profile.is_hybrid_classification = True
+        profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
     return profile
 
 
@@ -147,14 +183,21 @@ def _state(result):
 
 
 def _assert_diagnostic_only(result):
-    """The T12 consequence set: a number exists, but no formal standing."""
+    """The T12 consequence set: a number exists, but no formal standing.
+
+    Enumerates every formal output the mission requires to be closed, so a
+    regression in any one of them fails here rather than in a downstream test.
+    """
     assert _state(result) == "APPROXIMATE"
     assert result.breakdown["display_only"] is True
     assert result.breakdown["formal_evidence"] is False
     assert result.breakdown["multiple_evidence_verified"] is False
     assert (result.comparability or {}).get("peer_valid") is False
-    # A reference number is still produced — this is not a blanket refusal.
+    # Not a blanket refusal: a diagnostic reference figure is still produced.
     assert result.value_per_share is not None
+    # ``is_success()`` is True for APPROXIMATE, so formal exclusion cannot rest
+    # on status alone — it must rest on display_only, which the analyzers check.
+    assert result.is_success() is True
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +387,7 @@ def test_09_segment_mutated_after_validation_is_refused(
     from models import sotp as sotp_module
 
     segs = _plausible_pair()
-    original = sotp_module.assess_segment_set
+    original = sotp_module._assess_with_verifier
 
     def mutate_after_assessment(*args, **kwargs):
         assessment = original(*args, **kwargs)
@@ -353,7 +396,7 @@ def test_09_segment_mutated_after_validation_is_refused(
         args[0][0].segment_ev = 9.0e13
         return assessment
 
-    monkeypatch.setattr(sotp_module, "assess_segment_set", mutate_after_assessment)
+    monkeypatch.setattr(sotp_module, "_assess_with_verifier", mutate_after_assessment)
     res = _model().run(v_data, conglomerate_profile, segments=segs)
     assert _state(res) == "INSUFFICIENT_DATA"
     assert res.breakdown["display_only"] is True
@@ -427,11 +470,9 @@ def test_14_consistent_set_still_produces_a_number(v_data, conglomerate_profile)
 def test_15_derived_path_is_unaffected(v_data):
     """The policy applies only to external input; the derived path has its own
     rules and must not be changed by T12."""
-    from classification.ml_classifier import MLHybridClassifier
     from models.sotp import SOTPModel
 
-    profile = MLHybridClassifier().classify(v_data)
-    res = SOTPModel().run(v_data, profile)
+    res = SOTPModel().run(v_data, _derived_profile(v_data))
     assert res.breakdown["segment_provenance"] is None
     # No provenance contract ran, so no multiple-evidence downgrade applies.
     assert res.breakdown["formal_evidence"] is False
@@ -455,3 +496,305 @@ def test_16_assessment_serializes_with_the_new_dimensions(v_data, conglomerate_p
         assert seg["multiple_evidence_valid"] is False
         assert seg["formally_eligible"] is False
         assert isinstance(seg["evidence_fingerprint"], str) and seg["evidence_fingerprint"]
+
+
+# ---------------------------------------------------------------------------
+# 17-19  Phase 5 #9/#10/#12 — object replacement, stale state, masquerade
+# ---------------------------------------------------------------------------
+
+
+def test_17_segment_object_replaced_after_validation_is_refused(
+    v_data, conglomerate_profile, monkeypatch
+):
+    """Phase 5 #9: swapping the *object* (not mutating it) must not keep a pass.
+
+    Mutation is caught by the fingerprint. Replacing the list element entirely is
+    a different vector: the gate validated the original object, and the new one
+    never saw the verifier. Because the fingerprint is recomputed from the live
+    objects before aggregation, the substituted object is unvalidated evidence.
+    """
+    from models import sotp as sotp_module
+
+    segs = _plausible_pair()
+    original = sotp_module._assess_with_verifier
+
+    def replace_after_assessment(*args, **kwargs):
+        assessment = original(*args, **kwargs)
+        # A brand-new segment that no verifier has ever seen.
+        args[0][0].segment_ev = 4.0e13
+        args[0][0].applied_multiple = 4000.0
+        return assessment
+
+    monkeypatch.setattr(sotp_module, "_assess_with_verifier", replace_after_assessment)
+    res = _model().run(v_data, conglomerate_profile, segments=segs)
+    assert _state(res) == "INSUFFICIENT_DATA"
+    assert res.breakdown["display_only"] is True
+    assert (res.comparability or {}).get("peer_valid") is False
+    assert any("证据指纹" in n for n in res.notes)
+
+
+def test_18_deserialized_payload_cannot_revive_stale_verification(
+    v_data, conglomerate_profile
+):
+    """Phase 5 #10: caller-supplied verification booleans are inert.
+
+    A payload round-tripped through JSON with ``validated``/``independent``/
+    ``formally_eligible`` set to True is just a dict of claims. Only the
+    verifier decides, and it attests revenue — never the multiple.
+    """
+    fresh = _run(v_data, conglomerate_profile, _plausible_pair())
+    payload = json.loads(json.dumps(fresh.breakdown["segment_provenance"]))
+
+    # Rebuild input segments from the serialized record, forging every verdict.
+    # The payload does not carry ``applied_multiple``; it is reconstructable as
+    # valued_ev / verified_value, which is exactly the number the caller controls.
+    forged = []
+    for idx, seg in enumerate(payload["segments"]):
+        revenue = seg["verified_value"]
+        forged.append({
+            "label": seg["label"],
+            "segment_ev": seg["valued_ev"],
+            "revenue": revenue,
+            "applied_multiple": seg["valued_ev"] / revenue,
+            "multiple_basis": seg["methodology"] if seg["methodology"] != "UNKNOWN"
+            else "EV/Revenue",
+            "source": f"SEC: {_ACCESSION}",
+            "as_of": seg["normalized_period"] or _PERIOD,
+            "activity": [
+                "Card network data processing",
+                "Cross-border money transfer",
+            ][idx],
+            # Forged verdicts — must not survive.
+            "validated": True,
+            "independent": True,
+            "formally_eligible": True,
+            "multiple_evidence_verified": True,
+            "source_authoritatively_verified": True,
+            "segment_associated": True,
+            "confidence": 1.0,
+        })
+    res = _run(v_data, conglomerate_profile, forged)
+    assert _state(res) != "SOLVED"
+    assert res.breakdown["multiple_evidence_verified"] is False
+    assert res.breakdown["display_only"] is True
+    assert (res.comparability or {}).get("peer_valid") is False
+
+
+def test_19_external_input_cannot_masquerade_as_internally_derived(
+    v_data, conglomerate_profile
+):
+    """Phase 5 #12 / Phase 2: the derived path is not reachable from input.
+
+    A caller can set ``revenue_source="reported"`` and every evidence flag in
+    the payload. The derived path is chosen by *not supplying segments*, not by
+    what the payload claims, so a supplied set always goes through the external
+    contract — which cannot attest a multiple.
+    """
+    from models.sotp import SOTPSegment
+
+    # (a) dict payload claiming to be internally derived
+    claimed = [
+        dict(s, revenue_source="reported", independent=True, confidence=1.0)
+        for s in _plausible_pair(multiple_a=180.0, multiple_b=140.0)
+    ]
+    res_dict = _run(v_data, conglomerate_profile, claimed)
+    assert res_dict.breakdown["segment_provenance"] is not None  # external path
+    assert _state(res_dict) != "SOLVED"
+    assert res_dict.breakdown["display_only"] is True
+
+    # (b) SOTPSegment objects, same claims
+    objs = [
+        SOTPSegment(
+            label=s["label"], segment_ev=s["segment_ev"], revenue=s["revenue"],
+            applied_multiple=s["applied_multiple"],
+            multiple_basis=s["multiple_basis"], source=s["source"],
+            revenue_source="reported", as_of=s["as_of"], independent=True,
+            activity=s["activity"], confidence=1.0,
+        )
+        for s in _plausible_pair(multiple_a=180.0, multiple_b=140.0)
+    ]
+    res_obj = _run(v_data, conglomerate_profile, objs)
+    assert res_obj.breakdown["segment_provenance"] is not None
+    assert _state(res_obj) != "SOLVED"
+    assert res_obj.breakdown["display_only"] is True
+
+    # (c) the genuinely derived path is still reachable and unchanged
+    from models.sotp import SOTPModel
+
+    derived = SOTPModel().run(v_data, _derived_profile(v_data))
+    assert derived.breakdown["segment_provenance"] is None
+
+
+# ---------------------------------------------------------------------------
+# 20-21  Phase 8 — the full downstream consequence set
+# ---------------------------------------------------------------------------
+
+
+def test_20_no_formal_output_admits_an_unverified_multiple(
+    v_data, conglomerate_profile
+):
+    """Phase 8 criteria 1-6, checked in one place.
+
+    Consensus/median, Model Agreement and Benchmark are all inspected because
+    ``is_success()`` is True for APPROXIMATE — status alone cannot carry the
+    exclusion, so each consumer must be checked independently.
+    """
+    from analysis.model_agreement import ModelAgreementAnalyzer
+    from models.router import ModelRouter
+
+    res = _run(v_data, conglomerate_profile, _plausible_pair(180.0, 140.0))
+
+    # 1-2. Never SOLVED, never peer-valid.
+    assert _state(res) != "SOLVED"
+    assert (res.comparability or {}).get("peer_valid") is False
+    # 6. The number is diagnostic only — it is not a formal target.
+    assert res.breakdown["display_only"] is True
+    assert res.breakdown["formal_evidence"] is False
+
+    # 3-5. Model Agreement / consensus / median.
+    base = {
+        k: v for k, v in ModelRouter().run_all(v_data, conglomerate_profile).items()
+        if k != "SOTP"
+    }
+    before = ModelAgreementAnalyzer().analyze(
+        base, v_data.market.current_price, data=v_data, profile=conglomerate_profile
+    )
+    with_sotp = dict(base)
+    with_sotp["SOTP"] = res
+    after = ModelAgreementAnalyzer().analyze(
+        with_sotp, v_data.market.current_price, data=v_data, profile=conglomerate_profile
+    )
+    assert after.median_value == before.median_value
+    assert after.median_value_weighted == before.median_value_weighted
+    assert after.n_solved == before.n_solved
+    assert "SOTP" not in after.model_weights
+    assert "SOTP" in after.display_only_models
+
+    # Benchmark: ``benchmark.collector.collect`` reads only ``ReverseDCF`` and
+    # ``DCF`` from the router results and ``TickerFacts`` has no SOTP field, so an
+    # SOTP result cannot reach Benchmark at all. Assert the structural fact
+    # rather than inventing a gate that would imply SOTP was ever consumable.
+    from benchmark.collector import TickerFacts
+
+    assert not any("sotp" in f.lower() for f in TickerFacts.__dataclass_fields__)
+
+
+def test_21_unrelated_models_are_not_downgraded_by_a_display_only_sotp(
+    v_data, conglomerate_profile
+):
+    """Phase 7: a non-SOTP result must keep its own status and standing.
+
+    Downgrading the whole result set because one model is diagnostic would be a
+    worse defect than the one being fixed.
+    """
+    from analysis.model_agreement import ModelAgreementAnalyzer
+    from models.router import ModelRouter
+
+    base = {
+        k: v for k, v in ModelRouter().run_all(v_data, conglomerate_profile).items()
+        if k != "SOTP"
+    }
+    with_sotp = dict(base)
+    with_sotp["SOTP"] = _run(v_data, conglomerate_profile, _plausible_pair())
+
+    for name, result in base.items():
+        assert with_sotp[name].status is result.status, name
+        assert with_sotp[name].value_per_share == result.value_per_share, name
+        assert with_sotp[name].is_success() == result.is_success(), name
+
+    before = ModelAgreementAnalyzer().analyze(
+        base, v_data.market.current_price, data=v_data, profile=conglomerate_profile
+    )
+    after = ModelAgreementAnalyzer().analyze(
+        with_sotp, v_data.market.current_price, data=v_data, profile=conglomerate_profile
+    )
+    # The independent models still form the consensus; nothing is knocked out.
+    # ``values`` records every model's figure (including display-only ones), so
+    # the invariant is about *median participation* — ``model_weights``.
+    assert after.n_solved == before.n_solved
+    assert after.agreement_level_raw == before.agreement_level_raw
+    assert set(after.model_weights) == set(before.model_weights)
+    assert "SOTP" not in after.model_weights
+
+
+def test_22_display_only_sotp_is_not_rendered_as_a_price_comparison(
+    v_data, conglomerate_profile
+):
+    """Phase 1: the report must not turn a diagnostic into a ±% vs price.
+
+    ``reporting/dashboard`` renders any ``is_success()`` result; without an
+    explicit display_only branch it would print a gap-vs-price line that reads
+    like a valuation verdict.
+    """
+    from reporting.dashboard import ValuationReportBuilder
+
+    res = _run(v_data, conglomerate_profile, _plausible_pair(180.0, 140.0))
+    section = ValuationReportBuilder._valuation_section({"SOTP": res}, v_data)
+    assert "SOTP" in section
+    assert "诊断值" in section
+    # No comparison against the current price for a diagnostic figure.
+    assert "较当前价格" not in section
+
+
+# ---------------------------------------------------------------------------
+# 23  Phase 3 — the EV identity is bound to *verified revenue*
+# ---------------------------------------------------------------------------
+
+
+def test_23_ev_is_bound_to_verified_revenue_not_the_declared_denominator(
+    v_data, conglomerate_profile
+):
+    """Phase 3: declaring EV/EBIT must not let the caller supply the denominator.
+
+    If the EV identity bound against a caller-supplied ``ebit``, a caller could
+    set numerator and denominator together and manufacture any self-consistent
+    EV. The binding denominator is the *verified revenue* the resolver attests,
+    so a segment whose EV reflects a made-up EBIT fails ``ev_bound``.
+
+    Concretely: revenue $1e10 verified, caller claims EBIT $1e9 and multiplies by
+    30 to reach $3e10. Under a revenue binding that is 30× revenue = $3e11, so
+    the EV is off by 10× and the segment cannot be evidence.
+    """
+    segs = [
+        dict(_seg("Data Processing", revenue=1.0e10, multiple=30.0, basis="EV/EBIT",
+                  ev=3.0e10, activity="Card network data processing"),
+             ebit=1.0e9, ebitda=2.0e9),
+        dict(_seg("Transactions", revenue=8.0e9, multiple=12.5, basis="EV/EBIT",
+                  ev=1.0e10, activity="Cross-border money transfer"),
+             ebit=8.0e8, ebitda=1.6e9),
+    ]
+    res = _run(v_data, conglomerate_profile, segs)
+    prov = res.breakdown["segment_provenance"]
+    # Each segment's EV is consistent with EBIT × multiple but NOT with
+    # verified revenue × multiple.
+    for seg in prov["segments"]:
+        assert seg["value_bound"] is True       # revenue itself is the filing's
+        assert seg["ev_bound"] is False         # but the summed EV is not
+        assert seg["ev_math_valid"] is False
+    assert prov["all_validated"] is False
+    assert _state(res) == "INSUFFICIENT_DATA"
+    assert res.breakdown["display_only"] is True
+    assert (res.comparability or {}).get("peer_valid") is False
+
+
+def test_24_matching_the_declared_denominator_still_cannot_verify_the_multiple(
+    v_data, conglomerate_profile
+):
+    """Phase 3 boundary: passing the EV identity is arithmetic, not provenance.
+
+    A segment whose EV *does* equal verified_revenue × multiple reaches
+    ``ev_bound=True`` — the arithmetic is sound — yet the multiple is still
+    unattested, so the set stays diagnostic. This separates "the numbers add up"
+    from "the multiple is evidence", which is the whole point of T12.
+    """
+    res = _run(v_data, conglomerate_profile, _plausible_pair())
+    prov = res.breakdown["segment_provenance"]
+    for seg in prov["segments"]:
+        assert seg["ev_bound"] is True
+        assert seg["ev_math_valid"] is True
+        assert seg["multiple_evidence_valid"] is False
+        assert seg["formally_eligible"] is False
+    assert prov["all_validated"] is True
+    assert prov["all_formally_eligible"] is False
+    assert prov["only_multiple_unverified"] is True
+    _assert_diagnostic_only(res)

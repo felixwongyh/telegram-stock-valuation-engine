@@ -127,10 +127,11 @@ class TestComparabilityGate:
     def _mk(model_name, value, *, currency=None, period=None, valuation_date=None,
             value_basis="equity_per_share", peer_valid=None, quality=90):
         from config import SolverStatus
-        from models.base import ValuationResult, make_comparability
+        from models.base import make_comparability
+        from tests._identity_support import stamped
 
-        return ValuationResult(
-            model_name=model_name,
+        return stamped(
+            model_name,
             status=SolverStatus.SOLVED,
             value_per_share=value,
             breakdown={},
@@ -160,18 +161,22 @@ class TestComparabilityGate:
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM", valuation_date="2024-01-01"),
             "P/E": self._mk("P/E", 110.0, currency="USD", period="TTM", valuation_date="2024-01-01"),
-            "ADR": self._mk("ADR", 300.0, currency="EUR", period="TTM", valuation_date="2024-01-01"),
+            "P/B": self._mk("P/B", 300.0, currency="EUR", period="TTM", valuation_date="2024-01-01"),
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data())
-        assert "ADR" in ma.comparability_excluded_models
+        assert "P/B" in ma.comparability_excluded_models
         assert ma.median_value == pytest.approx(105.0)
         # Still displayed (value present) but not a consensus member.
-        assert ma.values["ADR"] == pytest.approx(300.0)
+        assert ma.values["P/B"] == pytest.approx(300.0)
 
     def test_undeclared_model_is_not_excluded(self):
+        # "P/B", not "SOTP": since T12.1.3 a bare SOTP result carries no
+        # verifier-issued assessment and is refused by the formal-evidence gate
+        # before this gate runs. The property under test — an undeclared caliber
+        # is not an exclusion — is model-agnostic.
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM", valuation_date="2024-01-01"),
-            "SOTP": self._mk("SOTP", 300.0),  # declares nothing
+            "P/B": self._mk("P/B", 300.0),  # declares nothing
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data())
         assert ma.comparability_excluded_models == []
@@ -180,38 +185,38 @@ class TestComparabilityGate:
     def test_peer_invalid_is_excluded(self):
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM", valuation_date="2024-01-01"),
-            "SOTP": self._mk("SOTP", 300.0, currency="USD", period="TTM",
-                             valuation_date="2024-01-01", peer_valid=False),
+            "P/B": self._mk("P/B", 300.0, currency="USD", period="TTM",
+                            valuation_date="2024-01-01", peer_valid=False),
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data())
-        assert "SOTP" in ma.comparability_excluded_models
+        assert "P/B" in ma.comparability_excluded_models
 
     def test_stale_valuation_date_is_excluded(self):
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM", valuation_date="2024-03-01"),
-            "Old": self._mk("Old", 300.0, currency="USD", period="TTM", valuation_date="2023-01-01"),
+            "P/B": self._mk("P/B", 300.0, currency="USD", period="TTM", valuation_date="2023-01-01"),
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data(asof="2024-03-01"))
-        assert "Old" in ma.comparability_excluded_models
+        assert "P/B" in ma.comparability_excluded_models
 
     def test_financial_period_conflict_is_excluded(self):
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM", valuation_date="2024-01-01"),
-            "Annual": self._mk("Annual", 300.0, currency="USD", period="ANNUAL",
-                               valuation_date="2024-01-01"),
+            "P/B": self._mk("P/B", 300.0, currency="USD", period="ANNUAL",
+                            valuation_date="2024-01-01"),
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data())
-        assert "Annual" in ma.comparability_excluded_models
+        assert "P/B" in ma.comparability_excluded_models
 
     def test_low_data_quality_is_excluded(self):
         results = {
             "DCF": self._mk("DCF", 100.0, currency="USD", period="TTM",
                             valuation_date="2024-01-01", quality=90),
-            "Junk": self._mk("Junk", 300.0, currency="USD", period="TTM",
-                             valuation_date="2024-01-01", quality=10),
+            "P/B": self._mk("P/B", 300.0, currency="USD", period="TTM",
+                            valuation_date="2024-01-01", quality=10),
         }
         ma = ModelAgreementAnalyzer().analyze(results, data=self._data())
-        assert "Junk" in ma.comparability_excluded_models
+        assert "P/B" in ma.comparability_excluded_models
 
     def test_no_data_means_no_gate(self):
         # Without market data the reference is empty → nothing is excluded.

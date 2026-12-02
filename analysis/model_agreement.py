@@ -642,6 +642,11 @@ class ModelAgreementAnalyzer:
         failed: List[Tuple[str, str]] = []
         share_basis_blocked: List[Tuple[str, str]] = []
         display_only: List[str] = []
+        #: Per-model quality weight, computed when a result is accepted as
+        #: *formal* evidence. Published as ``weights`` only for the models that
+        #: survive the share-basis gate, the comparability gate and the IQR
+        #: filter, so an excluded model can never leave a stale entry behind.
+        candidate_weights: Dict[str, float] = {}
         weights: Dict[str, float] = {}
         downweighted: List[str] = []
         low_conf_downgraded: List[str] = []
@@ -667,17 +672,22 @@ class ModelAgreementAnalyzer:
                     # (otherwise total = solved + failed + not_applicable breaks).
                     display_only.append(name)
                     continue
-                # A model may self-declare display-only *even when it succeeded*.
+                # A model may succeed arithmetically yet lack formal standing.
                 # T12: an external SOTP whose multiples have no independent
                 # evidence is APPROXIMATE (so ``is_success()`` is True) but
-                # ``display_only=True``. Checking this before the success branch
-                # is what keeps a plausible fabricated multiple out of the
-                # median — status alone would have admitted it at weight 0.5.
-                if (r.breakdown or {}).get("display_only") is True:
+                # ``display_only=True``. The canonical test is
+                # ``is_formal_evidence()`` — status alone would admit a
+                # plausible fabricated multiple at weight 0.5, and checking one
+                # flag here rather than in each consumer is what keeps the two
+                # questions (calculated? / formal?) from collapsing again.
+                if not r.is_formal_evidence():
                     display_only.append(name)
                     continue
                 solved[name] = value_per_share
                 # ---- per-model quality weight -------------------------------
+                # Computed here (it depends only on this result) but *published*
+                # only for models that survive the share-basis and comparability
+                # gates below — see ``candidate_weights`` → ``weights``.
                 w = 1.0
                 if r.status == SolverStatus.APPROXIMATE:
                     approx_names.append(name)
@@ -708,7 +718,10 @@ class ModelAgreementAnalyzer:
                     downweighted.append(name)
                     if tv_pct > _TV_EXTREME_THRESHOLD:
                         extreme_tv.append((name, tv_pct))
-                weights[name] = w
+                # Not published yet: a share-basis or comparability exclusion
+                # below must not leave a stale weight for a model that does not
+                # enter the median. ``weights`` is derived from the survivors.
+                candidate_weights[name] = w
             else:
                 reason = "; ".join(r.notes) if r.notes else r.status.value
                 if (r.breakdown or {}).get("display_only") and value_per_share is not None:
@@ -844,6 +857,18 @@ class ModelAgreementAnalyzer:
         vals = list(solved_filtered.values())
         n_solved = len(vals) + len(removed_outliers)  # report original count
         n_stats = len(vals)  # actual count used for stats
+
+        # ---- Published weights = the statistics pool -------------------------
+        # ``candidate_weights`` is filled as each result is accepted, but the
+        # share-basis gate, the comparability gate and the IQR filter can each
+        # still remove it. Deriving the map here — from ``solved_filtered``, the
+        # exact pool the median and weighted median are computed from — makes a
+        # stale entry structurally impossible: a model absent from the pool has
+        # no weight by construction, not by a later deletion. A weight the reader
+        # can see therefore always belongs to a model that entered the estimate.
+        weights = {
+            k: candidate_weights[k] for k in solved_filtered if k in candidate_weights
+        }
 
         # ---- All-model vs survivor-only dispersion (Phase 1, honesty) --------
         # raw_solved_count = every model that produced a value (IQR outliers

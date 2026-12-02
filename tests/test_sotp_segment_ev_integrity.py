@@ -28,8 +28,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Optional
-
 import pytest
 
 os.environ.setdefault("UVE_SNAPSHOT_ID", "20261123")
@@ -87,7 +85,14 @@ def v_data():
 
 @pytest.fixture
 def conglomerate_profile(v_data):
-    """High-confidence, non-hybrid Conglomerate: the shape that can reach SOLVED."""
+    """High-confidence, non-hybrid Conglomerate: the shape that can reach SOLVED.
+
+    ``applicable_models`` comes from the routing table, not from the classifier:
+    overriding ``business_type`` alone left the profile carrying FinTech's model
+    set, so SOTP returned MODEL_INELIGIBLE. That coupled these tests to the
+    optional ML extras, which CI does not install.
+    """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
     from classification.ml_classifier import MLHybridClassifier
 
     profile = MLHybridClassifier().classify(v_data)
@@ -95,6 +100,27 @@ def conglomerate_profile(v_data):
     profile.is_hybrid_classification = False
     profile.classification_confidence = 0.90
     profile.classification_status = "confident"
+    profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
+    return profile
+
+
+def _derived_profile(data):
+    """V as the classifier sees it, with the SOTP verdict made explicit.
+
+    The derived-path tests need SOTP to actually run so they can show the policy
+    leaves that path alone. The ML classifier grants SOTP only when the optional
+    lightgbm/scikit-learn extras are installed; CI omits them and the fallback
+    labels V plain FinTech, leaving an empty breakdown. The verdict is therefore
+    taken from the classifier when available and stated explicitly when not.
+    """
+    from classification.classifier import MODELS_BY_TYPE, BusinessType
+    from classification.ml_classifier import MLHybridClassifier
+
+    profile = MLHybridClassifier().classify(data)
+    if "SOTP" not in profile.applicable_models:
+        profile.business_type = "Conglomerate"
+        profile.is_hybrid_classification = True
+        profile.applicable_models = list(MODELS_BY_TYPE[BusinessType.CONGLOMERATE])
     return profile
 
 
@@ -281,7 +307,7 @@ def test_07_ev_mismatch_reason_names_both_numbers(v_data, conglomerate_profile):
 
 def test_08_missing_segment_ev_cannot_be_bound(v_data, conglomerate_profile):
     """No EV at all is not bindable — absence of evidence is not evidence."""
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     segs = [
@@ -294,7 +320,7 @@ def test_08_missing_segment_ev_cannot_be_bound(v_data, conglomerate_profile):
                     source=f"SEC: {_ACCESSION}", as_of=_PERIOD,
                     activity="Cross-border money transfer"),
     ]
-    assessment = assess_segment_set(segs, verifier=_StatedResolver())
+    assessment = _assess_with_verifier(segs, verifier=_StatedResolver())
     assert assessment.all_validated is False
     assert assessment.segments[1].ev_bound is False
 
@@ -423,11 +449,9 @@ def test_16_dict_adjustment_flag_is_honoured(v_data, conglomerate_profile):
 
 def test_17_derived_path_is_unaffected_by_the_adjustment_rule(v_data):
     """The derived path emits no adjustments, so the new rule cannot bite it."""
-    from classification.ml_classifier import MLHybridClassifier
     from models.sotp import SOTPModel
 
-    profile = MLHybridClassifier().classify(v_data)
-    res = SOTPModel().run(v_data, profile)
+    res = SOTPModel().run(v_data, _derived_profile(v_data))
     assert res.breakdown["n_adjustment_segments"] == 0
     assert res.breakdown["segment_provenance"] is None
 
@@ -444,7 +468,7 @@ def test_18_ev_binding_is_independent_of_value_binding():
     to revenue × multiple. A segment can pass the first and fail the second —
     which is precisely the T9 defect.
     """
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     seg = SOTPSegment(
@@ -453,14 +477,14 @@ def test_18_ev_binding_is_independent_of_value_binding():
         source=f"SEC: {_ACCESSION}", as_of=_PERIOD,
         activity="Card network data processing",
     )
-    prov = assess_segment_set([seg], verifier=_StatedResolver()).segments[0]
+    prov = _assess_with_verifier([seg], verifier=_StatedResolver()).segments[0]
     assert prov.value_bound is True
     assert prov.ev_bound is False
     assert prov.validated is False
 
 
 def test_19_ev_bound_serializes_as_json():
-    from analysis.segment_provenance import assess_segment_set
+    from analysis.segment_provenance import _assess_with_verifier
     from models.sotp import SOTPSegment
 
     segs = [
@@ -477,7 +501,7 @@ def test_19_ev_bound_serializes_as_json():
             activity="Cross-border money transfer",
         ),
     ]
-    payload = assess_segment_set(segs, verifier=_StatedResolver()).as_dict()
+    payload = _assess_with_verifier(segs, verifier=_StatedResolver()).as_dict()
     assert json.loads(json.dumps(payload)) == payload
     assert payload["all_validated"] is True
     for seg in payload["segments"]:

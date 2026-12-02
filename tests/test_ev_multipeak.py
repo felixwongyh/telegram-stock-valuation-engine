@@ -91,10 +91,9 @@ class TestPeakConfinedToPlausibilityBand:
         SO's EV peaks at 15% while its utility band is [-2%, 10%]; quoting the
         15% peak as "best plausible growth" contradicts the stated band.
         """
-        src = open(
-            "/workspace/telegram-stock-valuation-engine/models/reverse_dcf.py",
-            encoding="utf-8",
-        ).read()
+        import models.reverse_dcf as _rdcf
+
+        src = open(_rdcf.__file__, encoding="utf-8").read()
         assert "plausible_lo" in src and "plausible_hi" in src
         # The scan window must come from the plausibility band.
         assert "scan_lo, scan_hi = band_lo, band_hi" in src

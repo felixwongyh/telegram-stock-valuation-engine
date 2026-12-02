@@ -30,6 +30,7 @@ from data.models import FinancialData, FinancialStatement, MarketData
 from data.reconciliation import share_count_evidence
 from models.base import ShareCountBasis, ValuationResult, make_share_count
 from models.multiples import MultiplesModel
+from tests._identity_support import stamped
 from reporting.verdict_intuition import build_valuation_verdict
 from valuation.equity_bridge import (
     EB_STATUS_INCOMPLETE,
@@ -237,18 +238,18 @@ class TestP03PerShareDowngradeKeepsEv:
         data = self._inconsistent_data()
         ref = data.market.market_cap / data.market.current_price  # comparable denominator
         results = {
-            "DCF": ValuationResult(
-                model_name="DCF", status=SolverStatus.SOLVED, value_per_share=100.0,
+            "DCF": stamped(
+                "DCF", status=SolverStatus.SOLVED, value_per_share=100.0,
                 enterprise_value=2.0e12,
                 share_count=make_share_count(ref, "TTM 财务报表股数", "ttm"),
             ),
-            "EV/EBITDA": ValuationResult(
-                model_name="EV/EBITDA", status=SolverStatus.SOLVED, value_per_share=105.0,
+            "EV/EBITDA": stamped(
+                "EV/EBITDA", status=SolverStatus.SOLVED, value_per_share=105.0,
                 enterprise_value=2.05e12,
                 share_count=make_share_count(ref, "MarketData 流通股数", "market"),
             ),
-            "P/B": ValuationResult(
-                model_name="P/B", status=SolverStatus.SOLVED, value_per_share=98.0,
+            "P/B": stamped(
+                "P/B", status=SolverStatus.SOLVED, value_per_share=98.0,
                 enterprise_value=1.9e12,
                 share_count=make_share_count(ref, "MarketData 流通股数", "market"),
             ),
