@@ -99,7 +99,7 @@ Supporting rules, all verified:
 | # | Requirement | Evidence | Status |
 | --- | --- | --- | --- |
 | C1 | New security tests pass | full suite: **2497 passed, 7 skipped, 0 failed** | MET |
-| C2 | Existing tests still pass | same run; baseline `5787f5e` is **2459 passed, 7 skipped, 0 failed**, the +38 being 27 classifier tests and 11 A-1/A-2 tests | MET |
+| C2 | Existing tests still pass | same run, from an empty `.cache`; **0 tests removed, 38 added** (collected 2466 → 2504; 2504 − 7 skipped = 2497) | MET |
 | C3 | No test weakened, deleted, skipped or xfailed | 0 assertions removed; 0 `skip`/`xfail` added; the only deletions are `os.environ[...] =` → `monkeypatch.setenv` conversions (C-F2) | MET |
 | C4 | Mutation results distinguish caught / survived / not-run | `scripts/mutation_outcomes.py` classifies from JUnit XML, not the exit code; a build failure or usage error is **not** a catch; each mutation also runs an unmutated control | MET |
 | C5 | Composite fingerprint reproduces, full digest recorded | `5607ca175b469c67dd4234e4b8795216e0a99d5dd3f3cbf7510346854138def8`, 15564 canonical bytes, via `scripts/verify_composite_fingerprint.py` | MET |
@@ -182,6 +182,45 @@ longer passes because of ambient state.
 Verified from an **empty `.cache`**: `rm -rf .cache` then the full suite gives
 2497 passed, 7 skipped, 0 failed, and the cache is re-seeded to exactly 50
 `20261123` fixtures with zero stray files.
+
+### E3 note — the baseline is only green with a populated cache
+
+Measured, not assumed. Checking out `5787f5e` into a clean worktree gives two
+different results depending on whether `.cache/yahoo_finance/` has the frozen
+fixtures:
+
+| Baseline `5787f5e` state | Result |
+| --- | --- |
+| empty `.cache` | **16 failed, 4 errors, 2412 passed, 34 skipped** |
+| `.cache` seeded with the 50 `20261123` fixtures | **2459 passed, 7 skipped, 0 failed** |
+
+The failures are confined to `test_bank_operating_income_p0.py` (13) and
+`test_status_matrix.py` (3), plus 4 errors in
+`test_reverse_dcf_search_band_invariance.py` — exactly the modules that had no
+snapshot pin of their own and were passing on a leaked `UVE_SNAPSHOT_ID`. So
+"2459 passed, 0 failed" describes `5787f5e` **with ambient state**, not a
+pristine checkout. The 2497 figure on this branch is measured with `.cache`
+deleted, which is the stricter condition.
+
+This branch therefore does not merely preserve the old pass count; it makes the
+baseline's 16 failures and 4 errors pass without ambient state.
+
+### E3 note — reconciling 2497 against the earlier 2522
+
+An earlier T12 report cited **2522 passed, 7 skipped**. That figure was measured
+on a *different, uncommitted* working tree and is not reproducible from any
+commit; it is not comparable to the 2497 here. The numbers that are comparable
+are collected test IDs between commits, and those are exact:
+
+| | Collected | Removed | Added | Skipped | Passed |
+| --- | --- | --- | --- | --- | --- |
+| `5787f5e` (baseline) | 2466 | — | — | 7 | 2459 (cache seeded) |
+| `a278065` (this branch) | 2504 | **0** | **38** | 7 | 2497 |
+
+2504 − 7 = 2497. Nothing was removed or re-skipped: `comm -23` over the sorted
+`--collect-only` output is empty. The 38 additions are 27
+`test_mutation_harness_classification.py` tests and 11 new
+`test_t12_1_4_r3_5_4_report_inputs.py` tests (63 → 74).
 
 ---
 
