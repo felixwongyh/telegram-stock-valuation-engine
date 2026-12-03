@@ -23,6 +23,7 @@ from data.normalizer import FinancialNormalizer
 from data.providers import SyntheticDataProvider
 from data.validator import DataValidator
 from models.reverse_dcf import ReverseDCFModel
+from tests._snapshot_support import snapshot_pinned
 
 logging.disable(logging.CRITICAL)
 
@@ -77,10 +78,9 @@ def test_repeated_calls_on_same_model_are_stable(base) -> None:
 # ------------------------------------------------------------ §7 concurrency
 
 @pytest.fixture(scope="module")
-def frozen(module_missing_guard=None):
-    import os
-    os.environ.setdefault("UVE_FREEZE_CACHE", "1")
-    return True
+def frozen():
+    with snapshot_pinned():
+        yield True
 
 
 SAMPLE = ["NVDA", "KO", "CEG", "PFE", "NEE", "WMT", "COST", "JNJ"]
