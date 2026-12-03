@@ -30,20 +30,20 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv(YahooFinanceProvider._FREEZE_ENV, raising=False)
 
 
-def test_snapshot_id_is_read_from_the_environment():
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
+def test_snapshot_id_is_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
     assert resolve_snapshot_id() == "20261123"
 
 
-def test_malformed_snapshot_id_is_an_error_not_a_fallback():
+def test_malformed_snapshot_id_is_an_error_not_a_fallback(monkeypatch):
     """A typo must never silently select live data."""
     for bad in ("2026-11-23", "2026112", "202611233", "abcdefgh", "2026112a"):
-        os.environ[SNAPSHOT_ID_ENV] = bad
+        monkeypatch.setenv(SNAPSHOT_ID_ENV, bad)
         with pytest.raises(FrozenSnapshotMissError):
             resolve_snapshot_id()
 
 
-def test_unpinned_snapshot_id_tracks_the_clock():
+def test_unpinned_snapshot_id_tracks_the_clock(monkeypatch):
     """Without a pin the key follows today's date - the documented default."""
     from datetime import datetime
 
@@ -54,7 +54,7 @@ def test_system_clock_change_does_not_move_a_pinned_snapshot(monkeypatch):
     """The pinned id wins over the clock, so a later run reads the same file."""
     import data.providers as providers
 
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
 
     class _FakeClock:
         @staticmethod
@@ -65,8 +65,8 @@ def test_system_clock_change_does_not_move_a_pinned_snapshot(monkeypatch):
     assert resolve_snapshot_id() == "20261123"
 
 
-def test_cache_paths_use_the_pinned_snapshot(tmp_path):
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
+def test_cache_paths_use_the_pinned_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
     treasury = TreasuryYieldProvider()
@@ -76,9 +76,9 @@ def test_cache_paths_use_the_pinned_snapshot(tmp_path):
     assert treasury._cache_path().endswith("treasury_yield_20261123.json")
 
 
-def test_existing_snapshot_is_read(tmp_path):
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
-    os.environ[YahooFinanceProvider._FREEZE_ENV] = "1"
+def test_existing_snapshot_is_read(tmp_path, monkeypatch):
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
+    monkeypatch.setenv(YahooFinanceProvider._FREEZE_ENV, "1")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
 
@@ -89,10 +89,10 @@ def test_existing_snapshot_is_read(tmp_path):
     assert yahoo._cache_read("TEST") is not None
 
 
-def test_missing_snapshot_entry_refuses_to_fetch_live_data(tmp_path):
+def test_missing_snapshot_entry_refuses_to_fetch_live_data(tmp_path, monkeypatch):
     """The protection this whole mechanism exists for: no silent live fetch."""
-    os.environ[SNAPSHOT_ID_ENV] = "19990101"
-    os.environ[YahooFinanceProvider._FREEZE_ENV] = "1"
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "19990101")
+    monkeypatch.setenv(YahooFinanceProvider._FREEZE_ENV, "1")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
 
@@ -102,10 +102,10 @@ def test_missing_snapshot_entry_refuses_to_fetch_live_data(tmp_path):
         asyncio.run(yahoo.get_financial_data("NOSUCHTICKER"))
 
 
-def test_expired_snapshot_is_still_read_while_frozen(tmp_path):
+def test_expired_snapshot_is_still_read_while_frozen(tmp_path, monkeypatch):
     """A frozen run must not discard an old file just because its mtime is old."""
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
-    os.environ[YahooFinanceProvider._FREEZE_ENV] = "1"
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
+    monkeypatch.setenv(YahooFinanceProvider._FREEZE_ENV, "1")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
 
@@ -120,10 +120,10 @@ def test_expired_snapshot_is_still_read_while_frozen(tmp_path):
     assert os.path.exists(path), "frozen cache must never be deleted"
 
 
-def test_corrupt_snapshot_fails_loudly(tmp_path):
+def test_corrupt_snapshot_fails_loudly(tmp_path, monkeypatch):
     """A damaged file must not be silently treated as a cache miss."""
-    os.environ[SNAPSHOT_ID_ENV] = "20261123"
-    os.environ[YahooFinanceProvider._FREEZE_ENV] = "1"
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "20261123")
+    monkeypatch.setenv(YahooFinanceProvider._FREEZE_ENV, "1")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
 
@@ -133,9 +133,9 @@ def test_corrupt_snapshot_fails_loudly(tmp_path):
     assert yahoo._cache_read("TEST") is None
 
 
-def test_unfrozen_run_may_refetch(tmp_path):
+def test_unfrozen_run_may_refetch(tmp_path, monkeypatch):
     """With freezing off the provider keeps its normal live-fetch behaviour."""
-    os.environ[SNAPSHOT_ID_ENV] = "19990101"
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "19990101")
     yahoo = YahooFinanceProvider()
     yahoo._cache_dir = str(tmp_path)
 
@@ -148,9 +148,9 @@ def _minimal_data():
     return FinancialData(ticker="TEST")
 
 
-def test_treasury_missing_snapshot_entry_refuses_to_fetch(tmp_path):
-    os.environ[SNAPSHOT_ID_ENV] = "19990101"
-    os.environ[TreasuryYieldProvider._FREEZE_ENV] = "1"
+def test_treasury_missing_snapshot_entry_refuses_to_fetch(tmp_path, monkeypatch):
+    monkeypatch.setenv(SNAPSHOT_ID_ENV, "19990101")
+    monkeypatch.setenv(TreasuryYieldProvider._FREEZE_ENV, "1")
     treasury = TreasuryYieldProvider()
     treasury._cache_dir = str(tmp_path)
 

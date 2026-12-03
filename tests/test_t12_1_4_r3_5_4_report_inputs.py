@@ -555,3 +555,110 @@ class TestSectionIsolation:
     def test_render_is_deterministic_under_hostile_input(self, ctx):
         mr = with_result(ctx, "DCF", value_per_share=numeric_bomb(Calls()))
         assert render(ctx, model_results=mr) == render(ctx, model_results=mr)
+
+
+# ---------------------------------------------------------------------------
+# A-1 — an integer count must never be rendered as a float
+# ---------------------------------------------------------------------------
+class TestIntegerCountPreservation:
+    """``n_simulations`` is a *count*, not a measurement.
+
+    The numeric gate used to be ``_exact_float_or_none`` everywhere, which
+    coerces ``2000`` to ``2000.0`` and renders ``N=2000.0``. A count rendered as
+    a float is a truthfulness defect: it implies sub-unit precision the value
+    does not have.
+    """
+
+    @staticmethod
+    def _mc(ctx, n_simulations):
+        from simulation.monte_carlo import MonteCarloResult
+
+        return MonteCarloResult(
+            n_simulations=n_simulations, values=[1.0, 2.0],
+            percentiles={10: 1.0, 50: 2.0, 90: 3.0},
+            mean_value=2.0, median_value=2.0, std_dev=0.5,
+            current_price=ctx["data"].market.current_price, n_valid=1000,
+        )
+
+    def test_integer_count_renders_without_decimal_point(self, ctx):
+        report = render(ctx, monte_carlo=self._mc(ctx, 2000))
+        assert "N=2000，" in report
+        assert "N=2000.0" not in report
+
+    def test_float_count_is_still_rendered_as_given(self, ctx):
+        report = render(ctx, monte_carlo=self._mc(ctx, 2000.0))
+        assert "N=2000.0" in report
+
+    def test_bool_count_is_refused(self, ctx):
+        report = render(ctx, monte_carlo=self._mc(ctx, True))
+        assert "蒙特卡洛模拟" not in report
+
+    def test_hostile_count_is_never_invoked(self, ctx):
+        calls = Calls()
+        mc = self._mc(ctx, 1000)
+        object.__setattr__(mc, "n_simulations", numeric_bomb(calls))
+        render(ctx, monte_carlo=mc)
+        assert calls.snapshot() == {}, f"n_simulations protocol ran: {calls.snapshot()}"
+
+    def test_exact_number_helper_preserves_type(self):
+        from reporting.dashboard import _exact_number_or_none
+
+        assert _exact_number_or_none(2000) == 2000
+        assert type(_exact_number_or_none(2000)) is int
+        assert type(_exact_number_or_none(2000.0)) is float
+        assert _exact_number_or_none(True) is None
+        assert _exact_number_or_none(float("inf")) is None
+        assert _exact_number_or_none("2000") is None
+
+
+# ---------------------------------------------------------------------------
+# A-2 — one validated value feeds both the dollar figure and the percentage
+# ---------------------------------------------------------------------------
+class TestScenarioPercentageUsesValidatedValue:
+    """The scenario line renders a dollar value *and* a percentage gap.
+
+    The dollar figure went through the numeric gate but the percentage was
+    computed from the raw attribute, so a ``bool`` ``value_per_share`` rendered
+    ``$N/A`` beside a fabricated ``-96.0%``. Both must derive from the same
+    validated value.
+    """
+
+    @pytest.mark.parametrize("bad", [True, False])
+    def test_bool_value_per_share_produces_no_percentage(self, ctx, bad):
+        sc = with_scenario(ctx, "Base", value_per_share=bad)
+        report = render(ctx, scenarios=sc)
+        base_line = next(
+            (ln for ln in report.splitlines() if ln.startswith("• **基本面:**")), "")
+        assert base_line, "Base scenario line missing"
+        assert "N/A" in base_line
+        assert "较当前价格" not in base_line
+        assert "%" not in base_line
+
+    def test_hostile_value_per_share_produces_no_percentage(self, ctx):
+        calls = Calls()
+        sc = with_scenario(ctx, "Base", value_per_share=numeric_bomb(calls))
+        report = render(ctx, scenarios=sc)
+        assert calls.snapshot() == {}, f"protocol ran: {calls.snapshot()}"
+        assert "999999" not in report
+
+    def test_valid_float_still_renders_dollar_and_percentage(self, ctx):
+        price = ctx["data"].market.current_price
+        sc = with_scenario(ctx, "Base", value_per_share=price * 1.25)
+        report = render(ctx, scenarios=sc)
+        assert f"${price * 1.25:,.2f}" in report
+        assert "+25.0%" in report
+
+    def test_integer_value_per_share_is_accepted(self, ctx):
+        sc = with_scenario(ctx, "Base", value_per_share=100)
+        report = render(ctx, scenarios=sc)
+        assert "$100.00" in report
+
+    def test_dollar_and_percentage_agree(self, ctx):
+        """The two figures must be derived from the same number."""
+        price = ctx["data"].market.current_price
+        vps = round(price * 1.5, 2)
+        sc = with_scenario(ctx, "Base", value_per_share=vps)
+        report = render(ctx, scenarios=sc)
+        line = next(ln for ln in report.splitlines() if ln.startswith("• **基本面:**"))
+        assert f"${vps:,.2f}" in line
+        assert f"{(vps - price) / price:+.1%}" in line

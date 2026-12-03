@@ -45,17 +45,14 @@ def _snapshot_path(ticker: str) -> Path:
 
 @pytest.fixture(scope="module", autouse=True)
 def _pin_snapshot():
-    import os
-    old_id = os.environ.get("UVE_SNAPSHOT_ID")
-    old_freeze = os.environ.get("UVE_FREEZE_CACHE")
-    os.environ["UVE_SNAPSHOT_ID"] = SNAPSHOT_ID
-    os.environ["UVE_FREEZE_CACHE"] = "1"
+    """Pin the snapshot with ``monkeypatch`` so teardown also runs on exception."""
+    from _pytest.monkeypatch import MonkeyPatch
+
+    mp = MonkeyPatch()
+    mp.setenv("UVE_SNAPSHOT_ID", SNAPSHOT_ID)
+    mp.setenv("UVE_FREEZE_CACHE", "1")
     yield
-    for key, old in (("UVE_SNAPSHOT_ID", old_id), ("UVE_FREEZE_CACHE", old_freeze)):
-        if old is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = old
+    mp.undo()
 
 
 def _load(ticker: str):

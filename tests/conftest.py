@@ -176,3 +176,53 @@ def sotp_with_verifier():
         return model
 
     return build
+
+
+# ---------------------------------------------------------------------------
+# Pristine-checkout fixture seeding
+# ---------------------------------------------------------------------------
+# ``.cache`` is git-ignored, so a fresh clone has none of the frozen 20261123
+# snapshot the BANK-P0 / status-matrix / provenance suites assert against.
+# Seed it once per session from the version-controlled fixtures. The seed is
+# idempotent and manifest-verified, so a warm cache costs one hash pass and a
+# divergent cache aborts rather than being silently replaced.
+#
+# ``UVE_SKIP_FIXTURE_SEED=1`` opts out (useful when a developer deliberately
+# wants to observe the "missing snapshot" failure path).
+import os as _os
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _seed_frozen_fixtures():
+    if _os.environ.get("UVE_SKIP_FIXTURE_SEED") == "1":
+        return
+    import sys as _sys
+
+    _root = str(ROOT)
+    if _root not in _sys.path:
+        _sys.path.insert(0, _root)
+    from scripts import seed_test_fixtures as _seed
+
+    try:
+        _seed.main([])
+    except _seed.FixtureError as exc:  # surface as a clear collection error
+        pytest.exit(f"frozen-fixture seeding failed: {exc}", returncode=1)
+
+
+# ---------------------------------------------------------------------------
+# Test-side ``SecondaryProfileProvider._MEM`` isolation
+# ---------------------------------------------------------------------------
+# ``_MEM`` is a class attribute: a ticker resolved by one test stays cached for
+# every later test in the same process, so a test that expects "unknown ticker"
+# passes or fails depending on collection order. Snapshot and restore it around
+# each test so the cache cannot leak across test boundaries.
+@pytest.fixture(autouse=True)
+def _isolate_secondary_profile_mem():
+    from data.secondary_profile import SecondaryProfileProvider
+
+    saved = dict(SecondaryProfileProvider._MEM)
+    try:
+        yield
+    finally:
+        SecondaryProfileProvider._MEM.clear()
+        SecondaryProfileProvider._MEM.update(saved)

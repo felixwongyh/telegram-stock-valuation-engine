@@ -109,6 +109,23 @@ def _exact_float_or_none(value: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
+def _exact_number_or_none(value: Any) -> Any:
+    """``value`` when it is exactly ``int``/``float``, preserving the exact type.
+
+    Unlike ``_exact_float_or_none`` this does not coerce to ``float``: a count
+    such as ``n_simulations=2000`` must render as ``2000``, not ``2000.0``.
+    ``bool`` is excluded (``True`` is an ``int`` subclass and would otherwise
+    pass as a count), and a non-finite ``float`` is rejected.
+    """
+    if type(value) is bool:
+        return None
+    if type(value) is int:
+        return value
+    if type(value) is float:
+        return value if math.isfinite(value) else None
+    return None
+
+
 def _exact_bool_or_none(value: Any) -> Optional[bool]:
     """``value`` when it is *exactly* ``bool``, else ``None``."""
     return value if type(value) is bool else None
@@ -1427,7 +1444,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             label = (getattr(sv, "assumptions", {}) or {}).get("discount_label", "WACC")
             if label == "ke":
                 suffix = f"— ke {_fmt_pct(getattr(sv, 'wacc', 0))} (Bank RIM)"
@@ -1470,7 +1487,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drivers = getattr(sv, "drivers", {}) or {}
             rev_d = drivers.get("revenue_growth_delta")
             om_d = drivers.get("operating_margin_delta")
@@ -1526,7 +1543,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drv = getattr(sv, "drivers", {}) or {}
             ke = drv.get("cost_of_equity")
             beta = drv.get("beta")
@@ -1574,7 +1591,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drivers = getattr(sv, "drivers", {}) or {}
             # Bank: roe_override / roe; Non-financial: revenue/margin delta
             roe = drivers.get("roe")
@@ -1627,7 +1644,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             ke = getattr(sv, "wacc", None)
             roe = (getattr(sv, "drivers", {}) or {}).get("roe_override")
             base_roe = (getattr(sv, "assumptions", {}) or {}).get("roe")
@@ -2294,7 +2311,7 @@ class ValuationReportBuilder:
         if data.notes:
             for n in data.notes[:3]:
                 lines.append(f"  • {n}")
-        _n_sims = _exact_float_or_none(getattr(monte_carlo, "n_simulations", None)) if monte_carlo is not None else None
+        _n_sims = _exact_number_or_none(getattr(monte_carlo, "n_simulations", None)) if monte_carlo is not None else None
         if _n_sims is not None and _n_sims > 0:
             lines.append("")
             mode_val = getattr(monte_carlo, "mode", "base_case")

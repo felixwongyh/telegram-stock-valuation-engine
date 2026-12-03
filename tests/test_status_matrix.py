@@ -14,13 +14,19 @@ import os
 
 import pytest
 
+from tests._snapshot_support import snapshot_pinned
+
 logging.disable(logging.CRITICAL)
 #: The recorded 50-ticker snapshot these expectations were measured on. Pinned
 #: explicitly: keying the cache off the wall clock made the numbers a function
 #: of the day the suite happened to run.
 SNAPSHOT_ID = "20261123"
-os.environ.setdefault("UVE_FREEZE_CACHE", "1")
-os.environ.setdefault("UVE_SNAPSHOT_ID", SNAPSHOT_ID)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned(SNAPSHOT_ID):
+        yield
 
 # Kept in sync with the frozen 50-ticker benchmark set.
 #

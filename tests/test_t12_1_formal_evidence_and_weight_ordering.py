@@ -18,14 +18,19 @@ Governing principle: 宁可少一只 Solved，也不能多一只错误的 Solved
 from __future__ import annotations
 
 import json
-import os
 import random
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-os.environ.setdefault("UVE_SNAPSHOT_ID", "20261123")
+from tests._snapshot_support import snapshot_pinned
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned():
+        yield
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "frozen_20261123" / "yahoo_finance"
 
