@@ -38,12 +38,17 @@ the gate still computes a number rather than refusing everything.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
 
-os.environ.setdefault("UVE_SNAPSHOT_ID", "20261123")
+from tests._snapshot_support import snapshot_pinned
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned():
+        yield
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "frozen_20261123" / "yahoo_finance"
 

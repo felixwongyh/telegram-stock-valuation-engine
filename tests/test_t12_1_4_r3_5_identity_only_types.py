@@ -655,93 +655,161 @@ class TestLayerAgreement:
 # 7. Non-vacuity — the attacks must fail on R3.4
 # ---------------------------------------------------------------------------
 class TestNonVacuity:
-    """Record that these attacks succeed against the R3.4 implementation.
+    """Prove the attacks are load-bearing by re-running them on R3.4 semantics.
 
-    The R3.5 fix is only meaningful if the same bodies *fail* on R3.4. A
-    subprocess runs the two decisive attacks against the pristine R3.4 snapshot
-    (``/tmp/t1214r35work/r34_pristine``) and asserts they were exploitable there.
-    Skipped when the snapshot is absent, so the suite stays self-contained.
+    The R3.5 fix is only meaningful if the same attack bodies *succeed* when the
+    identity-only primitives are replaced by R3.4's equality-based ones. This
+    block used to shell out to a pristine R3.4 snapshot at
+    ``/tmp/t1214r35work/r34_pristine`` and **skip** when it was absent, so on a
+    clean checkout the security property was never verified (T12.1.4R3.5.1
+    portability defect).
+
+    It is now self-contained: :class:`_R34Semantics` swaps the three identity
+    primitives for their R3.4 equality forms *in this process* for the duration
+    of the attack, then restores them. The forgery must keep standing under
+    those semantics and must be revoked by the shipped R3.5 primitives. Nothing
+    outside the repository is read, and the test never skips.
     """
 
-    R34 = Path("/tmp/t1214r35work/r34_pristine")
+    @staticmethod
+    def _run_n1_attack():
+        """Return N-1 metrics under whatever identity primitives are installed.
 
-    @pytest.mark.skipif(
-        not Path("/tmp/t1214r35work/r34_pristine/models/base.py").exists(),
-        reason="pristine R3.4 snapshot not present",
-    )
-    def test_r34_was_exploitable_and_r35_is_not(self):
-        import subprocess
-        import textwrap
-
-        script = textwrap.dedent(
-            """
-            import json, sys, dataclasses
-            repo = sys.argv[1]
-            sys.path.insert(0, repo); sys.path.insert(0, repo + "/tests")
-            from models.base import (ValuationResult, ValuationModel, make_share_count,
-                                     make_comparability, _result_fingerprint, _is_authorized_result)
-            from config import SolverStatus, ModelName
-            from analysis.model_agreement import ModelAgreementAnalyzer
-            from data.providers import YahooFinanceProvider
-            from pathlib import Path
-            FIX = Path(repo)/"tests"/"fixtures"/"frozen_20261123"/"yahoo_finance"
-            v = YahooFinanceProvider._data_from_jsonable(json.loads((FIX/"V_20261123.json").read_text()))
-            REF = 2.0237105e9
-            class P:
-                applicable_models=None; classification_confidence=1.0
-                business_type="Conglomerate"
-                def __getattr__(self,n): return None
-            prof = P()
-            def imp(t):
-                class Meta(type):
-                    def __hash__(cls): return hash(t)
-                    def __eq__(cls,o): return o is t or cls is o
-                    def __ne__(cls,o): return not cls.__eq__(o)
-                return Meta
-            class EvilFloat(float, metaclass=imp(float)):
-                def __float__(self): return 1000.0
-            def mk(name, val):
-                class M(ValuationModel):
-                    NAME=ModelName.DCF
-                    def applicability_check(self,d,p): return True,[]
-                    def calculate(self,d,p,**kw):
-                        return ValuationResult(model_name=name,status=SolverStatus.SOLVED,
-                            value_per_share=val, share_count=make_share_count(REF,"10-K","basic"),
-                            breakdown={"tv_percent_of_ev":0.1},
-                            comparability=make_comparability(currency="USD",peer_valid=True))
-                return M().run(v,prof)
-            A=mk("A",10.0); B=mk("B",20.0); C=mk("C",30.0)
-            fp0=_result_fingerprint(B)
-            object.__setattr__(B,"value_per_share",EvilFloat(20.0))
-            fp1=_result_fingerprint(B)
-            agr=ModelAgreementAnalyzer().analyze({"A":A,"B":B,"C":C},
-                v.market.current_price, data=v, profile=prof)
-            print(json.dumps({
-                "formal": B.is_formal_evidence(),
-                "authorized": _is_authorized_result(B),
-                "fp_identical": fp0==fp1,
-                "n_solved": agr.n_solved,
-                "median": float(agr.median_value) if agr.median_value is not None else None,
-            }))
-            """
+        This is the *same* attack body as the R3.4 audit: a float subclass whose
+        metaclass claims equality with ``float``, swapped into an already
+        authorized result, then pushed through the real Analyzer.
+        """
+        from models.base import (
+            ValuationResult, ValuationModel, make_share_count, make_comparability,
+            _result_fingerprint, _is_authorized_result,
         )
+        from config import SolverStatus, ModelName
+        from analysis.model_agreement import ModelAgreementAnalyzer
+        from data.providers import YahooFinanceProvider
 
-        def run_against(repo):
-            out = subprocess.run(
-                [sys.executable, "-c", script, str(repo)],
-                capture_output=True, text=True, timeout=300,
-            )
-            assert out.returncode == 0, out.stderr[-2000:]
-            return json.loads(out.stdout.strip().splitlines()[-1])
+        fixture = (
+            Path(__file__).resolve().parent
+            / "fixtures" / "frozen_20261123" / "yahoo_finance" / "V_20261123.json"
+        )
+        data = YahooFinanceProvider._data_from_jsonable(
+            json.loads(fixture.read_text())
+        )
+        ref = 2.0237105e9
 
-        old = run_against(self.R34)
-        new = run_against(Path(__file__).resolve().parent.parent)
+        class _Profile:
+            applicable_models = None
+            classification_confidence = 1.0
+            business_type = "Conglomerate"
+
+            def __getattr__(self, _name):
+                return None
+
+        profile = _Profile()
+
+        class _Meta(type):
+            def __hash__(cls):
+                return hash(float)
+
+            def __eq__(cls, other):
+                return other is float or cls is other
+
+            def __ne__(cls, other):
+                return not cls.__eq__(other)
+
+        class _ForgedFloat(float, metaclass=_Meta):
+            def __float__(self):
+                return 1000.0
+
+        def _model(name, value):
+            class _M(ValuationModel):
+                NAME = ModelName.DCF
+
+                def applicability_check(self, d, p):
+                    return True, []
+
+                def calculate(self, d, p, **kw):
+                    return ValuationResult(
+                        model_name=name, status=SolverStatus.SOLVED,
+                        value_per_share=value,
+                        share_count=make_share_count(ref, "10-K", "basic"),
+                        breakdown={"tv_percent_of_ev": 0.1},
+                        comparability=make_comparability(
+                            currency="USD", peer_valid=True
+                        ),
+                    )
+
+            return _M().run(data, profile)
+
+        a, b, c = _model("A", 10.0), _model("B", 20.0), _model("C", 30.0)
+        fp_before = _result_fingerprint(b)
+        object.__setattr__(b, "value_per_share", _ForgedFloat(20.0))
+        fp_after = _result_fingerprint(b)
+        agreement = ModelAgreementAnalyzer().analyze(
+            {"A": a, "B": b, "C": c}, data.market.current_price,
+            data=data, profile=profile,
+        )
+        return {
+            "formal": b.is_formal_evidence(),
+            "authorized": _is_authorized_result(b),
+            "fp_identical": fp_before == fp_after,
+            "n_solved": agreement.n_solved,
+            "median": (
+                float(agreement.median_value)
+                if agreement.median_value is not None else None
+            ),
+        }
+
+    def test_r34_was_exploitable_and_r35_is_not(self):
+        import models.base as mb
+
+        # --- R3.4 semantics: equality membership/lookup + hash containers -----
+        with _R34Semantics(mb):
+            old = self._run_n1_attack()
+
+        # --- shipped R3.5 semantics ------------------------------------------
+        new = self._run_n1_attack()
 
         # R3.4: the forgery kept standing and moved the median to 1000.0.
         assert old["formal"] is True and old["authorized"] is True
         assert old["fp_identical"] is True
+        assert old["n_solved"] == 3
         assert old["median"] == 1000.0
-        # R3.5: it is revoked and the median stays 20.0.
+
+        # R3.5: it is revoked, excluded, and the median stays 20.0.
         assert new["formal"] is False and new["authorized"] is False
         assert new["fp_identical"] is False
+        assert new["n_solved"] == 2
         assert new["median"] == 20.0
+
+
+class _R34Semantics:
+    """Temporarily restore R3.4's equality-based identity primitives.
+
+    Used only by :class:`TestNonVacuity` to prove the attack bodies are
+    load-bearing. Every attribute is restored on exit, even on error.
+    """
+
+    def __init__(self, module):
+        self._m = module
+        self._saved = {}
+
+    def __enter__(self):
+        m = self._m
+        self._saved = {
+            "_identity_contains": m._identity_contains,
+            "_identity_get": m._identity_get,
+            "_EXACT_SCALARS": m._EXACT_SCALARS,
+            "_EXACT_CONTAINERS": m._EXACT_CONTAINERS,
+            "_TRUSTED_TYPE_TOKENS": m._TRUSTED_TYPE_TOKENS,
+        }
+        m._identity_contains = lambda candidate, approved: candidate in approved
+        m._identity_get = lambda candidate, registry: dict(registry).get(candidate)
+        m._EXACT_SCALARS = frozenset(m._EXACT_SCALARS)
+        m._EXACT_CONTAINERS = frozenset(m._EXACT_CONTAINERS)
+        m._TRUSTED_TYPE_TOKENS = dict(m._TRUSTED_TYPE_TOKENS)
+        return self
+
+    def __exit__(self, *_exc):
+        for name, value in self._saved.items():
+            setattr(self._m, name, value)
+        return False

@@ -18,8 +18,20 @@ from pathlib import Path
 
 import pytest
 
+from tests._snapshot_support import snapshot_pinned
+
 from data.bank_registry import BANK_HOLDING_COMPANIES
 from data.providers import YahooFinanceProvider
+
+SNAPSHOT_ID = "20261123"
+
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned(SNAPSHOT_ID):
+        yield
+
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "yahoo_finance"
 

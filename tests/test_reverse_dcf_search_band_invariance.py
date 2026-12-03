@@ -26,9 +26,21 @@ import logging
 
 import pytest
 
+from tests._snapshot_support import snapshot_pinned
+
 from config import SolverStatus
 
 logging.disable(logging.INFO)
+
+SNAPSHOT_ID = "20261123"
+
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned(SNAPSHOT_ID):
+        yield
+
 
 # A spread of shapes: high growth, mature software, thin-margin staples,
 # cyclical, healthcare, regulated utility, retail.

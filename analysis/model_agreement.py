@@ -46,7 +46,7 @@ from statistics import median, pstdev
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import get_logger, SHARE_COUNT_COMPARABLE_TOL, SolverStatus
-from models.base import ValuationResult
+from models.base import ValuationResult, _status_label
 
 log = get_logger("analysis.model_agreement")
 
@@ -157,18 +157,29 @@ _EXPECTED_SHARE_BASIS: Dict[str, str] = {
 
 
 def _as_iso_date(v) -> Optional[str]:
-    """Best-effort ISO date (YYYY-MM-DD) from a str / datetime / date."""
+    """ISO date (YYYY-MM-DD) from an approved value, else ``None``.
+
+    Accepted: ``None``, exact ``str``, exact ``date``/``datetime``. Those are
+    the only types the two producers emit (``market.as_of`` is a ``datetime``;
+    ``comparability['valuation_date']`` is always an exact ``str``).
+
+    Anything else — including a date-like duck type with its own ``isoformat`` —
+    yields ``None`` without touching an attribute on it. Calling
+    ``getattr(v, "isoformat")()`` executed caller code through the unprotected
+    ``data.market.as_of``. ``None`` renders as unavailable and is skipped by the
+    date-gap check, so a rejected date is never treated as current.
+    """
+    import datetime as _dt
+
     if v is None:
         return None
-    if isinstance(v, str):
+    if type(v) is str:
         return v[:10]
-    iso = getattr(v, "isoformat", None)
-    if callable(iso):
-        try:
-            return str(iso())[:10]
-        except Exception:  # pragma: no cover - defensive
-            return None
-    return str(v)[:10]
+    if type(v) is _dt.datetime:
+        return _dt.date.isoformat(_dt.date(v.year, v.month, v.day))
+    if type(v) is _dt.date:
+        return _dt.date.isoformat(v)
+    return None
 
 
 def _days_between(a: str, b: str) -> Optional[int]:
@@ -220,6 +231,47 @@ def _level_from_cv(cv: float) -> str:
     if cv < 0.55:
         return "Weak"
     return "Very Weak"
+
+
+#: Basis value used when a declared basis is absent or cannot be trusted.
+UNKNOWN_SHARE_BASIS = "unknown"
+
+
+def trusted_share_basis(value: Any) -> Optional[str]:
+    """The basis as a trusted primitive, or ``None`` when it cannot be trusted.
+
+    ``basis`` lives on a ``ValuationResult.share_count``, which crosses the
+    consumer boundary, so it may be any object at all. Only an exact built-in
+    ``str`` is accepted; everything else (a ``str`` subclass, an object with a
+    lying ``__eq__``/``__str__``/``__format__``) is rejected.
+
+    ``type(value) is str`` rather than ``isinstance``: a ``str`` subclass can
+    override ``__eq__``/``__ne__``/``__hash__``/``__str__``/``__format__``, and
+    every consumer compares the result and interpolates it into a report line.
+    No method on ``value`` is ever called here.
+
+    This is the only place the basis trust boundary is crossed, so the audit
+    row, the ``share_count_bases`` field and the human-readable note cannot
+    disagree about what a basis is.
+    """
+    return value if type(value) is str else None
+
+
+def normalize_share_basis(value: Any) -> str:
+    """``trusted_share_basis()`` as a printable primitive (unknown when absent)."""
+    text = trusted_share_basis(value)
+    return UNKNOWN_SHARE_BASIS if text is None else text
+
+
+def _exact_str(value: Any) -> str:
+    """``value`` when it is exactly ``str``, else ``""``.
+
+    Used for the caller-supplied ``share_count`` provenance fields, which are
+    interpolated into the report's source/period block. A ``str`` subclass can
+    override ``__format__``/``__str__``, so the exact type is required before
+    the value is rendered. No method on ``value`` is called here.
+    """
+    return value if type(value) is str else ""
 
 
 @dataclass
@@ -661,7 +713,7 @@ class ModelAgreementAnalyzer:
             # would tell the reader the maths broke when the inputs did.
             _basis_verdict = getattr(r, "share_basis", None) or {}
             _basis_blocked = bool(_basis_verdict.get("blocks_per_share")) or (
-                r.status == SolverStatus.SHARE_BASIS_UNVERIFIED
+                r.status is SolverStatus.SHARE_BASIS_UNVERIFIED
             )
             if r.is_success() and value_per_share is not None:
                 values_all[name] = value_per_share
@@ -689,7 +741,7 @@ class ModelAgreementAnalyzer:
                 # only for models that survive the share-basis and comparability
                 # gates below — see ``candidate_weights`` → ``weights``.
                 w = 1.0
-                if r.status == SolverStatus.APPROXIMATE:
+                if r.status is SolverStatus.APPROXIMATE:
                     approx_names.append(name)
                     w = 0.5
                     # A multiple whose peer bucket came from a low-confidence
@@ -723,7 +775,18 @@ class ModelAgreementAnalyzer:
                 # enter the median. ``weights`` is derived from the survivors.
                 candidate_weights[name] = w
             else:
-                reason = "; ".join(r.notes) if r.notes else r.status.value
+                # T12.1.4R3.5.1 (finding R-2) — ``status`` is caller-supplied
+                # and may be any object at all, so it is read defensively here.
+                # An unapproved status yields ``is_success() is False`` (R-1) and
+                # lands in this bucket; raising on ``.value`` would let one
+                # malformed result abort the whole agreement computation.
+                # R3.5.3 — ``notes`` is caller-supplied too. Only exact ``str``
+                # members are joined; a hostile ``__str__`` would otherwise
+                # abort ``analyze()``, which production calls unguarded.
+                _note_text = "; ".join(
+                    n for n in (getattr(r, "notes", None) or [])
+                    if type(n) is str)
+                reason = _note_text or _status_label(r.status)
                 if (r.breakdown or {}).get("display_only") and value_per_share is not None:
                     # A model may self-declare display-only (P1-SOTP: an SOTP
                     # whose parts are just ML exposures split by the company's
@@ -733,7 +796,7 @@ class ModelAgreementAnalyzer:
                     # bucket accounting stays honest.
                     values_all[name] = value_per_share
                     display_only.append(name)
-                elif r.status == SolverStatus.INSUFFICIENT_DATA:
+                elif r.status is SolverStatus.INSUFFICIENT_DATA:
                     values_all[name] = None
                     not_applicable.append((name, reason))
                 elif _basis_blocked:
@@ -758,7 +821,11 @@ class ModelAgreementAnalyzer:
         for _name, _r in results.items():
             _sc = getattr(_r, "share_count", None)
             if _sc is not None:
-                share_bases[_name] = _sc.basis
+                # Normalized at the boundary: ``share_bases`` is rendered in a
+                # note and exposed on ``share_count_bases``, so it must never
+                # hold the caller's object.
+                share_bases[_name] = normalize_share_basis(
+                    getattr(_sc, "basis", UNKNOWN_SHARE_BASIS))
         share_ref, share_ref_src = self._resolve_share_reference(data, solved, results)
         # P0-3: gate the per-share conclusion on the *independent* share-count
         # evidence (market-implied vs filing period-end vs diluted weighted
@@ -794,18 +861,33 @@ class ModelAgreementAnalyzer:
             # happens to sit close to the reference).
             _exp = _EXPECTED_SHARE_BASIS.get(_name)
             _basis_ok = True
-            if _exp is not None and _basis and _basis != "unknown":
-                _basis_ok = (_basis == _exp)
+            # ``_basis`` is caller-supplied result state, so it is classified by
+            # exact type before it is compared. A ``str`` subclass or an object
+            # with a lying ``__eq__``/``__ne__`` must not be able to make a
+            # mismatched denominator read as expected: unapproved values are
+            # reported as unknown rather than silently equivalent.
+            _basis_text = trusted_share_basis(_basis)
+            # One classification drives both the audit row and the note below,
+            # so the two can never disagree.
+            _basis_label = UNKNOWN_SHARE_BASIS if _basis_text is None else _basis_text
+            if _exp is not None and _basis_text is not None and _basis_text != UNKNOWN_SHARE_BASIS:
+                _basis_ok = (_basis_text == _exp)
+            elif _exp is not None and _basis_text is None and _basis is not None:
+                _basis_ok = False
             share_audit.append(ShareCountAuditRow(
-                _name, _used, _basis, _dev, _comparable,
-                source=getattr(_sc, "source", "") or "",
-                as_of=getattr(_sc, "as_of", None),
+                _name, _used, _basis_label,
+                _dev, _comparable,
+                # ``source``/``as_of`` are caller-supplied too, and both are
+                # rendered in the provenance block below. Only exact ``str`` is
+                # kept, so a hostile ``__format__`` cannot abort the report.
+                source=_exact_str(getattr(_sc, "source", None)),
+                as_of=_exact_str(getattr(_sc, "as_of", None)) or None,
                 basis_expected=_basis_ok,
             ))
             if not _comparable and _name in solved:
                 share_incomparable.append((
                     _name,
-                    f"股数 {float(_used):,.0f}（{_basis}）vs 参考 {share_ref:,.0f}"
+                    f"股数 {float(_used):,.0f}（{_basis_label}）vs 参考 {share_ref:,.0f}"
                     f"（偏差 {abs(_dev):.0%}）",
                 ))
         _incomp_names = {n for n, _ in share_incomparable}

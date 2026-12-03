@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from scripts.mutation_outcomes import UNEXPECTED_PASS, classify
+
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -249,6 +251,32 @@ MUTATIONS: List[Mutation] = [
          "test_golden_fingerprint_matches"],
         "The fingerprint exists to catch exactly this kind of silent drift.",
     ),
+    Mutation(
+        "M-A1",
+        "integer n_simulations re-coerced to float",
+        "reporting/dashboard.py",
+        '        _n_sims = _exact_number_or_none(getattr(monte_carlo, "n_simulations", None)) '
+        "if monte_carlo is not None else None",
+        '        _n_sims = _exact_float_or_none(getattr(monte_carlo, "n_simulations", None)) '
+        "if monte_carlo is not None else None",
+        ["tests/test_t12_1_4_r3_5_4_report_inputs.py::"
+         "TestIntegerCountPreservation::"
+         "test_integer_count_renders_without_decimal_point"],
+        "Reverts the A-1 fix: routing the count through the float gate turns "
+        "N=2000 back into N=2000.0, which the integer-preservation test pins.",
+    ),
+    Mutation(
+        "M-A2",
+        "bool value_per_share re-read raw (fabricates a percentage)",
+        "reporting/dashboard.py",
+        '            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))',
+        '            vps = getattr(sv, "value_per_share", None)',
+        ["tests/test_t12_1_4_r3_5_4_report_inputs.py::"
+         "TestScenarioPercentageUsesValidatedValue::"
+         "test_bool_value_per_share_produces_no_percentage"],
+        "Reverts the A-2 fix at the first scenario site: a bool then survives "
+        "the numeric gate and the renderer prints a fabricated percentage.",
+    ),
 ]
 
 
@@ -256,15 +284,23 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_tests(tests: List[str]) -> tuple:
-    """Run the named tests; return (returncode, summary line)."""
-    cmd = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:randomly", *tests]
+def run_tests(tests: List[str], junit_path: Path) -> tuple:
+    """Run the named tests; return (returncode, summary line, junit_path)."""
+    cmd = [
+        sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:randomly",
+        "--junit-xml", str(junit_path), *tests,
+    ]
     proc = subprocess.run(
         cmd, cwd=REPO, capture_output=True, text=True,
-        env={**os.environ, "PYTHONPATH": str(REPO)},
+        env={**os.environ, "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1"},
     )
     tail = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    return proc.returncode, (tail[-1] if tail else "<no output>")
+    return proc.returncode, (tail[-1] if tail else "<no output>"), junit_path
+
+
+def _normalise_node(node: str) -> str:
+    """``tests/x.py::C::t`` -> ``tests/x.py::C::t`` (identity, for clarity)."""
+    return node.replace("\\", "/")
 
 
 def apply_mutation(m: Mutation) -> Optional[str]:
@@ -315,7 +351,9 @@ def main() -> int:
             continue
 
         try:
-            rc, summary = run_tests(m.tests)
+            junit = Path(tempfile.mkdtemp()) / "mutated.xml"
+            rc, summary, _ = run_tests(m.tests, junit)
+            verdict = classify(rc, str(junit), m.tests)
         finally:
             target.write_bytes(backup.read_bytes())
             restored_sha = sha256(target)
@@ -324,18 +362,34 @@ def main() -> int:
                     f"FATAL: {m.path} not restored ({original_sha} -> {restored_sha})"
                 )
 
-        caught = rc != 0
+        # Unmutated control: the target must pass on the restored source. A
+        # mutation "catch" is only meaningful if the control is green, otherwise
+        # the failure is pre-existing and proves nothing about the mutation.
+        junit_ctl = Path(tempfile.mkdtemp()) / "control.xml"
+        ctl_rc, ctl_summary, _ = run_tests(m.tests, junit_ctl)
+        control = classify(ctl_rc, str(junit_ctl), m.tests)
+        control_ok = control.verdict == UNEXPECTED_PASS  # i.e. target passed
+
+        caught = verdict.caught and control_ok
         m.result = {
-            "verdict": "CAUGHT" if caught else "SURVIVED",
+            "verdict": "CAUGHT" if caught else ("SURVIVED" if not verdict.caught else "INVALID_CONTROL"),
+            "classification": verdict.verdict,
+            "detail": verdict.detail,
+            "control_verdict": control.verdict,
+            "control_passed": control_ok,
             "mutation": m.title,
             "target": m.path,
             "expected_tests": m.tests,
             "pytest_summary": summary,
+            "control_summary": ctl_summary,
+            "failure_evidence": verdict.nodes[0].failure_text.strip()[:400] if verdict.nodes else "",
             "restored_sha256": original_sha,
         }
         print(f"{m.mid:<5} {m.result['verdict']:<14} {m.title}")
         print(f"      expected: {m.tests[0].split('::')[-1]}")
+        print(f"      class   : {verdict.verdict} - {verdict.detail}")
         print(f"      pytest  : {summary}")
+        print(f"      control : {control.verdict} ({ctl_summary})")
 
     survivors = [m for m in selected if m.result.get("verdict") != "CAUGHT"]
     print("\n" + "=" * 78)

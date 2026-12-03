@@ -17,6 +17,7 @@ from config import (
 from data.models import CompanyProfile, FinancialData
 
 from analysis.model_agreement import _EXCLUDED_FROM_MEDIAN
+from models.base import _status_label
 from models.multiples import PEER_SOURCE_LABELS
 from reporting.math_audit import valuation_band_from_model_gap
 from valuation.caliber import DiscountCaliber, MetricMeaning, build_caliber_contract
@@ -41,6 +42,502 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.MODEL_INELIGIBLE.value: "不适用（模型资格未通过）",
     SolverStatus.CLASSIFICATION_UNVERIFIED.value: "不适用（业务身份证据不足）",
 }
+
+#: Neutral label for a driver whose status could not be classified safely.
+#: Deliberately NOT one of the ``不可解（…）`` verdicts: an unreadable status is
+#: an absence of information, not a solve failure, and must never be shown as
+#: "the constraint interval is empty".
+_UNKNOWN_STATUS_LABEL = "状态不可用"
+
+#: Approved solver-status label strings, built once from the enum. Lookups are
+#: plain-string ``dict`` hits against an internal constant, so a caller-supplied
+#: object never becomes a dict key and never supplies a hash.
+_APPROVED_STATUS_TEXTS: Dict[str, str] = {
+    s.value: s.value for s in SolverStatus
+}
+
+#: Bound on how deep a nested mapping is normalized before it is refused.
+_MAX_NORMALIZE_DEPTH = 4
+
+# The only ``breakdown`` members the report reads. Everything else in a
+# breakdown is audit data for other consumers and is deliberately not copied
+# into the render snapshot.
+_BREAKDOWN_RENDER_KEYS = (
+    "peer_source_kind",
+    "peer_sample_size",
+    "wacc_breakdown",
+    "industry_range",
+    "tvg_range",
+    "value_per_share_low_g",
+    "value_per_share_high_g",
+    "terminal_growth_low",
+    "terminal_growth_high",
+    "value_per_share_wacc_lo",
+    "value_per_share_wacc_hi",
+    "wacc_lo_industry",
+    "wacc_hi_industry",
+)
+
+
+def _exact_str_or_none(value: Any) -> Optional[str]:
+    """``value`` when it is *exactly* ``str``, else ``None``.
+
+    ``type(x) is str`` rather than ``isinstance``: a ``str`` subclass can
+    override ``__eq__``/``__hash__``/``__str__``, and every consumer below uses
+    the result as a dict key or compares it to a constant. Subclasses are
+    therefore treated as unapproved input, not silently accepted.
+    """
+    return value if type(value) is str else None
+
+
+def _exact_float_or_none(value: Any) -> Optional[float]:
+    """``value`` as a finite ``float`` when it is exactly ``int``/``float``.
+
+    Only the two exact built-in numeric types are accepted. ``bool`` is
+    excluded explicitly (``True`` is an ``int`` subclass and would otherwise
+    render as a bogus 100% figure). Anything with a custom ``__float__`` is
+    refused rather than invoked.
+    """
+    if type(value) is bool:
+        return None
+    if type(value) not in (int, float):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _exact_number_or_none(value: Any) -> Any:
+    """``value`` when it is exactly ``int``/``float``, preserving the exact type.
+
+    Unlike ``_exact_float_or_none`` this does not coerce to ``float``: a count
+    such as ``n_simulations=2000`` must render as ``2000``, not ``2000.0``.
+    ``bool`` is excluded (``True`` is an ``int`` subclass and would otherwise
+    pass as a count), and a non-finite ``float`` is rejected.
+    """
+    if type(value) is bool:
+        return None
+    if type(value) is int:
+        return value
+    if type(value) is float:
+        return value if math.isfinite(value) else None
+    return None
+
+
+def _exact_bool_or_none(value: Any) -> Optional[bool]:
+    """``value`` when it is *exactly* ``bool``, else ``None``."""
+    return value if type(value) is bool else None
+
+
+def _safe_breakdown(value: Any) -> Optional[Dict[str, Any]]:
+    """Snapshot the *render-relevant* members of a model result's ``breakdown``.
+
+    This is the single read boundary for ``breakdown``. Everything downstream
+    reads the returned plain ``dict`` (and the two cloned audit dataclasses), so
+    the caller's object is never touched again — in particular its ``__bool__``
+    is never called, which was the aborting path (`if getattr(r, "breakdown",
+    None)` ran caller code three times, and ``r.breakdown.get(...)`` was reached
+    unguarded).
+
+    Only whitelisted keys are copied, and only when their value is an approved
+    exact type. An unsupported value becomes ``None`` (rendered as unavailable)
+    instead of being coerced, so a malformed optional member cannot fabricate a
+    figure. Returns ``None`` when the input is not an exact ``dict`` — the same
+    "no breakdown" state the render path already handles.
+    """
+    if type(value) is not dict:
+        return None
+    out: Dict[str, Any] = {}
+    for key in _BREAKDOWN_RENDER_KEYS:
+        if key not in value:
+            continue
+        item = value[key]
+        if key == "wacc_breakdown":
+            out[key] = _safe_wacc_breakdown(item)
+        elif key == "tvg_range":
+            out[key] = _safe_tvg_range(item)
+        elif key == "industry_range":
+            out[key] = _safe_industry_range(item)
+        else:
+            out[key] = _breakdown_scalar(item)
+    return out
+
+
+def _sanitize_member(item: Any) -> Any:
+    """Value for a cloned audit dataclass field: approved scalar/container, else None.
+
+    Exact types are preserved (an ``int`` stays an ``int``) so a cloned audit
+    object formats identically to the original.
+    """
+    if item is None or type(item) is bool or type(item) is str:
+        return item
+    if type(item) is int:
+        return item
+    if type(item) is float:
+        return item if math.isfinite(item) else None
+    if type(item) is dict:
+        return _safe_mapping(item)
+    if type(item) in (list, tuple):
+        if all(type(x) is str for x in list(item)):
+            return _safe_notes(item)
+        return [_sanitize_member(x) for x in list(item) if type(x) in (int, float, str, bool)]
+    return None
+
+
+def _breakdown_scalar(item: Any) -> Any:
+    """Approved exact scalar, else ``None``. Never calls a method on ``item``.
+
+    The exact type is preserved: ``peer_sample_size`` is an ``int`` and renders
+    as ``n=5``, so coercing it to ``float`` would print ``n=5.0``.
+    """
+    value = _sanitize_member(item)
+    return None if type(value) in (dict, list) else value
+
+
+def _safe_industry_range(value: Any) -> Optional[tuple]:
+    """``(lo, hi, label)`` with numeric ends and an exact-str label, else None."""
+    if type(value) is not tuple or len(value) != 3:
+        return None
+    lo, hi, label = value
+    lo_f, hi_f = _exact_float_or_none(lo), _exact_float_or_none(hi)
+    if lo_f is None or hi_f is None or type(label) is not str:
+        return None
+    return (lo_f, hi_f, label)
+
+
+def _clone_audit(obj: Any, cls: Any, sanitize: Any = None) -> Any:
+    """Clone a trusted audit dataclass, sanitising every field.
+
+    ``type(obj) is cls`` is required: a subclass may override attribute access,
+    and ``vars()`` on it would run caller code. For the exact class the copy is
+    plain ``__dict__`` movement — no method executes.
+
+    ``sanitize(key, value)`` overrides the default per-field policy when a class
+    has a field whose declared shape differs from the generic one (for example
+    a ``Dict[int, float]``).
+    """
+    if type(obj) is not cls:
+        return None
+    clone = object.__new__(cls)
+    source = object.__getattribute__(obj, "__dict__")
+    target = object.__getattribute__(clone, "__dict__")
+    for key, item in source.items():
+        target[key] = sanitize(key, item) if sanitize is not None else _sanitize_member(item)
+    return clone
+
+
+def _safe_wacc_breakdown(value: Any) -> Any:
+    from valuation.wacc import WaccBreakdown
+
+    return _clone_audit(value, WaccBreakdown)
+
+
+def _safe_tvg_range(value: Any) -> Any:
+    from valuation.terminal_growth import TerminalGrowthRange
+
+    return _clone_audit(value, TerminalGrowthRange)
+
+
+def _safe_monte_carlo(value: Any) -> Any:
+    """Clone a ``MonteCarloResult``, sanitising every field.
+
+    ``monte_carlo`` was reachable with the same defect class as ``breakdown``:
+    ``n_simulations > 0`` ran a caller ``__gt__`` and ``percentiles.items()``
+    ran a caller ``.items()``. The clone keeps the real class so
+    ``distribution_transparency_note`` (a class method, not caller-supplied)
+    still works, but it only ever reads sanitised fields.
+
+    Returns ``None`` for anything that is not the exact dataclass; the data
+    section then renders without a Monte Carlo block, which is the same state
+    as ``monte_carlo=None``.
+    """
+    from simulation.monte_carlo import MonteCarloResult
+
+    return _clone_audit(value, MonteCarloResult, _sanitize_mc_member)
+
+
+def _sanitize_mc_member(key: str, item: Any) -> Any:
+    """Sanitise one ``MonteCarloResult`` field, preserving its declared shape."""
+    if key == "percentiles":
+        # Dict[int, float]: a str-key-only mapping would silently drop every
+        # percentile, so int keys are preserved here.
+        if type(item) is not dict:
+            return {}
+        return {
+            k: f for k, f in (
+                (k, _exact_float_or_none(v)) for k, v in dict.items(item) if type(k) is int
+            ) if f is not None
+        }
+    if key == "values":
+        if type(item) not in (list, tuple):
+            return []
+        return [f for f in (_exact_float_or_none(x) for x in list(item)) if f is not None]
+    if key == "notes":
+        return _safe_notes(item)
+    if key in ("param_distributions", "sample_driver_mean", "sample_driver_std",
+               "lower_bound_hit_rate", "upper_bound_hit_rate", "assumptions",
+               "correlation"):
+        return _safe_mapping(item)
+    return _sanitize_member(item)
+
+
+def _safe_scenario_map(value: Any) -> Optional[Dict[str, Any]]:
+    """Snapshot one optional Bear/Base/Bull scenario mapping.
+
+    Returns ``None`` when the input is not an exact ``dict`` of approved
+    ``ScenarioValuation`` entries; the caller then omits that optional section,
+    exactly as it did for ``None``. Entries whose type is not the trusted
+    dataclass are dropped rather than inspected, so a hostile ``__bool__`` /
+    ``__float__`` / ``__iter__`` is never reached.
+    """
+    from analysis.scenario import ScenarioValuation
+
+    if type(value) is not dict:
+        return None
+    out: Dict[str, Any] = {}
+    for key, sv in dict.items(value):
+        if type(key) is not str:
+            continue
+        clone = _clone_audit(sv, ScenarioValuation)
+        if clone is not None:
+            out[key] = clone
+    return out or None
+
+
+def _safe_result_view(result: Any) -> Any:
+    """Return a read-only *view* of one model result for the render layer.
+
+    The report already reaches several fields on a caller-supplied result
+    (``value_per_share``, ``breakdown``). Rather than defend each site
+    separately, the whole result is presented through a small object that reads
+    each render-relevant field **once**, through the exact-type gates, and
+    exposes only the normalised value thereafter.
+
+    ``is_success`` / ``is_formal_evidence`` are delegated unchanged: they are the
+    T12.1.4R authorization boundary, not a formatting concern, and they already
+    fail closed on a tampered payload.
+
+    Reading a field that is *absent* raises ``AttributeError`` exactly as the
+    original object would, so ``getattr(view, name, default)`` keeps working.
+    """
+    return _ResultView(result)
+
+
+class _ResultView:
+    __slots__ = ("_r", "_cache")
+
+    def __init__(self, result: Any):
+        object.__setattr__(self, "_r", result)
+        object.__setattr__(self, "_cache", {})
+
+    def _get(self, name: str) -> Any:
+        cache = object.__getattribute__(self, "_cache")
+        if name in cache:
+            return cache[name]
+        raw = getattr(object.__getattribute__(self, "_r"), name)
+        if name == "value_per_share":
+            value = _exact_float_or_none(raw)
+        elif name == "breakdown":
+            value = _safe_breakdown(raw)
+        elif name == "notes":
+            value = _safe_notes(raw)
+        elif name in ("is_success", "is_formal_evidence"):
+            value = raw
+        else:
+            value = raw
+        cache[name] = value
+        return value
+
+    def __getattr__(self, name: str) -> Any:
+        return self._get(name)
+
+    def __bool__(self) -> bool:
+        # A result object is always "present" for the render layer; truthiness
+        # must not depend on the wrapped object.
+        return True
+
+
+def _safe_notes(value: Any) -> List[str]:
+    """Copy the string members of ``value`` out of an untrusted sequence.
+
+    Iteration itself is allowed (a plain container), but each element must be an
+    exact ``str`` — a note object with a hostile ``__str__`` is dropped instead
+    of formatted into the report.
+    """
+    if type(value) not in (list, tuple):
+        return []
+    return [item for item in list(value) if type(item) is str]
+
+
+def _safe_mapping(value: Any, _depth: int = 0) -> Dict[str, Any]:
+    """Copy a nested mapping into plain ``dict``/``list``/scalar values.
+
+    Keys must be exact ``str`` (so no caller object is hashed) and values are
+    restricted to exact scalars, exact containers of those, or ``None``. An
+    unsupported value is dropped rather than coerced — this is a *copy*, so the
+    caller's object is never read again after normalization.
+    """
+    if type(value) is not dict or _depth >= _MAX_NORMALIZE_DEPTH:
+        return {}
+    out: Dict[str, Any] = {}
+    for key, item in dict.items(value):
+        if type(key) is not str:
+            continue
+        if item is None or type(item) in (bool, int, float, str):
+            out[key] = item
+        elif type(item) in (dict, list, tuple):
+            if type(item) is dict:
+                out[key] = _safe_mapping(item, _depth + 1)
+            else:
+                out[key] = [
+                    v for v in list(item)
+                    if v is None or type(v) in (bool, int, float, str)
+                ]
+    return out
+
+
+def _normalize_driver_status(value: Any) -> Optional[str]:
+    """Reduce a driver status to an approved label string.
+
+    Returns ``None`` only when the status is *absent* (``None`` input), which is
+    the legitimate "not computed" case. A status that is present but not
+    approved — a ``str`` subclass, a same-named clone, an object with hostile
+    ``__hash__``/``__eq__`` — maps to :data:`_UNKNOWN_STATUS_LABEL` so the reader
+    sees "unavailable" rather than an invented verdict. No method on such an
+    object is ever called.
+
+    Accepts only:
+
+    * an exact ``SolverStatus`` member (identity-checked, so a foreign enum with
+      a lying ``__eq__`` cannot pass), mapped through the approved table rather
+      than by reading ``.value`` off the object; or
+    * an exact built-in ``str`` that is already one of the approved labels.
+    """
+    if value is None:
+        return None
+    if type(value) is str:
+        return value if value in _APPROVED_STATUS_TEXTS else _UNKNOWN_STATUS_LABEL
+    if type(value) is SolverStatus:
+        # Identity lookup against the enum itself: no attacker code runs.
+        for member in SolverStatus:
+            if value is member:
+                return member.value
+        return _UNKNOWN_STATUS_LABEL
+    return _UNKNOWN_STATUS_LABEL
+
+
+def _normalize_gap(gap: Any) -> Optional[Dict[str, Any]]:
+    """Read a caller-supplied expectation gap into a trusted primitive dict.
+
+    ``gap`` is a public ``build_report`` argument, so the same boundary rule as
+    :func:`_normalize_implied` applies: exact-type filters only, and the caller's
+    object is read exactly once. A verdict that is not an exact ``str`` becomes
+    ``None`` — an unapproved verdict must not be looked up in a dict (that would
+    hash and compare a caller object) nor rendered.
+    """
+    if gap is None:
+        return None
+
+    def field(name: str) -> Any:
+        # A plain ``getattr`` on a hostile ``__getattribute__`` raises; that is
+        # caught here and treated as "absent", which is the fail-closed answer.
+        try:
+            return getattr(gap, name, None)
+        except Exception:  # noqa: BLE001 - an unreadable field is simply absent
+            return None
+
+    def notes_field(name: str) -> List[str]:
+        try:
+            return _safe_notes(getattr(gap, name, None))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def mapping_field(name: str) -> Dict[str, Any]:
+        try:
+            return _safe_mapping(getattr(gap, name, None))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    return {
+        "historical_revenue_cagr": _exact_float_or_none(field("historical_revenue_cagr")),
+        "historical_fcf_cagr": _exact_float_or_none(field("historical_fcf_cagr")),
+        "base_forecast_revenue_cagr": _exact_float_or_none(field("base_forecast_revenue_cagr")),
+        "base_forecast_fcf_cagr": _exact_float_or_none(field("base_forecast_fcf_cagr")),
+        "implied_revenue_cagr": _exact_float_or_none(field("implied_revenue_cagr")),
+        "implied_revenue_cagr_source": _exact_str_or_none(field("implied_revenue_cagr_source")),
+        "implied_revenue_cagr_bound": mapping_field("implied_revenue_cagr_bound"),
+        "growth_band_verdict": _exact_str_or_none(field("growth_band_verdict")),
+        "implied_fcf_cagr": _exact_float_or_none(field("implied_fcf_cagr")),
+        "implied_fcf_cagr_ttm_to_yn": _exact_float_or_none(field("implied_fcf_cagr_ttm_to_yn")),
+        "revenue_gap_vs_history": _exact_float_or_none(field("revenue_gap_vs_history")),
+        "notes": notes_field("notes"),
+    }
+
+
+def _normalize_implied(implied: Any) -> Optional[Dict[str, Any]]:
+    """Read a caller-supplied implied result into a trusted primitive dict.
+
+    ``build_report(implied=...)`` is a public input. Every field is copied out
+    through an exact-type filter so that no later stage — label classification,
+    dict lookup, ``.format``, note rendering — touches the caller's object. A
+    hostile attribute (raising ``.value``, reentrant property, custom
+    ``__hash__``) is therefore never invoked, and one unreadable field degrades
+    to a neutral placeholder instead of aborting the report.
+
+    Returns ``None`` only when ``implied`` itself is absent.
+    """
+    if implied is None:
+        return None
+
+    def field(name: str) -> Any:
+        # A plain ``getattr`` on a hostile ``__getattribute__`` raises; that is
+        # caught here and treated as "absent", which is the fail-closed answer.
+        try:
+            return getattr(implied, name, None)
+        except Exception:  # noqa: BLE001 - an unreadable field is simply absent
+            return None
+
+    def notes_field(name: str) -> List[str]:
+        try:
+            return _safe_notes(getattr(implied, name, None))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def mapping_field(name: str) -> Dict[str, Any]:
+        try:
+            return _safe_mapping(getattr(implied, name, None))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    out: Dict[str, Any] = {
+        "implied_fcf_cagr": _exact_float_or_none(field("implied_fcf_cagr")),
+        "implied_fcf_cagr_y1_to_yn": _exact_float_or_none(field("implied_fcf_cagr_y1_to_yn")),
+        "implied_fcf_cagr_ttm_to_yn": _exact_float_or_none(field("implied_fcf_cagr_ttm_to_yn")),
+        "implied_fcf_cagr_anchors": mapping_field("implied_fcf_cagr_anchors"),
+        "implied_revenue_cagr": _exact_float_or_none(field("implied_revenue_cagr")),
+        "implied_revenue_cagr_source": _exact_str_or_none(field("implied_revenue_cagr_source")),
+        "implied_revenue_cagr_bound": mapping_field("implied_revenue_cagr_bound"),
+        "implied_base_cagr_is_bound": _exact_bool_or_none(field("implied_base_cagr_is_bound")),
+        "growth_band_verdict": _exact_str_or_none(field("growth_band_verdict")),
+        "solver_meta": mapping_field("solver_meta"),
+        "current_price": _exact_float_or_none(field("current_price")),
+        "reverse_dcf_status": _exact_str_or_none(field("reverse_dcf_status")),
+        "terminal_fcf_negative": _exact_bool_or_none(field("terminal_fcf_negative")),
+        "terminal_value_inflated": _exact_bool_or_none(field("terminal_value_inflated")),
+        "notes": notes_field("notes"),
+        "implied_constraint_notes": notes_field("implied_constraint_notes"),
+    }
+    for attr in (
+        "implied_operating_margin", "implied_fcf_margin",
+        "implied_wacc", "implied_terminal_growth",
+    ):
+        out[attr] = _exact_float_or_none(field(attr))
+        out[f"{attr}_status"] = _normalize_driver_status(field(f"{attr}_status"))
+        out[f"{attr}_degenerate"] = _exact_bool_or_none(field(f"{attr}_degenerate"))
+    return out
+
 
 # Reader-facing labels for the Reverse-DCF growth-band verdict. The verdict is
 # a *credibility* judgement layered on top of the solve, so each label states
@@ -72,11 +569,8 @@ _GROWTH_BAND_VERDICT_LABELS: Dict[str, tuple] = {
 
 
 def _fmt_money(v: Optional[float], decimals: int = 0) -> str:
-    if v is None:
-        return "N/A"
-    try:
-        v_f = float(v)
-    except (TypeError, ValueError):
+    v_f = _exact_float_or_none(v)
+    if v_f is None:
         return "N/A"
     # ``float('nan')`` formats as "nan", so a non-finite value would reach the
     # reader as "$nan" / "$infT" - a number that is not a number, presented as
@@ -93,25 +587,15 @@ def _fmt_money(v: Optional[float], decimals: int = 0) -> str:
 
 
 def _fmt_share(v: Optional[float]) -> str:
-    if v is None:
-        return "N/A"
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return "N/A"
-    if not math.isfinite(f):
+    f = _exact_float_or_none(v)
+    if f is None:
         return "N/A"
     return f"${f:,.2f}"
 
 
 def _fmt_pct(v: Optional[float], decimals: int = 1) -> str:
-    if v is None:
-        return "N/A"
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return "N/A"
-    if not math.isfinite(f):
+    f = _exact_float_or_none(v)
+    if f is None:
         return "N/A"
     return f"{f*100:,.{decimals}f}%"
 
@@ -127,8 +611,11 @@ def _fmt_pct_or_reason(v: Optional[float], reason: str, decimals: int = 1) -> st
     return _fmt_pct(v, decimals)
 
 
-def _fcf_cagr_line(implied: Any) -> str:
+def _fcf_cagr_line(implied: Dict[str, Any]) -> str:
     """Render the implied FCF CAGR with its anchor and real year span.
+
+    ``implied`` is the normalized mapping from :func:`_normalize_implied`, never
+    the caller's object, so every read here is a plain ``dict`` lookup.
 
     Two rates exist and they are not interchangeable: year 1 → year N starts one
     growth step beyond TTM, so it sits below the TTM-anchored rate on any rising
@@ -137,11 +624,11 @@ def _fcf_cagr_line(implied: Any) -> str:
     as a secondary line rather than being dropped, since it is the legacy number
     existing readers may already quote.
     """
-    anchors = getattr(implied, "implied_fcf_cagr_anchors", None) or {}
-    ttm = getattr(implied, "implied_fcf_cagr_ttm_to_yn", None)
-    y1 = getattr(implied, "implied_fcf_cagr_y1_to_yn", None)
+    anchors = implied.get("implied_fcf_cagr_anchors") or {}
+    ttm = implied.get("implied_fcf_cagr_ttm_to_yn")
+    y1 = implied.get("implied_fcf_cagr_y1_to_yn")
     if y1 is None and ttm is None:
-        y1 = getattr(implied, "implied_fcf_cagr", None)
+        y1 = implied.get("implied_fcf_cagr")
 
     def _span(key: str) -> str:
         a = anchors.get(key) or {}
@@ -187,24 +674,16 @@ def _prioritise_notes(notes: List[str]) -> List[str]:
 
 
 def _fmt_num(v: Optional[float], decimals: int = 2) -> str:
-    if v is None:
-        return "N/A"
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return "N/A"
-    if not math.isfinite(f):
+    f = _exact_float_or_none(v)
+    if f is None:
         return "N/A"
     return f"{f:,.{decimals}f}"
 
 
 def _fmt_recon(v: Optional[float], unit: str = "") -> str:
     """Format a reconciliation value according to its unit (see data/reconciliation.py)."""
+    v = _exact_float_or_none(v)
     if v is None:
-        return "N/A"
-    try:
-        v = float(v)
-    except (TypeError, ValueError):
         return "N/A"
     if unit == "USD":
         return _fmt_money(v)
@@ -307,6 +786,22 @@ class ValuationReportBuilder:
         combined_scenario: Optional[Dict[str, Any]] = None,
     ) -> str:
         dash = DashboardReport()
+        # Boundary: every model result and every optional scenario mapping is
+        # snapshotted before any section reads it. Downstream code only ever
+        # sees plain dicts / cloned audit dataclasses / normalised floats, so a
+        # hostile ``__bool__`` / ``__float__`` / ``get`` on a caller object is
+        # never reached and one malformed optional member cannot abort the
+        # report or suppress unrelated sections.
+        model_results = {
+            name: _safe_result_view(result)
+            for name, result in (model_results or {}).items()
+        }
+        scenarios = _safe_scenario_map(scenarios) or {}
+        monte_carlo = _safe_monte_carlo(monte_carlo)
+        operating_scenarios = _safe_scenario_map(operating_scenarios)
+        coe_sensitivity = _safe_scenario_map(coe_sensitivity)
+        op_sensitivity = _safe_scenario_map(op_sensitivity)
+        combined_scenario = _safe_scenario_map(combined_scenario)
         prov = ValuationReportBuilder._provenance_banner(data)
         if prov:
             dash.add_section("provenance", prov)
@@ -679,28 +1174,34 @@ class ValuationReportBuilder:
                     lines.append(f"• **{name}:** {_fmt_share(pps)}  （较当前价格 {diff:+.1%}）{label}")
                 else:
                     lines.append(f"• **{name}:** {_fmt_share(pps)}")
-                if name.startswith("DCF"):
-                    v_low = r.breakdown.get("value_per_share_low_g") if getattr(r, "breakdown", None) else None
-                    v_high = r.breakdown.get("value_per_share_high_g") if getattr(r, "breakdown", None) else None
+                # ``r.breakdown`` is already a normalised plain dict (or None);
+                # read it once so no sink reaches back into the caller object.
+                _bd = getattr(r, "breakdown", None)
+                if name.startswith("DCF") and type(_bd) is dict:
+                    v_low = _bd.get("value_per_share_low_g")
+                    v_high = _bd.get("value_per_share_high_g")
                     if v_low is not None and v_high is not None:
                         lines.append(
-                            f"    _TVG区间估值:_ Low(g={_fmt_pct(r.breakdown.get('terminal_growth_low',0))}) → {_fmt_share(v_low)}  "
-                            f"| High(g={_fmt_pct(r.breakdown.get('terminal_growth_high',0))}) → {_fmt_share(v_high)}"
+                            f"    _TVG区间估值:_ Low(g={_fmt_pct(_bd.get('terminal_growth_low',0))}) → {_fmt_share(v_low)}  "
+                            f"| High(g={_fmt_pct(_bd.get('terminal_growth_high',0))}) → {_fmt_share(v_high)}"
                         )
                     # WACC-range valuation (Session #07): show how much of the
                     # conclusion is driven by the (possibly out-of-range) WACC.
-                    w_lo = r.breakdown.get("value_per_share_wacc_lo")
-                    w_hi = r.breakdown.get("value_per_share_wacc_hi")
+                    w_lo = _bd.get("value_per_share_wacc_lo")
+                    w_hi = _bd.get("value_per_share_wacc_hi")
                     if w_lo is not None and w_hi is not None:
                         lines.append(
                             f"    _WACC区间估值:_ 行业下沿 "
-                            f"(WACC={_fmt_pct(r.breakdown.get('wacc_lo_industry',0))}) → {_fmt_share(w_lo)}  "
-                            f"| 行业上沿 (WACC={_fmt_pct(r.breakdown.get('wacc_hi_industry',0))}) → {_fmt_share(w_hi)}"
+                            f"(WACC={_fmt_pct(_bd.get('wacc_lo_industry',0))}) → {_fmt_share(w_lo)}  "
+                            f"| 行业上沿 (WACC={_fmt_pct(_bd.get('wacc_hi_industry',0))}) → {_fmt_share(w_hi)}"
                         )
-                for n in r.notes:
+                # R3.5.3: notes are caller-supplied result state. Only exact
+                # str members are rendered, so a hostile ``__str__`` cannot
+                # abort the report for every other model.
+                for n in _safe_notes(getattr(r, "notes", None)):
                     lines.append(f"    ‣ {n}")
-                if name.startswith("DCF") and getattr(r, "breakdown", None):
-                    dcf_breakdown = r.breakdown
+                if name.startswith("DCF") and type(_bd) is dict:
+                    dcf_breakdown = _bd
             else:
                 # A model whose share basis is unsound must not be labelled with
                 # a maths verdict: Reverse DCF says "No Solution In Range" only
@@ -710,11 +1211,26 @@ class ValuationReportBuilder:
                 if _verdict.get("blocks_per_share"):
                     _label = _MODEL_STATUS_LABELS[SolverStatus.SHARE_BASIS_UNVERIFIED.value]
                 else:
-                    _label = _MODEL_STATUS_LABELS.get(r.status.value, r.status.value)
+                    # T12.1.4R3.5.1 — a caller-supplied status may be any object,
+                    # so it is read as a string defensively rather than via
+                    # ``.value``; one malformed result must not abort the report.
+                    _status_text = _status_label(r.status)
+                    _label = _MODEL_STATUS_LABELS.get(_status_text)
+                    if _label is None:
+                        # This branch is reached only when ``is_success()`` is
+                        # False, so no status here may be presented as a solve.
+                        # ``_status_text`` is an exact ``str``, so this is a
+                        # plain str-vs-str test against an internal constant.
+                        if _status_text in (
+                            SolverStatus.SOLVED.value,
+                            SolverStatus.APPROXIMATE.value,
+                        ):
+                            _label = _UNKNOWN_STATUS_LABEL
+                        else:
+                            _label = _status_text
                 lines.append(f"• **{name}:** {_label}")
-                if r.notes:
-                    for n in r.notes[:2]:
-                        lines.append(f"    ‣ {n}")
+                for n in _safe_notes(getattr(r, "notes", None))[:2]:
+                    lines.append(f"    ‣ {n}")
 
         # ---- Peer-multiple provenance (Phase 3.2) ---------------------------
         # The report must state HOW each relative multiple's peer anchor was
@@ -928,7 +1444,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             label = (getattr(sv, "assumptions", {}) or {}).get("discount_label", "WACC")
             if label == "ke":
                 suffix = f"— ke {_fmt_pct(getattr(sv, 'wacc', 0))} (Bank RIM)"
@@ -971,7 +1487,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drivers = getattr(sv, "drivers", {}) or {}
             rev_d = drivers.get("revenue_growth_delta")
             om_d = drivers.get("operating_margin_delta")
@@ -1027,7 +1543,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drv = getattr(sv, "drivers", {}) or {}
             ke = drv.get("cost_of_equity")
             beta = drv.get("beta")
@@ -1075,7 +1591,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             drivers = getattr(sv, "drivers", {}) or {}
             # Bank: roe_override / roe; Non-financial: revenue/margin delta
             roe = drivers.get("roe")
@@ -1128,7 +1644,7 @@ class ValuationReportBuilder:
             sv = scenarios.get(s)
             if sv is None:
                 continue
-            vps = getattr(sv, "value_per_share", None)
+            vps = _exact_float_or_none(getattr(sv, "value_per_share", None))
             ke = getattr(sv, "wacc", None)
             roe = (getattr(sv, "drivers", {}) or {}).get("roe_override")
             base_roe = (getattr(sv, "assumptions", {}) or {}).get("roe")
@@ -1194,18 +1710,32 @@ class ValuationReportBuilder:
 
     @staticmethod
     def _implied_section(implied: Any) -> str:
-        if implied is None:
+        """Render the implied-expectations block from trusted primitives.
+
+        ``implied`` is a public ``build_report`` argument, so it is normalized
+        by :func:`_normalize_implied` before anything reads it. No attribute of
+        the caller's object is touched here: status classification compares
+        approved label *strings* against an internal constant, so a hostile
+        ``__hash__``/``__eq__`` can neither abort the report nor forge a verdict
+        label.
+        """
+        norm = _normalize_implied(implied)
+        if norm is None:
             return "N/A"
-        rev_line = f"**隐含营收 CAGR:** {_fmt_pct(implied.implied_revenue_cagr)}"
-        if (getattr(implied, "implied_revenue_cagr_source", None) == "normalized_growth_solve"
-                and implied.implied_revenue_cagr is not None):
+
+        rev_line = f"**隐含营收 CAGR:** {_fmt_pct(norm['implied_revenue_cagr'])}"
+        if (norm["implied_revenue_cagr_source"] == "normalized_growth_solve"
+                and norm["implied_revenue_cagr"] is not None):
             rev_line += "  _(成熟稳态经济推导，APPROXIMATE — 非直接求解)_"
-        elif implied.implied_revenue_cagr is None:
+        elif norm["implied_revenue_cagr"] is None:
             # Structured bound (Session #31): the price sits outside what the
             # sanctioned growth band can justify. State the bound honestly,
             # never a fabricated point estimate.
-            _bound = getattr(implied, "implied_revenue_cagr_bound", None) or {}
-            _bkind, _bval = _bound.get("kind"), _bound.get("value")
+            _bound = norm["implied_revenue_cagr_bound"] or {}
+            _bkind = _bound.get("kind")
+            # ``:.0%`` needs a real number; a string that survived the mapping
+            # copy must not reach the format spec.
+            _bval = _exact_float_or_none(_bound.get("value"))
             if _bkind == "above_band_ceiling" and _bval is not None:
                 rev_line = (
                     f"**隐含营收 CAGR:** ≥ {_bval:.0%}（区间上限，非点估）"
@@ -1230,15 +1760,15 @@ class ValuationReportBuilder:
                     "亦不断言「增长创造/毁灭价值」)_"
                 )
         lines = [
-            f"**反向 DCF 状态:** {implied.reverse_dcf_status or 'N/A'}",
-            _fcf_cagr_line(implied),
+            f"**反向 DCF 状态:** {norm['reverse_dcf_status'] or 'N/A'}",
+            _fcf_cagr_line(norm),
             rev_line,
         ]
 
-        verdict = getattr(implied, "growth_band_verdict", None)
+        verdict = norm["growth_band_verdict"]
         if verdict:
             label, caution = _GROWTH_BAND_VERDICT_LABELS.get(
-                verdict, (verdict, "")
+                verdict, (_UNKNOWN_STATUS_LABEL, "")
             )
             lines.append(f"**隐含增长可信度:** {label}" + (f"  _({caution})_" if caution else ""))
 
@@ -1250,7 +1780,8 @@ class ValuationReportBuilder:
             ("隐含终值增长率", "implied_terminal_growth"),
         ]
         # Non-solved outcomes are rendered from the engine's own SolverStatus
-        # enum (no口径 guessing in the render layer).
+        # labels. ``st`` is already an approved plain string (or None), so both
+        # comparisons below are str-vs-str against an internal constant.
         unsolved_labels = {
             SolverStatus.NO_SOLUTION_IN_RANGE.value: "不可解（超出约束区间）",
             SolverStatus.NON_MONOTONIC.value: "不可解（目标非单调）",
@@ -1260,11 +1791,11 @@ class ValuationReportBuilder:
         }
         driver_lines: List[str] = []
         for label, attr in drivers:
-            val = getattr(implied, attr, None)
-            st = getattr(implied, f"{attr}_status", None)
+            val = norm[attr]
+            _st_text = norm[f"{attr}_status"]
             if val is not None:
-                suffix = "  _(近似)_" if st == SolverStatus.APPROXIMATE.value else ""
-                if getattr(implied, f"{attr}_degenerate", False):
+                suffix = "  _(近似)_" if _st_text == SolverStatus.APPROXIMATE.value else ""
+                if norm[f"{attr}_degenerate"]:
                     # The solve returned its own base input: the anchored growth
                     # path already justifies the price, so this number carries no
                     # incremental information. Say that instead of implying the
@@ -1273,11 +1804,15 @@ class ValuationReportBuilder:
                         "  _(与基准一致：当前增速已足以解释股价，该项不构成额外证据)_"
                     )
                 driver_lines.append(f"**{label}:** {_fmt_pct(val)}{suffix}")
-            elif st in unsolved_labels:
-                driver_lines.append(f"**{label}:** {unsolved_labels[st]}")
+            elif _st_text is not None and _st_text in unsolved_labels:
+                driver_lines.append(f"**{label}:** {unsolved_labels[_st_text]}")
+            elif _st_text is not None:
+                # An approved status we have no verdict text for. Say so plainly
+                # rather than inventing an unsolved verdict.
+                driver_lines.append(f"**{label}:** {_UNKNOWN_STATUS_LABEL}")
         if driver_lines:
             lines.append("")
-            if getattr(implied, "implied_base_cagr_is_bound", False):
+            if norm["implied_base_cagr_is_bound"]:
                 lines.append(
                     "_单变量隐含解（增速锚定于区间边界；回答「其它假设需如何变化才能支撑当前价」）:_"
                 )
@@ -1286,7 +1821,7 @@ class ValuationReportBuilder:
             lines.extend(driver_lines)
 
         # Terminal-value suppression (Session #18).
-        if getattr(implied, "terminal_fcf_negative", False):
+        if norm["terminal_fcf_negative"]:
             lines.append(
                 "**⚠️ Terminal Value Suppressed** — 终期 FCF ≤ 0，终值已抑制；"
                 "隐含值仅由显式期现金流支撑，需转型（Turnaround）假设"
@@ -1294,43 +1829,49 @@ class ValuationReportBuilder:
         # Terminal-value overstatement: only shown when the flag is actually set,
         # so a healthy solve gains no text (the projection guards this separately
         # from suppression — an inflated TV still has a number).
-        if getattr(implied, "terminal_value_inflated", False):
+        if norm["terminal_value_inflated"]:
             lines.append(
                 "**⚠️ Terminal Value Inflated** — WACC ≤ 终值增长率，Gordon 分母已"
                 "采用一致下限；终值及估值偏乐观，须谨慎解读"
             )
 
-        _gva = (getattr(implied, "solver_meta", None) or {}).get(
-            "growth_value_attribution"
-        )
-        if _gva and _gva.get("total") is not None:
+        _gva = (norm["solver_meta"] or {}).get("growth_value_attribution")
+        if type(_gva) is dict and _gva.get("total") is not None:
             lines.append(ValuationReportBuilder._growth_value_attribution_block(_gva))
 
-        lines.append(f"**当前价格（目标价）:** {_fmt_share(implied.current_price)}")
-        if implied.notes:
+        lines.append(f"**当前价格（目标价）:** {_fmt_share(norm['current_price'])}")
+        if norm["notes"]:
             lines.append("**备注:**")
-            for n in _prioritise_notes(implied.notes)[:3]:
+            for n in _prioritise_notes(norm["notes"])[:3]:
                 lines.append(f"  • {n}")
-        if getattr(implied, "implied_constraint_notes", None):
+        if norm["implied_constraint_notes"]:
             lines.append("**约束说明:**")
-            for n in implied.implied_constraint_notes[:3]:
+            for n in norm["implied_constraint_notes"][:3]:
                 lines.append(f"  • {n}")
         return "\n".join(lines)
 
     @staticmethod
     def _gap_section(gap: Any, profile: Optional[CompanyProfile] = None) -> str:
-        if gap is None:
+        # ``gap`` is a public ``build_report`` argument, so it is normalized to
+        # plain primitives before anything is classified or formatted. A verdict
+        # that is not an approved ``str`` is dropped rather than used as a dict
+        # key, which would hash and compare the caller's object.
+        norm = _normalize_gap(gap)
+        if norm is None:
             return "N/A"
-        implied_rev_line = f"**市场隐含营收 CAGR:** {_fmt_pct(gap.implied_revenue_cagr)}"
-        if (getattr(gap, "implied_revenue_cagr_source", None) == "normalized_growth_solve"
-                and gap.implied_revenue_cagr is not None):
+        implied_rev_line = f"**市场隐含营收 CAGR:** {_fmt_pct(norm['implied_revenue_cagr'])}"
+        if (norm["implied_revenue_cagr_source"] == "normalized_growth_solve"
+                and norm["implied_revenue_cagr"] is not None):
             implied_rev_line += "  _(成熟稳态经济推导，APPROXIMATE)_"
-        elif gap.implied_revenue_cagr is None:
+        elif norm["implied_revenue_cagr"] is None:
             # Mirror the implied section's honest bound so the two sections agree
             # (Session #32): a price outside the sanctioned growth band must not
             # read "N/A" here while the implied block states "≥ ceiling".
-            _bound = getattr(gap, "implied_revenue_cagr_bound", None) or {}
-            _bkind, _bval = _bound.get("kind"), _bound.get("value")
+            _bound = norm["implied_revenue_cagr_bound"] or {}
+            _bkind = _bound.get("kind")
+            # ``:.0%`` needs a real number; a string that survived the mapping
+            # copy must not reach the format spec.
+            _bval = _exact_float_or_none(_bound.get("value"))
             if _bkind == "above_band_ceiling" and _bval is not None:
                 implied_rev_line = f"**市场隐含营收 CAGR:** ≥ {_bval:.0%}（区间上限，非点估）"
             elif _bkind == "below_band_floor" and _bval is not None:
@@ -1344,36 +1885,36 @@ class ValuationReportBuilder:
                     "**市场隐含营收 CAGR:** 不可判定（方向对营运资本假设敏感）"
                 )
         lines = [
-            f"**历史营收 CAGR:** {_fmt_pct(gap.historical_revenue_cagr)}",
-            f"**基础预测营收 CAGR:** {_fmt_pct(gap.base_forecast_revenue_cagr)}",
+            f"**历史营收 CAGR:** {_fmt_pct(norm['historical_revenue_cagr'])}",
+            f"**基础预测营收 CAGR:** {_fmt_pct(norm['base_forecast_revenue_cagr'])}",
             implied_rev_line,
         ]
-        _gap_verdict = getattr(gap, "growth_band_verdict", None)
+        _gap_verdict = norm["growth_band_verdict"]
         if _gap_verdict:
             _label, _caution = _GROWTH_BAND_VERDICT_LABELS.get(_gap_verdict, (_gap_verdict, ""))
             lines.append(
                 f"**隐含增长可信度:** {_label}" + (f"  _({_caution})_" if _caution else "")
             )
-        if gap.revenue_gap_vs_history is not None:
-            direction = "高" if gap.revenue_gap_vs_history >= 0 else "低"
-            lines.append(f"  → 隐含营收 CAGR 比历史水平{direction} {abs(gap.revenue_gap_vs_history)*100:.1f} 个百分点")
+        if norm["revenue_gap_vs_history"] is not None:
+            direction = "高" if norm["revenue_gap_vs_history"] >= 0 else "低"
+            lines.append(f"  → 隐含营收 CAGR 比历史水平{direction} {abs(norm['revenue_gap_vs_history'])*100:.1f} 个百分点")
         lines.extend([
-            f"**历史 FCF CAGR:** {_fmt_pct_or_reason(gap.historical_fcf_cagr, 'FCF 跨度为负值（无法计算 CAGR）')}",
-            f"**基础预测 FCF CAGR:** {_fmt_pct(gap.base_forecast_fcf_cagr)}",
+            f"**历史 FCF CAGR:** {_fmt_pct_or_reason(norm['historical_fcf_cagr'], 'FCF 跨度为负值（无法计算 CAGR）')}",
+            f"**基础预测 FCF CAGR:** {_fmt_pct(norm['base_forecast_fcf_cagr'])}",
             # TTM-anchored, so it is commensurable with the two lines above. The
             # year-1-anchored legacy rate is shown parenthetically because it is
             # a different measurement, not a different estimate of the same one.
             (
                 f"**市场隐含 FCF CAGR:** "
-                f"{_fmt_pct(gap.implied_fcf_cagr_ttm_to_yn)}"
+                f"{_fmt_pct(norm['implied_fcf_cagr_ttm_to_yn'])}"
                 f"　_(TTM 锚定)_"
-                if gap.implied_fcf_cagr_ttm_to_yn is not None
-                else f"**市场隐含 FCF CAGR:** {_fmt_pct(gap.implied_fcf_cagr)}"
+                if norm["implied_fcf_cagr_ttm_to_yn"] is not None
+                else f"**市场隐含 FCF CAGR:** {_fmt_pct(norm['implied_fcf_cagr'])}"
             ),
         ])
-        if gap.notes:
+        if norm["notes"]:
             lines.append("**解读:**")
-            for n in gap.notes[:3]:
+            for n in norm["notes"][:3]:
                 lines.append(f"  • {n}")
         # ---- Plain-language growth verdict (attached to profile from pipeline) ----
         g = getattr(profile, "growth_verdict", None) if profile is not None else None
@@ -1770,7 +2311,8 @@ class ValuationReportBuilder:
         if data.notes:
             for n in data.notes[:3]:
                 lines.append(f"  • {n}")
-        if monte_carlo is not None and monte_carlo.n_simulations > 0:
+        _n_sims = _exact_number_or_none(getattr(monte_carlo, "n_simulations", None)) if monte_carlo is not None else None
+        if _n_sims is not None and _n_sims > 0:
             lines.append("")
             mode_val = getattr(monte_carlo, "mode", "base_case")
             is_bank_mc = getattr(monte_carlo, "is_bank", False)
@@ -1782,7 +2324,7 @@ class ValuationReportBuilder:
                     if mode_val == "base_case" else "历史分布（中心 = 历史统计）"
                 )
             lines.append(
-                f"**蒙特卡洛模拟（N={monte_carlo.n_simulations}，模式 = {mode_txt}）：**"
+                f"**蒙特卡洛模拟（N={_n_sims}，模式 = {mode_txt}）：**"
             )
             if is_bank_mc:
                 lines.append(
@@ -1796,7 +2338,9 @@ class ValuationReportBuilder:
                     "不确定性可视化。_"
                 )
             seed = getattr(monte_carlo, "random_seed", None)
-            n_req = getattr(monte_carlo, "n_requested", monte_carlo.n_simulations)
+            n_req = getattr(monte_carlo, "n_requested", None)
+            if n_req is None:
+                n_req = _n_sims
             n_inv = getattr(monte_carlo, "n_invalid", None)
             n_trunc = getattr(monte_carlo, "n_truncated", None)
             meta = [f"随机种子={seed}"]
@@ -1906,7 +2450,7 @@ class ValuationReportBuilder:
                             f"  • 模拟下的 Equity Value Wipeout Probability = **{p_zero:.1%}**"
                             f"（负股权价值已 floor 到 0；非实际破产概率）"
                         )
-        elif monte_carlo is not None and monte_carlo.n_simulations == 0 and getattr(monte_carlo, "is_bank", False):
+        elif monte_carlo is not None and _n_sims == 0 and getattr(monte_carlo, "is_bank", False):
             # P0-1: Bank MC not implementable → explicit N/A message
             lines.append("")
             lines.append("**蒙特卡洛模拟：** Monte Carlo: Not Applicable — Financial Institution")

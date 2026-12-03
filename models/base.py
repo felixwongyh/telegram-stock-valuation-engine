@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from decimal import Decimal as _Decimal
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, NoReturn, Optional
 
 from config import ModelName, SolverStatus, get_logger
 
@@ -151,23 +151,118 @@ def _identity_get(candidate: Any, registry: "tuple") -> Any:
     return None
 
 
-class _IdentityTypes(tuple):
-    """An immutable type collection whose membership test is identity-only.
+class _IdentityTypes:
+    """An immutable sequence of types whose *every* lookup is identity-only.
 
-    ``_approved_dataclass_types()`` is part of the module's internal API, and a
-    future caller writing ``cls in _approved_dataclass_types()`` must not
-    silently reintroduce equality semantics (R3.4 audit N-2). Overriding
-    ``__contains__`` on the container itself removes that footgun permanently:
-    there is only one membership semantics in this module, and it is ``is``.
+    R3.5 subclassed ``tuple`` and overrode only ``__contains__``. That closed the
+    ``in`` footgun but left the rest of the inherited tuple API running on
+    equality: ``x in t`` was identity, yet ``t.index(x)``, ``t.count(x)`` and
+    ``t == other`` fell back to ``tuple.__eq__``/``__contains__`` and therefore
+    invoked a candidate's metaclass ``__hash__``/``__eq__`` (R3.5 audit I-1).
+    Nothing on the security path called them, so it was informational — but it
+    is a trap for the next maintainer.
 
-    A plain ``tuple`` is immutable, so the container cannot be extended through a
-    reachable reference (R3.4 audit N-4).
+    This is a standalone sequence, not a ``tuple`` subclass, so no inherited
+    equality-based lookup exists to be reached by accident. Every comparison the
+    class defines uses ``is``. The backing tuple is private and replaced
+    wholesale; there is no supported way to mutate it (R3.4 audit N-4).
     """
 
-    __slots__ = ()
+    __slots__ = ("_items",)
 
+    def __init__(self, items: "Iterable[Any]" = ()) -> None:
+        self._items = tuple(items)
+
+    # -- identity-only membership and lookup --------------------------------
     def __contains__(self, candidate: Any) -> bool:
-        return any(candidate is item for item in tuple.__iter__(self))
+        return any(candidate is item for item in self._items)
+
+    def index(self, candidate: Any, *args: Any) -> int:
+        """Position of ``candidate`` by identity; ``ValueError`` if absent.
+
+        Mirrors ``tuple.index`` (optional ``start``/``stop``) but never compares
+        with ``==``.
+        """
+        start, stop = self._slice_bounds(args)
+        for position in range(start, stop):
+            if candidate is self._items[position]:
+                return position
+        raise ValueError(f"{candidate!r} is not in _IdentityTypes")
+
+    def count(self, candidate: Any) -> int:
+        """Number of entries that *are* ``candidate`` (never ``==``)."""
+        return sum(1 for item in self._items if item is candidate)
+
+    # -- identity-based equality -------------------------------------------
+    def __eq__(self, other: Any) -> bool:
+        """Equal only to another collection holding the *same* objects in order.
+
+        A plain tuple/list compares ``==`` element-wise, which would run a
+        hostile type's ``__eq__``. ``other`` is therefore accepted only when it
+        is itself an ``_IdentityTypes``; anything else is not equal.
+        """
+        if not isinstance(other, _IdentityTypes):
+            return NotImplemented
+        if len(self._items) != len(other._items):
+            return False
+        return all(a is b for a, b in zip(self._items, other._items))
+
+    def __ne__(self, other: Any) -> bool:
+        result = self.__eq__(other)
+        if result is NotImplemented:
+            return result
+        return not result
+
+    __hash__ = None  # unhashable: prevents accidental use as a dict/set key
+
+    # -- deterministic sequence surface ------------------------------------
+    def __iter__(self) -> "Iterator[Any]":
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return _IdentityTypes(self._items[index])
+        return self._items[index]
+
+    def __reversed__(self) -> "Iterator[Any]":
+        return reversed(self._items)
+
+    def __repr__(self) -> str:
+        return f"_IdentityTypes({list(self._items)!r})"
+
+    # -- mutation is unsupported -------------------------------------------
+    def _immutable(self, *_args: Any, **_kwargs: Any) -> "NoReturn":
+        raise TypeError("_IdentityTypes is immutable")
+
+    __setitem__ = _immutable
+    __delitem__ = _immutable
+    append = _immutable
+    extend = _immutable
+    insert = _immutable
+    pop = _immutable
+    remove = _immutable
+    clear = _immutable
+    sort = _immutable
+    reverse = _immutable
+
+    def _slice_bounds(self, args: "tuple") -> "tuple":
+        if len(args) > 2:
+            raise TypeError(
+                f"index() takes at most 3 arguments ({len(args) + 1} given)"
+            )
+        size = len(self._items)
+        start = args[0] if args else 0
+        stop = args[1] if len(args) > 1 else size
+        start = 0 if start is None else start
+        stop = size if stop is None else stop
+        if start < 0:
+            start = max(size + start, 0)
+        if stop < 0:
+            stop = max(size + stop, 0)
+        return start, stop
 
 
 class _IdentitySerializerRegistry:
@@ -450,8 +545,12 @@ def _resolve_type_sources(
     return _IdentityTypes(sorted(found, key=_type_sort_key)), complete
 
 
-def _approved_dataclass_types() -> "frozenset":
-    """The exact dataclass types permitted in a formal payload (cached)."""
+def _approved_dataclass_types() -> "_IdentityTypes":
+    """The exact dataclass types permitted in a formal payload (cached).
+
+    Returns an :class:`_IdentityTypes`, so ``cls in _approved_dataclass_types()``
+    is identity-only.
+    """
     global _APPROVED_DATACLASS_CACHE
     if _APPROVED_DATACLASS_CACHE is not None:
         return _APPROVED_DATACLASS_CACHE
@@ -464,7 +563,7 @@ def _approved_dataclass_types() -> "frozenset":
     return resolved
 
 
-def _approved_enum_types() -> "frozenset":
+def _approved_enum_types() -> "_IdentityTypes":
     """The exact enum types permitted in a formal payload (cached).
 
     Membership is what the project's own payload types actually declare:
@@ -538,6 +637,50 @@ def _describe_type(cls: Any) -> str:
 def _as_plain_str(value: Any) -> str:
     """A ``str`` subclass's real contents, ignoring an overridden ``__str__``."""
     return str.__str__(value) if isinstance(value, str) else str(value)
+
+
+#: Approved status labels keyed by object identity (``id`` of the enum member).
+#: Built once so classification is a plain ``int`` lookup: no ``.value`` is read
+#: from a caller-supplied object and no attacker ``__hash__``/``__eq__`` runs.
+_STATUS_LABELS_BY_IDENTITY: Dict[int, str] = {
+    id(member): member.value for member in SolverStatus
+}
+
+_UNKNOWN_STATUS_LABEL = "<unknown status>"
+
+
+def _status_label(status: Any) -> str:
+    """A printable label for a status, without trusting its type.
+
+    ``status`` is normally a :class:`~config.SolverStatus` member, but a result
+    that crossed the consumer boundary may carry any object at all. This is only
+    ever used for display or diagnostic text, so it must never raise: a hostile
+    ``__getattr__`` or a property that raises would otherwise turn a label into
+    a crash (and, inside a report loop, into a denial of service for every other
+    model in the basket).
+
+    The exact type is established *before* anything is read from the object:
+
+    * an exact :class:`SolverStatus` member is mapped through its identity, so
+      even its own ``.value`` is never fetched;
+    * an exact built-in ``str`` is its own label;
+    * **anything else gets the fixed** :data:`_UNKNOWN_STATUS_LABEL`.
+
+    The last branch is deliberately *not* the type's name. A class name is
+    attacker-chosen when the class is created dynamically, so echoing it lets a
+    result forge a label (``type("Solved\\n", (), {})()`` renders as a solve) or
+    inject fabricated report lines. Reading ``__name__`` also executes a
+    metaclass ``__name__`` property. A diagnostic label is not worth running
+    caller code or printing caller text, so unknown objects are all reported
+    identically.
+
+    Identity — never ``==`` — decides whether the real enum is present.
+    """
+    if type(status) is SolverStatus:
+        return _STATUS_LABELS_BY_IDENTITY.get(id(status), _UNKNOWN_STATUS_LABEL)
+    if type(status) is str:
+        return status
+    return _UNKNOWN_STATUS_LABEL
 
 
 def _declared_slot_names(cls: type) -> List[str]:
@@ -1893,8 +2036,17 @@ class ValuationResult:
         This is a *calculation completion* test, not a valuation-eligibility
         test. An APPROXIMATE result can be a diagnostic figure that must never
         be published as a formal target — see :meth:`is_formal_evidence`.
+
+        T12.1.4R3.5.1 — the test is ``is``, not ``in``. This method is the
+        *grant* half of the status decision and it runs before the payload type
+        policy (``is_formal_evidence`` calls it first), so an equality test here
+        would let a caller-supplied object that merely *claims* equality with
+        ``SolverStatus.SOLVED`` read as a completed calculation — and would run
+        that object's ``__eq__`` inside the security path (R3.5.1 finding R-1).
+        Identity means only the project's own enum members qualify.
         """
-        return self.status in (SolverStatus.SOLVED, SolverStatus.APPROXIMATE)
+        status = self.status
+        return status is SolverStatus.SOLVED or status is SolverStatus.APPROXIMATE
 
     def _formal_identity(self) -> Optional[str]:
         """Canonical model identity from the immutable identity token.
@@ -2027,10 +2179,11 @@ class ValuationResult:
         return self.status is SolverStatus.SHARE_BASIS_UNVERIFIED
 
     def summary(self) -> str:
+        status_text = _status_label(self.status)
         if not self.is_success():
-            return f"{self.model_name}: {self.status.value} - {'; '.join(self.notes) if self.notes else 'N/A'}"
+            return f"{self.model_name}: {status_text} - {'; '.join(self.notes) if self.notes else 'N/A'}"
         pps = f"${self.value_per_share:,.2f}" if self.value_per_share is not None else "N/A"
-        return f"{self.model_name}: {pps}/share ({self.status.value})"
+        return f"{self.model_name}: {pps}/share ({status_text})"
 
 
 def share_basis_gate(data: Any, *, share_profile: Any = None):
