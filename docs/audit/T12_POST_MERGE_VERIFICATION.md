@@ -6,6 +6,21 @@
 **Date:** 2026-11-19
 **Auditor:** OpenHands agent
 
+> **Status correction — read before relying on this document.**
+> This report is a historical record of what was observed at `730702d`. It is
+> **not** a sign-off, and its findings have since moved:
+>
+> * **C-F2 is OPEN.** The residual leak this report identified under Gate C was
+>   confirmed and fixed in `edd60c4`. C-F2 cannot be closed until an auditor
+>   other than the implementation agent verifies that commit. See
+>   `T12_C_F2_REMEDIATION_REPORT.md`.
+> * **Gate D1 remains OPEN.** No independent auditor exists in this lineage.
+> * **T12 is NOT complete. T13 is NOT authorized.**
+>
+> The Gate C "PARTIAL" verdict and the Gate E "C-F2 status overstated" note
+> below are preserved as written; they were accurate at the time and are the
+> reason the remediation exists.
+
 ## Status of this document
 
 This is a **post-merge technical verification**, not the pre-merge independent audit the

@@ -142,8 +142,25 @@ third party rather than asserted in prose.
 | D2 | Audited in a separate worktree, never the live tree | MET |
 | D3 | Audit is read-only | MET |
 | D4 | Parent and final states compared | MET |
-| D5 | Prior findings closed | A-F1, A-F2, D-F1, C-F1, C-F2 closed |
+| D5 | Prior findings closed | A-F1, A-F2, D-F1, C-F1 closed; **C-F2 OPEN** — remediation `edd60c4` awaiting independent verification |
 | D6 | Reproducible by a third party | MET — every gate names its command |
+
+### D1 detail — independence is not establishable from this lineage
+
+Every commit in the candidate lineage — `a278065`, `a450f89`, `894be5e`,
+`edd60c4`, and the earlier audit commit `b80d6b8` — carries author and committer
+`openhands <openhands@all-hands.dev>`. The implementation agent and the auditing
+agent are the same identity. A self-audit cannot establish independent sign-off
+no matter how thorough it is, and **Gate D1 therefore remains OPEN**.
+
+The post-merge verification (`T12_POST_MERGE_VERIFICATION.md`) is a
+*post*-merge technical check, not a pre-merge sign-off. It was written after the
+merge of `730702d` and can only describe the state it found. A genuinely
+separate auditor, with no authorship of `a278065`, `a450f89`, `894be5e` or
+`edd60c4`, is still required.
+
+Fingerprint reproduction (Gate C5) proves the valuation output is stable. It is
+**not** evidence of audit independence and must not be read as such.
 
 ---
 
@@ -171,6 +188,14 @@ Test modules no longer mutate the process environment at import time. Every
 snapshot pin is a `monkeypatch` scoped to the module that needs it, so one
 module's pin cannot leak into another's — and the pins are module-scoped so that
 module-scoped fixtures run *after* the pin is applied.
+
+**Correction (post-merge).** The sentence above was true of the nine
+import-time modules only. It was **false** at `730702d` for
+`tests/test_history_concurrency_stability.py`, which pinned `UVE_FREEZE_CACHE`
+from a module-scoped fixture via `os.environ.setdefault` with no restore. That
+module leaked the flag into every later module and, when the variable was
+already present, silently ran unfrozen. Remediation `edd60c4` converts it to
+`snapshot_pinned()`; see `T12_C_F2_REMEDIATION_REPORT.md`.
 
 Removing the import-time mutations exposed two modules
 (`test_bank_operating_income_p0.py`, `test_reverse_dcf_search_band_invariance.py`)
@@ -232,7 +257,7 @@ closed; none is omitted and none is invented.
 | ID | Severity | Where raised | Summary | Status |
 | --- | --- | --- | --- | --- |
 | C-F1 | MEDIUM | R3.5.x | Report inputs read through caller-controlled protocols | closed |
-| C-F2 | LOW | test-infra remediation | Tests mutated `os.environ` directly instead of using `monkeypatch`, leaking state across tests | closed |
+| C-F2 | LOW | test-infra remediation | Tests mutated `os.environ` directly instead of using `monkeypatch`, leaking state across tests | **OPEN** — remediation `edd60c4` implemented, awaiting independent verification. The `a278065`/`a450f89` fix converted nine import-time modules but missed `tests/test_history_concurrency_stability.py:82`, which still wrote `os.environ` from a module-scoped fixture. See `T12_C_F2_REMEDIATION_REPORT.md`. |
 | D-F1 | MEDIUM | R3.5.4 | `value_per_share` coerced through a caller `__float__` | closed |
 | R3.1 Defect 1 | LOW | `T12_1_4_R3_1_CANONICAL_FINGERPRINT_HARDENING.md` | Opaque objects committed by `type + repr` | closed |
 | R3.1 Defect 2 | LOW | `T12_1_4_R3_1_CANONICAL_FINGERPRINT_HARDENING.md` | Depth truncation to a constant shared one fingerprint across payloads | closed |
@@ -240,14 +265,34 @@ closed; none is omitted and none is invented.
 | A-F1 | MEDIUM | T12 final audit `b80d6b8` | Mutation harness recorded any non-zero exit as `CAUGHT` | closed — Gate C4 |
 | A-F2 | LOW | T12 final audit `b80d6b8` | LOW inventory claim was incomplete | closed — this table |
 
-**LOW findings in this lineage: four** — C-F2 and the three R3.1 defects. All
-four are closed. The earlier claim of "exactly one LOW finding" was wrong
-because it scoped itself to three documents and omitted R3.1, whose baseline
-`69465f9` is an ancestor of the audited commit.
+**LOW findings in this lineage: four** — C-F2 and the three R3.1 defects. The
+earlier claim of "exactly one LOW finding" was wrong because it scoped itself to
+three documents and omitted R3.1, whose baseline `69465f9` is an ancestor of the
+audited commit.
+
+**Three R3.1 defects are closed. C-F2 is OPEN.** The remediation that was
+believed to close C-F2 (`a278065`) is incomplete: it fixed the nine modules that
+mutated the environment at import time, but one module pinned the environment
+from a module-scoped fixture and was left behind. The remaining defect and its
+fix are recorded in `T12_C_F2_REMEDIATION_REPORT.md`. C-F2 cannot be marked
+closed until an auditor other than the implementation agent verifies `edd60c4`.
 
 ---
 
 ## Sign-off
 
-Gates A–C and E are met on this branch. Gate D1 requires a fresh independent
-audit of the pushed commit; this document does not sign itself off.
+Gates A–C and E are met on the branch as of `730702d`. Gate D1 requires a fresh
+independent audit of the pushed commit; this document does not sign itself off.
+
+**Governance correction (post-merge).** The statement above was written before the
+merge and does not cover the C-F2 residual defect found afterwards. As of
+`894be5e` / remediation `edd60c4`:
+
+* **C-F2 is OPEN.** The `a278065` remediation was incomplete — it converted nine
+  import-time modules but left a module-scoped `os.environ` write in
+  `tests/test_history_concurrency_stability.py`. `edd60c4` fixes it and adds 11
+  regression tests; independent verification is outstanding.
+* **Gate D1 remains OPEN.** No independent auditor exists in this lineage.
+* **T12 is NOT complete. T13 is NOT authorized.**
+
+See `T12_POST_MERGE_VERIFICATION.md` and `T12_C_F2_REMEDIATION_REPORT.md`.
