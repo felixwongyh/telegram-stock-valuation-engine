@@ -4,7 +4,7 @@
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**FIX2 deliverable SHA:** `52509a86f0f042dafd90c73de3816dcce194f252` (FIX2 code `c9e6f88` + docs `52509a8`). Authoritative branch tip: `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`. Prior: FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
+**FIX3 deliverable SHA:** `ccc0e1e1a8967f34266674952fc1337f5411d116`. Authoritative branch tip: `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`. Prior: FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
 ---
 

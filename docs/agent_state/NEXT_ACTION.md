@@ -12,8 +12,8 @@ reported separately — not counted as 0 errors). M1 69 unit + 11 mutation (11/1
 **KNOWN FAILURES:** none. KI-02/03/04/05/06 fixed (KI-05's AMD 20261123 data gap
 remains but the vintage-leak defect is fixed and handled explicitly).
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`; FIX2 deliverable
-`52509a8` (code `c9e6f88` + docs `52509a8`). Authoritative tip:
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`; FIX3 deliverable
+`ccc0e1e`. Authoritative tip:
 `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`. No PR opened,
 `main` untouched at `730702d`.
 
