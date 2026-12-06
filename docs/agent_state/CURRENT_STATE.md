@@ -1,10 +1,10 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 8, T18-A03-M1 SEC raw evidence fetcher)
+**Last updated:** 2026-12-06 (Session 9, T18-A03-M1-FIX1 evidence integrity remediation)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**Last successful push SHA:** `91f09ee6a073eec1f06c4a1d71cfa50e155b480b` (verified remote tip, T18-A03-M1)
+**Last successful push SHA:** `8f923b4acc77520f3fb8c51c7b7aa352a2ac4af3` (verified remote tip; T18-A03-M1 feature `91f09ee`, docs `8f923b4`)
 
 ---
 

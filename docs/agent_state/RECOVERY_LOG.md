@@ -290,3 +290,28 @@ collection error (present at `5ff419a`; not caused by this work).
 
 **Stop condition.** Per authorization, M2–M5 are NOT started in this batch. Await
 independent review of M1.
+
+---
+
+## 2026-12-06 — Session 9: T18-A03-M1-FIX1 evidence-integrity remediation
+
+Independent-review findings on M1, all fixed without touching M2+:
+
+- **R5 (HIGH)** — `put()` now recomputes SHA-256 from `outcome.body` and rejects
+  a missing or mismatched digest with `EvidenceIntegrityError` *before* any raw
+  file is created or manifest entry appended. Write-once preserved for valid input.
+- **R6 (HIGH)** — removed placeholder `contact@example.com`. A real contact is
+  required (`user_agent`/`contact_email`/`SEC_CONTACT_EMAIL`); missing, no-email,
+  or placeholder-domain UA fails closed at construction. Offline tests use the
+  marked `TEST_USER_AGENT` with `allow_test_user_agent=True`.
+- **R7 (MEDIUM)** — HTTP client construction moved inside the protected boundary;
+  failure returns `CLIENT_INIT_ERROR` (non-OK), never raises. TIMEOUT/NETWORK_ERROR
+  distinctions preserved.
+- **R8 (MEDIUM)** — all 500–599 classify `SERVER_ERROR`; explicit
+  `RETRYABLE_STATUSES={429,500,502,503,504}`; 501/505 terminal; final body kept.
+- **R9 (MEDIUM)** — `CURRENT_STATE.md`/`NEXT_ACTION.md` corrected to actual remote
+  tip `8f923b4` (feature `91f09ee`, docs `8f923b4`); checkpoint docs agree.
+
+Tests: M1 now 66 unit + 9 mutation (9/9). Each new mutation (M7 digest, M8 init
+boundary, M9 5xx) verified load-bearing by deleting the guard and watching the
+test fail, then restoring. Stop condition honoured: M2–M5 not started.

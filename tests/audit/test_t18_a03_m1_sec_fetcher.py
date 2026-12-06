@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 import pytest
 
 from data.sec_edgar_client import (
-    DEFAULT_USER_AGENT,
+    RETRYABLE_STATUSES,
+    TEST_USER_AGENT,
+    EvidenceIntegrityError,
     EvidenceRecord,
     SecEdgarClient,
     SecFetchStatus,
@@ -70,6 +72,8 @@ def make_client(responses, *, max_retries=3):
     sleeps: list[float] = []
     return (
         SecEdgarClient(
+            user_agent=TEST_USER_AGENT,
+            allow_test_user_agent=True,
             client=FakeClient(responses),
             now_fn=lambda: FIXED_NOW,
             sleep_fn=sleeps.append,
@@ -102,12 +106,42 @@ def test_user_agent_sent_on_every_request():
     client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
     client.fetch_companyfacts("789019")
     _, headers = client._client.calls[0]
-    assert headers["User-Agent"] == DEFAULT_USER_AGENT
+    assert headers["User-Agent"] == TEST_USER_AGENT
 
 
-def test_blank_user_agent_rejected():
+def test_missing_contact_fails_closed():
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent="   ")
+        SecEdgarClient()
+
+
+def test_placeholder_contact_fails_closed():
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent="X/1.0 (research; contact@example.com)")
+    with pytest.raises(ValueError):
+        SecEdgarClient(contact_email="ops@example.com")
+
+
+def test_user_agent_without_contact_fails_closed():
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent="X/1.0 (research)")
+
+
+def test_test_user_agent_requires_explicit_opt_in():
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent=TEST_USER_AGENT)
+    # With the explicit flag it is accepted (offline use only).
+    c = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True)
+    assert c._ua == TEST_USER_AGENT
+
+
+def test_real_contact_accepted_via_arg_and_env(monkeypatch):
+    c1 = SecEdgarClient(contact_email="analyst@myfirm.io")
+    assert "analyst@myfirm.io" in c1._ua
+    c2 = SecEdgarClient(user_agent="V/1.0 (contact: me@corp.io)")
+    assert c2._ua == "V/1.0 (contact: me@corp.io)"
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "ops@realco.com")
+    c3 = SecEdgarClient()
+    assert "ops@realco.com" in c3._ua
 
 
 # ===========================================================================
@@ -359,3 +393,118 @@ def test_two_identical_payloads_produce_identical_manifest_records(tmp_path):
     assert r1.sha256 == r2.sha256
     assert r1.status == r2.status
     assert r1.size == r2.size
+
+
+# ===========================================================================
+# R5 — evidence digest verified against bytes before any write
+# ===========================================================================
+def _outcome_with(body: bytes, declared_sha):
+    return SecOutcome(
+        status=SecFetchStatus.OK, url="u", source_id="s", retrieved_at=FIXED_NOW,
+        http_status=200, body=body, sha256=declared_sha,
+    )
+
+
+def test_r5_valid_digest_accepted(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    body = b'{"a": 1}'
+    rec = store.put(_outcome_with(body, hashlib.sha256(body).hexdigest()))
+    assert rec.sha256 == hashlib.sha256(body).hexdigest()
+    assert store.get_bytes(rec.sha256) == body
+
+
+def test_r5_incorrect_digest_rejected(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    with pytest.raises(EvidenceIntegrityError):
+        store.put(_outcome_with(b'{"a": 1}', "0" * 64))
+
+
+def test_r5_missing_digest_rejected(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    with pytest.raises(EvidenceIntegrityError):
+        store.put(_outcome_with(b'{"a": 1}', None))
+
+
+def test_r5_rejection_creates_no_raw_file(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    with pytest.raises(EvidenceIntegrityError):
+        store.put(_outcome_with(b'{"a": 1}', "f" * 64))
+    raw_dir = store.root / "raw"
+    assert not raw_dir.exists() or not any(raw_dir.iterdir())
+
+
+def test_r5_rejection_appends_no_manifest_entry(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    with pytest.raises(EvidenceIntegrityError):
+        store.put(_outcome_with(b'{"a": 1}', "f" * 64))
+    assert store.records() == []
+
+
+# ===========================================================================
+# R7 — HTTP client initialization failure is contained
+# ===========================================================================
+def test_r7_client_init_exception_does_not_escape(monkeypatch):
+    """If constructing the default HTTP client raises, the client returns an
+    explicit CLIENT_INIT_ERROR outcome rather than letting the exception escape."""
+    def boom(self):
+        raise RuntimeError("cannot build client")
+
+    monkeypatch.setattr(SecEdgarClient, "_build_http_client", boom)
+    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+                            min_interval_seconds=0.0)
+    out = client.fetch_companyfacts("789019")  # must not raise
+    assert out.status is SecFetchStatus.CLIENT_INIT_ERROR
+    assert not out.ok
+    assert out.is_acquisition_failure
+
+
+def test_r7_timeout_distinct_from_init_error():
+    class ReadTimeout(Exception):
+        pass
+
+    client, _ = make_client({"companyfacts": ReadTimeout("t")}, max_retries=1)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.TIMEOUT
+    assert out.status is not SecFetchStatus.CLIENT_INIT_ERROR
+
+
+# ===========================================================================
+# R8 — full 5xx classification, explicit retryable set
+# ===========================================================================
+def test_r8_retryable_statuses_explicit():
+    assert RETRYABLE_STATUSES == frozenset({429, 500, 502, 503, 504})
+
+
+@pytest.mark.parametrize("code", [500, 501, 502, 503, 504, 505, 599])
+def test_r8_all_5xx_are_server_error(code):
+    client, _ = make_client({"companyfacts": _Resp(code, b"err")}, max_retries=1)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR
+    assert out.body == b"err"  # final body preserved
+
+
+def test_r8_501_not_retried():
+    """501 is a 5xx but not transient: classified SERVER_ERROR, no retry."""
+    client, sleeps = make_client({"companyfacts": _Resp(501, b"no")}, max_retries=3)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR
+    assert out.attempts == 1
+    assert sleeps == []
+
+
+def test_r8_505_not_retried():
+    client, sleeps = make_client({"companyfacts": _Resp(505, b"ver")}, max_retries=3)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR
+    assert out.attempts == 1
+    assert sleeps == []
+
+
+def test_r8_retryable_5xx_retried_then_exhausted():
+    responses = [_Resp(500, b"a"), _Resp(503, b"b")]
+    client, sleeps = make_client({"companyfacts": responses}, max_retries=2)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR
+    assert out.attempts == 2
+    assert out.body == b"b"  # last body preserved
+    assert len(sleeps) == 1

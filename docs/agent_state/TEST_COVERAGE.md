@@ -24,3 +24,4 @@ actually run and produced a report under `reports/stress_tests/`.
 | T18-A02-R1 | Review remediation (R1/R2/R3) | PASS (superseded by A02-R1-FIX1) | T18_A02_PIT_CONTRACTS |
 | T18-A02-R1-FIX1 | restatement_status runtime-type fail-closed | PASS (43 base + 13 mutation 13/13 + 40 remediation + 4 coverage) | T18_A02_PIT_CONTRACTS |
 | T18-A03-M1 | SEC raw evidence fetcher | PASS (44 unit + 6 mutation 6/6) | T18_A03_M1_SEC_FETCHER |
+| T18-A03-M1-FIX1 | Evidence-integrity remediation R5–R9 | PASS (66 unit + 9 mutation 9/9) | T18_A03_M1_SEC_FETCHER |

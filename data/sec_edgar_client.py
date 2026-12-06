@@ -54,14 +54,26 @@ log = get_logger("data.sec_edgar_client")
 #: so old manifests are never silently re-interpreted under new semantics.
 MANIFEST_SCHEMA_VERSION = "1"
 
-#: Descriptive User-Agent required by SEC fair-access policy. Overridable, but a
-#: blank UA is rejected (SEC requires an identifiable agent; a default anonymous
-#: one would be a silent policy violation).
-DEFAULT_USER_AGENT = "ValuationEngine-Audit/1.0 (research; contact@example.com)"
+#: Explicitly marked User-Agent for offline unit tests only. It carries no real
+#: contact address and MUST NOT be used for live network access; tests pass it
+#: deliberately so the production contact requirement stays enforced elsewhere.
+TEST_USER_AGENT = "ValuationEngine-Audit/1.0 (offline-test; no network)"
+
+#: Placeholder contact domains that are never a real contact address.
+_PLACEHOLDER_CONTACT_DOMAINS = ("example.com", "example.org", "example.net",
+                                "localhost", "test.local")
+#: A minimal sanity check for a contact address embedded in the UA.
+_CONTACT_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 
 #: SEC fair-access guidance: stay under 10 requests/second. 0.11s between
 #: requests keeps us safely below that. Configurable for tests.
 DEFAULT_MIN_INTERVAL_SECONDS = 0.11
+
+#: HTTP statuses worth retrying. 429 (rate limit) and the transient gateway
+#: statuses are retried with backoff. Every other non-200 is terminal, including
+#: 501 (Not Implemented) and 505 (HTTP Version Not Supported), which are
+#: classified as SERVER_ERROR but are not transient and must not be retried.
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 #: Endpoints (documented public SEC EDGAR APIs).
 _SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
@@ -110,6 +122,9 @@ class SecFetchStatus(str, Enum):
     NETWORK_ERROR = "NETWORK_ERROR"
     MALFORMED_JSON = "MALFORMED_JSON"
     EMPTY_BODY = "EMPTY_BODY"
+    #: The HTTP client could not be constructed (missing dependency, bad TLS
+    #: config, etc.). Distinct from TIMEOUT/NETWORK_ERROR, which are per-request.
+    CLIENT_INIT_ERROR = "CLIENT_INIT_ERROR"
 
     @property
     def ok(self) -> bool:
@@ -124,6 +139,12 @@ class SecFetchStatus(str, Enum):
     def is_acquisition_failure(self) -> bool:
         """True for any non-OK, non-missing outcome."""
         return not self.ok and not self.is_missing
+
+
+class EvidenceIntegrityError(Exception):
+    """Raised when evidence would be written whose bytes do not match the digest
+    the caller declared. Fail closed: nothing is written and no manifest entry is
+    appended."""
 
 
 @dataclass(frozen=True)
@@ -229,14 +250,27 @@ class SecRawEvidenceStore:
     def put(self, outcome: SecOutcome) -> EvidenceRecord:
         """Persist an outcome's bytes (write-once) and append a manifest record.
 
-        Never overwrites an existing payload. If the digest already exists, the
-        bytes on disk are left untouched (they are identical by definition of the
-        content address) and only the manifest grows.
+        The declared ``outcome.sha256`` is verified against the actual bytes
+        *before* anything is written or logged. A body without a digest, or a
+        digest that does not match the body, is rejected with
+        :class:`EvidenceIntegrityError` — no raw file is created and no manifest
+        entry is appended. Never overwrites an existing payload.
         """
         sha = outcome.sha256
         size = len(outcome.body) if outcome.body is not None else None
 
-        if outcome.body is not None and sha is not None:
+        if outcome.body is not None:
+            actual = hashlib.sha256(outcome.body).hexdigest()
+            if sha is None:
+                raise EvidenceIntegrityError(
+                    "evidence body has no declared sha256; refusing to store unverified bytes"
+                )
+            if actual != sha:
+                raise EvidenceIntegrityError(
+                    f"declared sha256 {sha} does not match body digest {actual}; "
+                    "refusing to store"
+                )
+
             path = self._raw_path(sha)
             if path.exists():
                 # Content-addressed: identical digest => identical bytes. Verify
@@ -333,12 +367,21 @@ class SecEdgarClient:
 
     The HTTP client, clock, sleep and User-Agent are injectable so unit tests
     never touch the network and are fully deterministic.
+
+    User-Agent policy: SEC requires an identifiable agent with a real contact.
+    For live network access you must supply ``user_agent`` (or set the
+    ``SEC_CONTACT_EMAIL`` environment variable, which is composed into a UA) that
+    contains a genuine, non-placeholder contact address. Missing or placeholder
+    contact fails closed at construction. Offline tests pass
+    :data:`TEST_USER_AGENT` together with ``allow_test_user_agent=True``.
     """
 
     def __init__(
         self,
         *,
-        user_agent: str = DEFAULT_USER_AGENT,
+        user_agent: Optional[str] = None,
+        contact_email: Optional[str] = None,
+        allow_test_user_agent: bool = False,
         client: Any = None,
         max_retries: int = 3,
         backoff_seconds: float = 1.5,
@@ -348,10 +391,7 @@ class SecEdgarClient:
         sleep_fn: Optional[Callable[[float], None]] = None,
         monotonic_fn: Optional[Callable[[], float]] = None,
     ) -> None:
-        ua = (user_agent or "").strip()
-        if not ua:
-            raise ValueError("a non-blank User-Agent is required by SEC fair-access policy")
-        self._ua = ua
+        self._ua = self._resolve_user_agent(user_agent, contact_email, allow_test_user_agent)
         self._client = client
         self._max_retries = max(1, int(max_retries))
         self._backoff = float(backoff_seconds)
@@ -361,6 +401,52 @@ class SecEdgarClient:
         self._sleep = sleep_fn or time.sleep
         self._monotonic = monotonic_fn or time.monotonic
         self._last_request_at: Optional[float] = None
+
+    # -- user-agent policy -----------------------------------------------
+    @staticmethod
+    def _resolve_user_agent(
+        user_agent: Optional[str],
+        contact_email: Optional[str],
+        allow_test_user_agent: bool,
+    ) -> str:
+        """Return a UA carrying a genuine contact, or fail closed.
+
+        Resolution order: explicit ``user_agent``; else compose one from
+        ``contact_email`` or ``SEC_CONTACT_EMAIL``. A UA is accepted only if it
+        contains a contact address whose domain is not a placeholder. The marked
+        test UA is accepted only when ``allow_test_user_agent`` is set.
+        """
+        if user_agent is not None and user_agent.strip() == TEST_USER_AGENT:
+            if not allow_test_user_agent:
+                raise ValueError(
+                    "TEST_USER_AGENT is for offline tests only; pass "
+                    "allow_test_user_agent=True or supply a real contact"
+                )
+            return TEST_USER_AGENT
+
+        ua = (user_agent or "").strip()
+        if not ua:
+            contact = (contact_email or os.environ.get("SEC_CONTACT_EMAIL") or "").strip()
+            if not contact:
+                raise ValueError(
+                    "a real contact is required by SEC fair-access policy: pass "
+                    "user_agent or contact_email (or set SEC_CONTACT_EMAIL)"
+                )
+            ua = f"ValuationEngine-Audit/1.0 (research; contact: {contact})"
+
+        m = _CONTACT_RE.search(ua)
+        if not m:
+            raise ValueError(
+                "User-Agent must contain a real contact address for SEC "
+                "fair-access; none found"
+            )
+        domain = m.group(1).lower()
+        if any(domain == d or domain.endswith("." + d) for d in _PLACEHOLDER_CONTACT_DOMAINS):
+            raise ValueError(
+                f"User-Agent contact domain {domain!r} is a placeholder; supply a "
+                "real contact address"
+            )
+        return ua
 
     # -- identifiers -----------------------------------------------------
     @staticmethod
@@ -427,16 +513,29 @@ class SecEdgarClient:
                 self._sleep(self._min_interval - elapsed)
         self._last_request_at = self._monotonic()
 
-    def _http_client(self) -> Any:
-        if self._client is not None:
-            return self._client, False
+    def _build_http_client(self) -> Any:
+        """Construct the default HTTP client. May raise; callers must contain it."""
         import httpx  # lazy: unit tests inject a client and never import httpx
 
-        return httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0)), True
+        return httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0))
 
     def _fetch(self, url: str, *, source_id: str) -> SecOutcome:
-        client, close = self._http_client()
+        # Client construction is inside the protected boundary: a failure here
+        # (missing dependency, bad TLS config, ...) becomes an explicit non-OK
+        # outcome, never an exception escaping to the caller.
         attempts = 0
+        close = False
+        try:
+            if self._client is not None:
+                client = self._client
+            else:
+                client, close = self._build_http_client(), True
+        except Exception as exc:
+            return self._finish(
+                SecFetchStatus.CLIENT_INIT_ERROR, url, source_id, None, None,
+                f"HTTP client init failed: {type(exc).__name__}: {exc}", attempts,
+            )
+
         try:
             for attempt in range(self._max_retries):
                 attempts = attempt + 1
@@ -460,14 +559,20 @@ class SecEdgarClient:
                 if code == 200:
                     return self._classify_success(url, source_id, body, attempts)
 
-                if code in (429, 500, 502, 503, 504):
-                    status = (SecFetchStatus.RATE_LIMITED if code == 429
-                              else SecFetchStatus.SERVER_ERROR)
-                    if attempt == self._max_retries - 1:
-                        return self._finish(status, url, source_id, code, body,
-                                            f"HTTP {code}", attempts)
-                    self._sleep(self._backoff * (2 ** attempt))
-                    continue
+                # All 5xx are SERVER_ERROR; only the transient subset retries.
+                if 500 <= code <= 599:
+                    if code in RETRYABLE_STATUSES and attempt < self._max_retries - 1:
+                        self._sleep(self._backoff * (2 ** attempt))
+                        continue
+                    return self._finish(SecFetchStatus.SERVER_ERROR, url, source_id,
+                                        code, body, f"HTTP {code}", attempts)
+
+                if code == 429:
+                    if attempt < self._max_retries - 1:
+                        self._sleep(self._backoff * (2 ** attempt))
+                        continue
+                    return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id,
+                                        code, body, "HTTP 429", attempts)
 
                 if code == 404:
                     return self._finish(SecFetchStatus.NOT_FOUND, url, source_id,

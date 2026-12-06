@@ -4,15 +4,15 @@
 
 **LAST VERIFIED STATE:** full suite `2962 passed, 25 skipped, 0 failed` (+1
 pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`);
-M1 mutation 6/6 killed. Remote tip `45ab7c1` (before this M1 commit).
+M1 mutation 9/9 killed. Remote tip `8f923b4` (T18-A03-M1; feature `91f09ee`, docs `8f923b4`).
 
 **TESTS COMPLETED:** Baseline, T01–T12, RES-01..05, T16 audit, T17 re-audit. All PASS.
 
 **KNOWN FAILURES:** none. KI-02/03/04/05/06 fixed (KI-05's AMD 20261123 data gap
 remains but the vintage-leak defect is fixed and handled explicitly).
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (M1 commit on top of
-`45ab7c1`); remote verified. No PR opened, `main` untouched at `730702d`.
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`; remote verified at
+`8f923b4`. No PR opened, `main` untouched at `730702d`.
 
 **NEXT ACTION:** review the T18-A03-M1 SEC raw evidence fetcher
 (`docs/audit/T18_A03_M1_SEC_FETCHER.md`). On approval, begin T18-A03-M2

@@ -35,7 +35,8 @@ production code may not be its own oracle.
 | T18-A02 | PIT observation/snapshot dataclasses + reason codes (no I/O) | DONE | data/pit_contracts.py; awaiting review |
 | T18-A02-R1 | Review remediation: R1 restatement fail-closed, R2 WACC/FX vintage eligibility, R3 identity malformed input, docs count | DONE | 43 base + 12 mutation (12/12) + 29 remediation + 4 coverage; reviewed |
 | T18-A02-R1-FIX1 | restatement_status runtime-type fail-closed (None/str/object rejected) | DONE | +RESTATEMENT_STATUS_INVALID (19 codes); 43 base + 13 mutation (13/13) + 40 remediation + 4 coverage; awaiting review |
-| T18-A03-M1 | SEC raw evidence fetcher (read-only, fail-closed, write-once) | DONE | 44 unit + 6 mutation (6/6); awaiting review |
+| T18-A03-M1 | SEC raw evidence fetcher (read-only, fail-closed, write-once) | DONE | 44 unit + 6 mutation (6/6); reviewed |
+| T18-A03-M1-FIX1 | Evidence-integrity remediation R5–R9 | DONE | 66 unit + 9 mutation (9/9); awaiting review |
 | T18-A03-M2..M5 | Filing-dated extraction, concept resolver, PIT cutoff, adversarial | TODO | M2 blocked on M1 review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |

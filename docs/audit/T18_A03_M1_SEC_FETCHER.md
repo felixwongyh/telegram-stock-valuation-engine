@@ -42,12 +42,21 @@ dots, spaces and traversal.
 
 ## 3. Fair access
 
-- Descriptive `User-Agent` is **required**; a blank UA raises at construction
-  (SEC policy requires an identifiable agent).
+- **Real contact required (fail-closed).** SEC requires an identifiable agent
+  with a genuine contact address. Supply `user_agent` (must contain a non-
+  placeholder email) or `contact_email`, or set the `SEC_CONTACT_EMAIL`
+  environment variable (composed into the UA). Missing contact, a UA with no
+  email, or a placeholder domain (`example.com/.org/.net`, `localhost`,
+  `test.local`) raises at construction.
+- Offline tests pass the explicitly marked `TEST_USER_AGENT` together with
+  `allow_test_user_agent=True`; without the flag it is rejected, so the
+  production contact requirement cannot be bypassed by accident.
 - Minimum interval between requests defaults to **0.11 s** (~9 req/s, below SEC's
   10 req/s guidance). Configurable.
-- `429` and `5xx` are retried with exponential backoff; `403`/`404` are terminal
-  (no retry). Retry exhaustion preserves the last error body.
+- Retry policy is explicit: `RETRYABLE_STATUSES = {429, 500, 502, 503, 504}` are
+  retried with exponential backoff. Every other status is terminal, including
+  `501`/`505` (non-transient 5xx). `403`/`404` are terminal. Retry exhaustion
+  preserves the last response body.
 
 ## 4. Status vocabulary
 
@@ -58,12 +67,13 @@ dots, spaces and traversal.
 | `INVALID_REQUEST` | bad CIK/taxonomy/tag, never sent | failure |
 | `FORBIDDEN` | 403 | failure |
 | `RATE_LIMITED` | 429 (after retries) | failure |
-| `SERVER_ERROR` | 500/502/503/504 (after retries) | failure |
+| `SERVER_ERROR` | any 500–599 (retryable subset retried; 501/505 terminal) | failure |
 | `HTTP_ERROR` | any other non-200 | failure |
 | `TIMEOUT` | read/connect timeout | failure |
 | `NETWORK_ERROR` | connection/TLS/etc. | failure |
 | `MALFORMED_JSON` | 200 but body is not JSON | failure |
 | `EMPTY_BODY` | 200 but zero bytes | failure |
+| `CLIENT_INIT_ERROR` | HTTP client could not be constructed | failure |
 
 ## 5. Storage layout
 
@@ -90,14 +100,19 @@ M4).
 
 ## 7. Tests
 
-- `tests/audit/test_t18_a03_m1_sec_fetcher.py` — **44 tests**: success path, UA
-  enforcement, every failure mode distinct + non-OK, retry/backoff, terminal
-  statuses, input validation, URL construction, write-once storage, append-only
-  manifest, divergence detection, corruption detection, determinism.
-- `tests/audit/test_t18_a03_m1_sec_fetcher_mutations.py` — **6 mutation tests**,
+- `tests/audit/test_t18_a03_m1_sec_fetcher.py` — **66 tests**: success path, UA
+  contact policy (missing/placeholder/no-email/test-UA-opt-in), every failure
+  mode distinct + non-OK, retry/backoff, terminal statuses, 5xx classification
+  (500–599, 501/505 non-retried), client-init containment, digest verification
+  before write (accept/reject/no-file/no-manifest), input validation, URL
+  construction, write-once storage, append-only manifest, divergence detection,
+  corruption detection, determinism.
+- `tests/audit/test_t18_a03_m1_sec_fetcher_mutations.py` — **9 mutation tests**,
   each disabling one guard and asserting the defect becomes observable
   (empty-body, malformed-JSON, 404-not-success, write-once, divergence, CIK
-  validation). Verified load-bearing by temporarily deleting each guard.
+  validation, digest verification, client-init boundary, 5xx classification).
+  Every mutation verified load-bearing by temporarily deleting the guard and
+  observing the corresponding test fail, then restoring.
 
 All tests are offline: a fake HTTP client is injected; the clock and sleep are
 stubbed. No test depends on live SEC availability.
@@ -118,3 +133,18 @@ stubbed. No test depends on live SEC availability.
 | M1-R2 | No live-SEC probe yet; fixtures are synthetic | M2/M5 (read-only, labelled) |
 | M1-R3 | Companyfacts payload can be very large; streaming not implemented | M2 (if needed) |
 | M1-R4 | Amended-filing separation is a data-shape concern | M2 |
+
+## 10. FIX1 remediation (independent-review findings R5–R9)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| M1-R5 | HIGH | SHA-256 not verified against response bytes before first write | `SecRawEvidenceStore.put()` recomputes SHA-256 from `outcome.body` and rejects a missing or mismatched digest (`EvidenceIntegrityError`) **before** creating any raw file or appending a manifest entry. Write-once behaviour unchanged for valid input. |
+| M1-R6 | HIGH | Default UA contained placeholder `contact@example.com` | Placeholder UA removed. A real contact is now required: pass `user_agent`/`contact_email` or set `SEC_CONTACT_EMAIL`. Missing/placeholder/no-email fails closed at construction. Offline tests use the marked `TEST_USER_AGENT` with `allow_test_user_agent=True`. |
+| M1-R7 | MEDIUM | HTTP client init outside exception handling | Client construction moved inside the protected boundary; failure returns `CLIENT_INIT_ERROR` (non-OK) instead of raising. `TIMEOUT`/`NETWORK_ERROR` distinctions preserved. |
+| M1-R8 | MEDIUM | Incomplete 5xx classification | All `500–599` classify as `SERVER_ERROR`. Explicit `RETRYABLE_STATUSES = {429, 500, 502, 503, 504}`; `501`/`505` are terminal `SERVER_ERROR`. Final body preserved. |
+| M1-R9 | MEDIUM | Recovery doc SHA inconsistency | `CURRENT_STATE.md`/`NEXT_ACTION.md` corrected to the actual remote tip `8f923b4` (feature `91f09ee`, docs `8f923b4`); all checkpoint docs agree. |
+
+New tests: R5 digest verification (5), R6 UA policy (4), R7 init containment (2),
+R8 5xx (10 incl. parametrised 500/501/502/503/504/505/599). New mutations M7–M9
+(digest verification, client-init boundary, 5xx classification), each verified
+load-bearing. M1 totals: **66 unit + 9 mutation (9/9 killed)**.

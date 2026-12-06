@@ -18,8 +18,12 @@ import hashlib
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import pytest
+
 import data.sec_edgar_client as sec
 from data.sec_edgar_client import (
+    TEST_USER_AGENT,
+    EvidenceIntegrityError,
     SecEdgarClient,
     SecFetchStatus,
     SecOutcome,
@@ -52,6 +56,8 @@ class FakeClient:
 
 def _client(resp):
     return SecEdgarClient(
+        user_agent=TEST_USER_AGENT,
+        allow_test_user_agent=True,
         client=FakeClient(resp),
         now_fn=lambda: FIXED_NOW,
         sleep_fn=lambda _: None,
@@ -181,3 +187,66 @@ def test_m6_cik_validation_guard_is_load_bearing():
         out = client.fetch_companyfacts("abc")
     assert out.status is not SecFetchStatus.INVALID_REQUEST
     assert client._client.calls, "CIK guard is dead — invalid CIK never reached network check"
+
+
+# --------------------------------------------------------------- mutation 7 (R5)
+def test_m7_digest_verification_is_load_bearing(tmp_path):
+    """Disable the declared-vs-actual digest check in put(): a mismatched digest
+    is then written. Proves the check is what rejects invalid evidence."""
+    store = SecRawEvidenceStore(tmp_path)
+
+    def _out(body, declared):
+        return SecOutcome(
+            status=SecFetchStatus.OK, url="u", source_id="s", retrieved_at=FIXED_NOW,
+            http_status=200, body=body, sha256=declared,
+        )
+
+    bad = _out(b'{"a": 1}', "0" * 64)
+    with pytest.raises(EvidenceIntegrityError):
+        store.put(bad)
+
+    # Neuter the check by making the module's sha256 recompute return the declared
+    # digest regardless of the bytes.
+    class _AlwaysMatch:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def hexdigest(self):
+            return "0" * 64
+
+    with patch.object(sec.hashlib, "sha256", _AlwaysMatch):
+        rec = store.put(bad)
+    assert rec.sha256 == "0" * 64
+    assert (store.root / "raw" / ("0" * 64 + ".bin")).exists(), (
+        "digest-verification guard is dead — mismatched evidence was written")
+
+
+# --------------------------------------------------------------- mutation 8 (R7)
+def test_m8_client_init_boundary_is_load_bearing():
+    """Move client creation back outside the try (simulate by patching
+    _build_http_client to raise and calling _fetch through a client that does NOT
+    inject a client): without the boundary the exception would escape."""
+    def boom(self):
+        raise RuntimeError("cannot build client")
+
+    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+                            min_interval_seconds=0.0)
+    with patch.object(SecEdgarClient, "_build_http_client", boom):
+        out = client.fetch_companyfacts("789019")  # must not raise
+    assert out.status is SecFetchStatus.CLIENT_INIT_ERROR, (
+        "init boundary is dead — exception escaped or was misclassified")
+
+
+# --------------------------------------------------------------- mutation 9 (R8)
+def test_m9_5xx_classification_is_load_bearing():
+    """501 is a 5xx but not in the retryable set. It must be SERVER_ERROR and not
+    retried. Disabling the 500<=code<=599 branch would classify it HTTP_ERROR."""
+    client = _client(_Resp(501, b"no"))
+    assert client.fetch_companyfacts("789019").status is SecFetchStatus.SERVER_ERROR
+
+    # With an empty retryable set the retry branch cannot apply; the 5xx branch
+    # must still classify 501 as SERVER_ERROR.
+    with patch.object(sec, "RETRYABLE_STATUSES", frozenset()):
+        out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR, (
+        "5xx classification guard is dead — 501 not classified SERVER_ERROR")
