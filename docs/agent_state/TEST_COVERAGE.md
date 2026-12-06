@@ -8,7 +8,7 @@ actually run and produced a report under `reports/stress_tests/`.
 | Baseline | Existing repo suite on clean cache | PASS (2479p/25s/0f) | RECOVERY_LOG |
 | T01 | Mathematical correctness (independent) | PASS (19) | T01_REPORT |
 | T02 | Reverse-valuation correctness | PASS (25) | T02_REPORT |
-| T03 | Financial data quality | NOT_TESTED | — |
+| T03 | Financial data quality | PASS (49 tickers, 0 false-SOLVED) | T03_REPORT |
 | T04 | Cross-industry | NOT_TESTED | — |
 | T05 | Market regimes | NOT_TESTED | — |
 | T06 | Extreme cases | NOT_TESTED | — |
