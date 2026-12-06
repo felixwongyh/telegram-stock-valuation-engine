@@ -9,8 +9,8 @@ Severity is about *valuation trustworthiness*, not code aesthetics.
 | KI-02 | HIGH | report status | band-verdict compared against a short string the solver never stores, so out-of-band solves reported as plain SOLVED | **FIXED** (T08) |
 | KI-03 | MEDIUM | WACC | clamp applied but `wacc_raw`/`wacc_clamped` never reached the report; band edge presented as model output | **FIXED** (T05) |
 | KI-04 | MEDIUM | evidence | `DATA_QUALITY_WARNING` shipped as a bare label; reason + inputs never left the model | **FIXED** (T07) |
-| KI-05 | LOW | coverage | registry lists 50 names but frozen snapshot holds 49; AMD has no cache file | OPEN (data gap) |
-| KI-06 | LOW | test infra | `benchmark/run_benchmark.py` hardcodes `/workspace/telegram-stock-valuation-engine`, a separate checkout at an old commit | OPEN |
+| KI-05 | LOW | coverage | vintage glob took the union of every cache vintage, so a later run leaked into a pinned run; AMD also absent from the 20261123 snapshot | **FIXED** (a84a9ea: glob scoped to `*_<snapshot>.json`); AMD 20261123 data gap remains, now handled explicitly |
+| KI-06 | LOW | test infra | `benchmark/run_benchmark.py` hardcoded `/workspace/telegram-stock-valuation-engine`, a separate checkout at an old commit | **FIXED** (a84a9ea: `REPO_ROOT` from `__file__`, honours `UVE_RESULTS_DIR`) |
 
 _(New issues appended as discovered. Each entry must cite a reproducible probe
 and a report under `reports/stress_tests/`.)_
@@ -95,7 +95,7 @@ all four names; T10 G13 zeroes the wiring and is killed.
 
 ---
 
-## KI-05 — LOW — registry/snapshot mismatch on AMD (OPEN, data gap)
+## KI-05 — LOW — vintage glob leak + AMD snapshot gap (FIXED, a84a9ea)
 
 **Found by:** T04, T11, T12.
 `benchmark/registry.py` lists 50 tickers; `.cache/yahoo_finance/` holds 49.
@@ -105,7 +105,7 @@ live data into a frozen snapshot. Not a code defect — the guard works — but 
 report covers 49/50 names and any audit that assumes 50 will see a hole.
 Suites exclude AMD explicitly via `NO_SNAPSHOT` so the exclusion is visible.
 
-## KI-06 — LOW — benchmark runner hardcodes a stale sibling checkout (OPEN)
+## KI-06 — LOW — benchmark runner hardcoded a stale sibling checkout (FIXED, a84a9ea)
 
 **Found by:** T11.
 `benchmark/run_benchmark.py` sets

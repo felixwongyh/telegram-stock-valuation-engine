@@ -19,3 +19,15 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 13 | 2026-12-03 | (this) | verified | RES-01..05 resilience; G17 initially SURVIVED (test weakness) then fixed; 17/17 killed |
 | 14 | 2026-12-03 | (this) | verified | T11 regression; distribution 17/10/9/9/4 recorded; 2662 passed |
 | 15 | 2026-12-03 | (this) | verified | RES + FINAL_SUMMARY; all 13 suites PASS; 2662 passed; 17/17 mutants |
+| 16 | 2026-12-06 10:46 | ea917d5 | verified | T16 phase 1 frozen baseline |
+| 17 | 2026-12-06 10:52 | 78fa76c | verified | T16 phase 2 KI verification |
+| 18 | 2026-12-06 10:55 | 87488c9 | verified | T16 phase 3 adversarial SOLVED audit |
+| 19 | 2026-12-06 11:02 | ac9aad8 | verified | T16 phase 4 independent mutation audit |
+| 20 | 2026-12-06 11:04 | 92a7750 | verified | T16 phase 5 historical backtest claim |
+| 21 | 2026-12-06 11:05 | 76f079c | verified | T16 phase 6 recovery and persistence |
+| 22 | 2026-12-06 11:07 | 7c9fe75 | verified | T16 phases 7-8 final risk register + release decision |
+| 23 | 2026-12-06 11:56 | eeb5fbc | verified | T17 phase 0 safe start + task manifest |
+| 24 | 2026-12-06 12:09 | 8a8d5f3 | verified | T16-01 fail-closed _final_status allowlist |
+| 25 | 2026-12-06 12:19 | 72a25d2 | verified | T16-03 currency consistency guard; map Approximate fail-closed |
+| 26 | 2026-12-06 12:35 | a84a9ea | verified | T16-05 clause 10; KI-05 snapshot-scoped universe; KI-06 runner path |
+| 27 | 2026-12-06 12:56 | 316006e | verified | T17 re-audit: clause-4, convergence, residual, routed-out fail-opens; 2810 passed |

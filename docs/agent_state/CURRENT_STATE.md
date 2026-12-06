@@ -1,10 +1,10 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-03 (Session 1, bootstrap)
+**Last updated:** 2026-12-06 (Session 3, T17 re-audit)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**Last successful push SHA:** `f2286dd`+ (branch pushed through the T11 commit)
+**Last successful push SHA:** `316006eb3d911d7b6169d6173b44efd3d6391423` (verified remote tip)
 
 ---
 
@@ -57,3 +57,21 @@ Not done, and recorded as such: a genuine **historical backtest** (T09's origina
 scope). The frozen snapshot contains one point in time per ticker, so there is no
 price history to backtest against. T09 instead gates SOLVED-eligibility, which is
 what the available data supports.
+
+---
+
+## Session 3 close (2026-12-06) — T17 fail-closed remediation + re-audit
+
+T16 concluded PARTIALLY VERIFIED / DO NOT MERGE. T17 fixed the confirmed
+defects, then re-audited independently and found four more fail-open paths to
+SOLVED (eligibility clause 4 hardcoded True; `converged is not False`; an
+unrecorded residual skipping the finiteness test; a routed-out record carrying a
+solver status). All four are closed; a routing-level invariant now catches the
+A5 bypass directly.
+
+- Full suite: **2810 passed, 25 skipped, 0 failed**.
+- Mutation audit: **157 passed, all mutants killed**.
+- Golden: 6 registry-forbidden names (AMT, CB, PLD, BRK-B, O, VICI) corrected
+  from solved-shaped to `MODEL_NOT_APPLICABLE`.
+- Pushed tip `316006e` (fast-forward from `a84a9ea`); `main` untouched at
+  `730702d`. No PR, no force, no reset.

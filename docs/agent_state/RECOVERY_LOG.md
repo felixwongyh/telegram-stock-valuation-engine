@@ -56,3 +56,55 @@ Skip reasons (all legitimate):
 A green suite is only meaningful on a clean `.cache/`. Any prior session that
 fetched live data leaves snapshots that change provenance/freeze tests. Always
 verify `.cache/yahoo_finance/` count against the manifest before trusting a run.
+
+---
+
+## 2026-12-06 — Sessions 2–3: T16 audit + T17 remediation
+
+**Scope.** Independent audit of the SOLVED gate (T16), then fail-closed
+remediation and a second independent re-audit (T17).
+
+**T16 verdict.** PARTIALLY VERIFIED — DO NOT MERGE. Found the report's
+`_final_status` default-allowing SOLVED (T16-01), currency mismatch checked on
+the income statement only (T16-03), and eligibility clause 10 accepting any
+non-None verdict (T16-05).
+
+**T17 re-audit found four more fail-open paths to SOLVED:**
+
+1. Eligibility clause 4 (`model_applicable`) was a hardcoded `True` at the only
+   production call site. A REIT or insurer reaching `calculate()` by any route
+   other than the router reported SOLVED. Clause 4 now calls
+   `applicability_check()`; a failure returns `MODEL_INELIGIBLE`.
+2. Convergence was tested `is not False`, so `0` and the string `"false"`
+   passed. Report and eligibility clause 6 now require a recorded `True`.
+3. An unrecorded residual skipped the finiteness test and reported SOLVED. A
+   missing/`None`/string residual now fails closed.
+4. A record both routed out and carrying a solver status reported the solve.
+   Routing now wins.
+
+**Golden correction.** Six registry-forbidden names (AMT, CB, PLD, BRK-B, O,
+VICI) were enshrined as solved in `tests/stress/t03_status_golden.json`; they
+are now `MODEL_NOT_APPLICABLE` with per-entry justification. The t05 WACC-clamp
+test moved from O (a REIT) to DUK (an applicable utility that really clamps).
+
+**Mutation coverage.** The A5-routing-bypass mutant survived after the clause-4
+fix because clause 4 masked it. A routing-level invariant in
+`tests/audit/test_t16_adversarial_solved.py` now catches the bypass by
+mechanism, not symptom. Mutation audit: 157 passed, all mutants killed.
+
+**Verification at the pushed tip.**
+
+```
+2810 passed, 25 skipped, 0 failed in 87.30s
+```
+
+**Pushed tip (remote verified by `git ls-remote`).**
+
+```
+branch : agent/reverse-dcf-stress-test
+local  : 316006eb3d911d7b6169d6173b44efd3d6391423
+remote : 316006eb3d911d7b6169d6173b44efd3d6391423
+main   : 730702d772c56c3ec1150dce4a79f58e9afcb76d (untouched)
+```
+
+Push was a fast-forward (`a84a9ea..316006e`). No force, no reset, no PR.

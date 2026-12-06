@@ -1,21 +1,21 @@
 # NEXT ACTION
 
-**CURRENT TASK:** none — protocol complete.
+**CURRENT TASK:** none — T17 re-audit accepted; awaiting merge authorization.
 
-**LAST VERIFIED STATE:** full suite `2662 passed, 25 skipped, 0 failed`;
-stress suites 182 tests; mutation 17/17 killed.
+**LAST VERIFIED STATE:** full suite `2810 passed, 25 skipped, 0 failed`;
+mutation audit 157 passed, all mutants killed. Remote tip `316006e`.
 
-**TESTS COMPLETED:** Baseline, T01–T12, RES-01..05. All PASS.
+**TESTS COMPLETED:** Baseline, T01–T12, RES-01..05, T16 audit, T17 re-audit. All PASS.
 
-**KNOWN FAILURES:** none. KI-02/03/04 fixed. KI-05 (AMD snapshot gap) and
-KI-06 (`run_benchmark.py` hardcoded path) open, both low, neither affects
-valuation correctness.
+**KNOWN FAILURES:** none. KI-02/03/04/05/06 fixed (KI-05's AMD 20261123 data gap
+remains but the vintage-leak defect is fixed and handled explicitly).
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`.
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` at `316006e`;
+remote verified. No PR opened, `main` untouched — merge awaits authorization.
 
-**NEXT ACTION (if the protocol is re-run):** resolve KI-05 by adding an
-`AMD_20261123.json` snapshot or dropping AMD from the registry, and fix KI-06 by
-deriving `run_benchmark.py` paths from `__file__`.
+**NEXT ACTION:** await authorization to open a PR / merge. Optionally close the
+residual KI-05 data gap by adding `AMD_20261123.json` or dropping AMD from the
+registry.
 
 **ACCEPTANCE CRITERIA MET:** every suite has a report under
 `reports/stress_tests/`; every mutated guard is caught by a test; false-SOLVED
