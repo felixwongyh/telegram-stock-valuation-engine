@@ -18,10 +18,14 @@ branch tip). Historical: FIX4 completion — FIX4 commit
 `b31b6ae143ae90a66f890afc18a92ea657e549d5`, remote HEAD immediately after FIX4 =
 same SHA (**not** the current tip); FIX5 completion — FIX5 commit
 `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`, remote HEAD immediately after FIX5 =
-same SHA (**not** the current tip). Current: FIX6 commit
-`20fbc116a9e55427446e0d630a0d2cbd3eedbe90` = **current authoritative remote
-branch HEAD** `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`. No PR opened, `main`
-untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+same SHA (**not** the current tip); FIX6 completion — FIX6 commit
+`20fbc116a9e55427446e0d630a0d2cbd3eedbe90`, remote HEAD immediately after FIX6 =
+same SHA. **Current: FIX6 commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` =
+current authoritative remote branch HEAD** (FIX5 `d9f25ec` is no longer current).
+FIX7 record (documentation-only): FIX7 commit
+`8c2e7d06dac08c19014c00c234ed534306f6fea2`; actual branch tip =
+`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified after
+push). No PR opened, `main` untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 **NEXT ACTION:** review the T18-A03-M1 SEC raw evidence fetcher
 (`docs/audit/T18_A03_M1_SEC_FETCHER.md`). On approval, begin T18-A03-M2

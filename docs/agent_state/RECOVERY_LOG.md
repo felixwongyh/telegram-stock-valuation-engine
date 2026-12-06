@@ -402,6 +402,7 @@ Exact SHA record (FIX5, recorded verbatim — do not rely on a command):
 - FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical; remote HEAD immediately after FIX4 = same SHA, **not** the current tip)
 - FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (historical; remote HEAD immediately after FIX5 = same SHA, **not** the current tip)
 - FIX6 commit = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` (current authoritative remote branch HEAD = same SHA)
+- FIX7 commit = `8c2e7d06dac08c19014c00c234ed534306f6fea2` (this documentation commit; actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 
 Recorded 404 behaviour (original vs mutant, complete):
@@ -457,9 +458,14 @@ results not rewritten.
   - **Historical — FIX5 completion:** FIX5 commit
     `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; remote HEAD immediately after FIX5 =
     same SHA (**not** the current tip).
-  - **Current — FIX6 completion:** FIX6 commit
-    `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; **current authoritative remote
-    branch HEAD = same SHA**.
+  - **Historical — FIX6 completion (as recorded at FIX7 time):** FIX6 commit
+    `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` — at FIX7 this was the **current
+    authoritative remote branch HEAD** (the state FIX7 corrects the docs to).
+  - **FIX7 record:** FIX7 commit
+    `8c2e7d06dac08c19014c00c234ed534306f6fea2`; this documentation commit cannot
+    embed its own SHA, so the actual branch tip =
+    `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified
+    after push).
   - FIX3 remains a code/test commit only (`ccc0e1e…`), not a branch tip. Main
     remains `730702d772c56c3ec1150dce4a79f58e9afcb76d` (untouched).
 - This is a documentation/chronology fix only — **not** a code or test fix.

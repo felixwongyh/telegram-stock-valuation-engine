@@ -9,7 +9,8 @@
 Chronology (historical vs current):
 - **Historical — FIX4 completion:** FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote branch HEAD immediately after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (**not** the current tip).
 - **Historical — FIX5 completion:** FIX5 documentation commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; remote branch HEAD immediately after FIX5 = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (**not** the current tip).
-- **Current — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; **current authoritative remote branch HEAD = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`**.
+- **Current — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; **current authoritative remote branch HEAD = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`** (the last substantive branch state — FIX5 `d9f25ec` is no longer current; FIX7 below is a documentation-only commit on top of it).
+- **FIX7 record (documentation-only, this change):** FIX7 commit `8c2e7d06dac08c19014c00c234ed534306f6fea2`; because a documentation commit cannot embed its own SHA, the **literal branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`** (verified after push).
 
 Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 

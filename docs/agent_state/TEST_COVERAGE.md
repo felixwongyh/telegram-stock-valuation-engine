@@ -38,4 +38,5 @@ actually run and produced a report under `reports/stress_tests/`.
 - FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical; remote HEAD immediately after FIX4 = same SHA, **not** the current tip)
 - FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (historical; remote HEAD immediately after FIX5 = same SHA, **not** the current tip)
 - FIX6 commit = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` (current authoritative remote branch HEAD = same SHA)
+- FIX7 commit = `8c2e7d06dac08c19014c00c234ed534306f6fea2` (this documentation commit; actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
