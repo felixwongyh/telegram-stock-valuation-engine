@@ -19,6 +19,8 @@ import copy
 import logging
 import math
 
+from config import GrowthBandVerdict
+
 import pytest
 
 from classification.classifier import BusinessClassifier
@@ -150,7 +152,9 @@ def test_extreme_growth_is_flagged_not_hidden(base) -> None:
     cagr = _cagr(r)
     assert bd["solver_meta"]["relative_residual"] <= 1e-4
     if not (lo <= cagr <= hi):
-        assert bd["growth_band_verdict"] != "SOLVED_WITHIN_BAND", (
+        # The real enum value; "SOLVED_WITHIN_BAND" never exists, so asserting
+        # "!=" against it was vacuously true.
+        assert bd["growth_band_verdict"] != GrowthBandVerdict.WITHIN_BASE_BAND.value, (
             f"implausible CAGR {cagr:.2%} outside [{lo:.0%}, {hi:.0%}] "
             f"reported as within band"
         )

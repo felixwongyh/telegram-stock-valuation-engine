@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 import pytest
 
+from config import GrowthBandVerdict
+
 from classification.classifier import BusinessClassifier
 from config import SolverStatus
 from data.normalizer import FinancialNormalizer
@@ -140,7 +142,7 @@ def test_mutation_out_of_band_growth_is_labelled(base) -> None:
     lo, hi = bd["economic_plausibility_band"]
     cagr = bd["implied_revenue_cagr"]
     if cagr < lo or cagr > hi:
-        assert bd["growth_band_verdict"] != "SOLVED_WITHIN_BAND"
+        assert bd["growth_band_verdict"] != GrowthBandVerdict.WITHIN_BASE_BAND.value
         assert bd["growth_band_verdict"] is not None
 
 

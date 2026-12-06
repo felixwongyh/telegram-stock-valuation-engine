@@ -180,11 +180,35 @@ def test_ki05_amd_missing_from_cache_but_present_in_registry():
     )
 
 
+def test_ki05_stress_universe_is_scoped_to_the_pinned_snapshot():
+    """The T17 fix for KI-05: the stress universe is built from
+    ``*_<snapshot>.json``, so a later live vintage (the 20261206 set that carries
+    AMD) cannot leak into a pinned-20261123 run."""
+    src = (Path(__file__).resolve().parents[2]
+           / "tests/stress/test_t03_data_integrity.py").read_text()
+    assert 'CACHE.glob(f"*_{snapshot}.json")' in src
+    assert 'CACHE.glob("*_*.json")' not in src
+
+
 # ------------------------------------------------------ KI-06: runner
 
-@pytest.mark.xfail(strict=True, reason="KI-06 open: runner still hardcodes the path")
 def test_ki06_runner_does_not_hardcode_a_sibling_checkout():
     src = (Path(__file__).resolve().parents[2] / "benchmark/run_benchmark.py").read_text()
     assert "/workspace/telegram-stock-valuation-engine" not in src, (
         "run_benchmark.py still hardcodes a stale sibling checkout"
     )
+
+
+def test_ki06_runner_resolves_its_own_checkout():
+    """A hardcoded path made the runner import a *different* tree. The resolved
+    root must be this repository, so what runs is what was reviewed."""
+    src = (Path(__file__).resolve().parents[2] / "benchmark/run_benchmark.py").read_text()
+    assert "REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))" in src
+    assert "sys.path.insert(0, REPO_ROOT)" in src
+
+
+def test_ki06_results_dir_is_overridable():
+    """CI may stage the repo elsewhere; the output location must follow the
+    environment rather than a baked-in path."""
+    src = (Path(__file__).resolve().parents[2] / "benchmark/run_benchmark.py").read_text()
+    assert 'os.environ.get(' in src and "UVE_RESULTS_DIR" in src

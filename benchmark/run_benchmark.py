@@ -9,12 +9,20 @@ import time
 
 logging.disable(logging.INFO)
 
-sys.path.insert(0, "/workspace/telegram-stock-valuation-engine")
+# Resolve the repository from this file, never from a hardcoded checkout path.
+# A hardcoded path silently imported and wrote into a *different* checkout, so
+# the benchmark could run stale code and report into a tree nobody was reading
+# (KI-06). An explicit override stays available for CI that stages the repo
+# elsewhere.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
 
 from benchmark.collector import TickerFacts, collect  # noqa: E402
 from benchmark.registry import tickers  # noqa: E402
 
-RESULTS_DIR = "/workspace/telegram-stock-valuation-engine/benchmark/results"
+RESULTS_DIR = os.environ.get(
+    "UVE_RESULTS_DIR", os.path.join(REPO_ROOT, "benchmark", "results")
+)
 OUT = os.path.join(RESULTS_DIR, "raw_facts.json")
 
 

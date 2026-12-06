@@ -36,9 +36,21 @@ pytestmark = pytest.mark.skipif(
 
 
 def _tickers() -> list[str]:
+    """Tickers from the *pinned* snapshot only.
+
+    A bare ``*_*.json`` glob mixes vintages: once a later run leaves e.g.
+    ``AMD_20261206.json`` in the directory, a pinned-20261123 run would pick AMD
+    up and then fail the frozen-read for it (AMD has no 20261123 file). Worse, a
+    ticker present in both vintages would be silently read at the wrong date.
+    Scoping the glob to the snapshot id keeps the universe equal to what the
+    frozen run can actually load (KI-05).
+    """
+    from data.providers import resolve_snapshot_id
+
+    snapshot = resolve_snapshot_id()
     out = []
-    for f in sorted(CACHE.glob("*_*.json")):
-        name = f.name.split("_")[0]
+    for f in sorted(CACHE.glob(f"*_{snapshot}.json")):
+        name = f.name.rsplit("_", 1)[0]
         if not name.startswith("^"):  # ^TNX is the risk-free rate, not a company
             out.append(name)
     return out

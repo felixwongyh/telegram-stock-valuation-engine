@@ -28,6 +28,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from config import GrowthBandVerdict
+
 
 @dataclass
 class EligibilityResult:
@@ -50,6 +52,29 @@ class EligibilityResult:
 
 def _finite(x: Any) -> bool:
     return isinstance(x, (int, float)) and math.isfinite(x)
+
+
+#: The growth-band verdicts that can only be produced when a root was actually
+#: found and its growth graded. ``NO_ROOT_IN_EXPANDED_RANGE`` (no root at all)
+#: and ``NEGATIVE_BASE_FCF_NO_VALID_ROOT`` (premise fails) are deliberately
+#: excluded: they mean *no* root exists, so a record carrying them cannot be the
+#: record of a solve.
+_SOLVING_VERDICTS = frozenset({
+    GrowthBandVerdict.WITHIN_BASE_BAND.value,
+    GrowthBandVerdict.OUTSIDE_BASE_BAND.value,
+    GrowthBandVerdict.EXTREME_GROWTH.value,
+    GrowthBandVerdict.DATA_QUALITY_WARNING.value,
+})
+
+
+def _is_solving_verdict(verdict: Any) -> bool:
+    """True only for a verdict that implies a root was found.
+
+    Clause 10 previously accepted *any* non-None verdict (T16-05), so a record
+    whose verdict said "no root in range" could still pass the "root recorded"
+    clause. Membership in the solving set is the honest test.
+    """
+    return isinstance(verdict, str) and verdict in _SOLVING_VERDICTS
 
 
 def check_solved_eligibility(
@@ -97,7 +122,7 @@ def check_solved_eligibility(
         _finite(target_ev) and _finite(implied_revenue_cagr) and _finite(value_per_share)
     )
     checks["band_and_root_recorded"] = (
-        growth_band_verdict is not None
+        _is_solving_verdict(growth_band_verdict)
         and bool(meta.get("search_bounds"))
         and meta.get("solver_method") is not None
     )
