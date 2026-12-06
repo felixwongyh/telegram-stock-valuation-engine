@@ -309,8 +309,10 @@ Independent-review findings on M1, all fixed without touching M2+:
   distinctions preserved.
 - **R8 (MEDIUM)** — all 500–599 classify `SERVER_ERROR`; explicit
   `RETRYABLE_STATUSES={429,500,502,503,504}`; 501/505 terminal; final body kept.
-- **R9 (MEDIUM)** — `CURRENT_STATE.md`/`NEXT_ACTION.md` corrected to actual remote
-  tip `8f923b4` (feature `91f09ee`, docs `8f923b4`); checkpoint docs agree.
+- **R9 (MEDIUM)** — recovery docs corrected and made consistent. Exact SHAs:
+  M1 feature `91f09ee`, M1 docs `8f923b4`, FIX1 feature+docs `b8e704d`, FIX1
+  docs-only tip record `1a6995d`. `CURRENT_STATE.md`/`NEXT_ACTION.md` no longer
+  claim a stale SHA; all checkpoint docs reference the same set.
 
 Tests: M1 now 66 unit + 9 mutation (9/9). Each new mutation (M7 digest, M8 init
 boundary, M9 5xx) verified load-bearing by deleting the guard and watching the

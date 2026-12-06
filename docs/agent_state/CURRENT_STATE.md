@@ -4,7 +4,7 @@
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**Last successful push SHA:** `b8e704d2dab78dd874e295090fdf4d004678b15b` (verified remote tip, T18-A03-M1-FIX1; M1 feature `91f09ee`, M1 docs `8f923b4`, FIX1 `b8e704d`)
+**Last successful push SHA:** `1a6995d3b28818d6a304cde3cb771d2e78f3c4a2` (FIX1 docs-only tip record; FIX1 feature+docs `b8e704d`; M1 feature `91f09ee`; M1 docs `8f923b4`)
 
 ---
 
