@@ -1,8 +1,9 @@
 {
  "AMT": {
   "band_verdict": "SOLVED_WITHIN_BASE_BAND",
-  "final_status": "SOLVED",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED. Registry sets expect_applicable=False, route=REIT_NAV, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "AMZN": {
   "band_verdict": "NEGATIVE_BASE_FCF_NO_VALID_ROOT",
@@ -31,8 +32,9 @@
  },
  "BRK-B": {
   "band_verdict": "SOLVED_EXTREME_GROWTH",
-  "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED_OUTSIDE_ECONOMIC_BAND. Registry sets expect_applicable=False, route=SOTP_NAV, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "CAT": {
   "band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
@@ -41,8 +43,9 @@
  },
  "CB": {
   "band_verdict": "SOLVED_WITHIN_BASE_BAND",
-  "final_status": "SOLVED",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED. Registry sets expect_applicable=False, route=INSURANCE, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "CEG": {
   "band_verdict": "NO_ROOT_IN_EXPANDED_RANGE",
@@ -171,8 +174,9 @@
  },
  "O": {
   "band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
-  "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED_OUTSIDE_ECONOMIC_BAND. Registry sets expect_applicable=False, route=REIT_NAV, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "ORCL": {
   "band_verdict": "DATA_QUALITY_WARNING",
@@ -191,8 +195,9 @@
  },
  "PLD": {
   "band_verdict": "SOLVED_WITHIN_BASE_BAND",
-  "final_status": "SOLVED",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED. Registry sets expect_applicable=False, route=REIT_NAV, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "SLB": {
   "band_verdict": "SOLVED_WITHIN_BASE_BAND",
@@ -226,8 +231,9 @@
  },
  "VICI": {
   "band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
-  "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
-  "solver_status": "Solved"
+  "final_status": "MODEL_NOT_APPLICABLE",
+  "solver_status": "Model Not Applicable (Eligibility)",
+  "golden_note": "T17: corrected from SOLVED_OUTSIDE_ECONOMIC_BAND. Registry sets expect_applicable=False, route=REIT_NAV, forbidden_statuses=(Solved, Approximate). The direct-calculate path bypassed the router, so eligibility clause 4 (model_applicable) was a hardcoded True and this name produced a solved-shaped status. Clause 4 now calls applicability_check and the solver returns MODEL_INELIGIBLE, matching the registry."
  },
  "VZ": {
   "band_verdict": "SOLVED_WITHIN_BASE_BAND",

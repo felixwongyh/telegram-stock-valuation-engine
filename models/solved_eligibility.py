@@ -113,7 +113,9 @@ def check_solved_eligibility(
     checks["projection_inputs_ok"] = bool(projection_inputs_ok)
     checks["model_applicable"] = bool(model_applicable)
     checks["no_blocking_data_quality"] = not bool(data_quality_blocking)
-    checks["solver_converged"] = bool(meta.get("converged"))
+    # A recorded ``True`` only: ``bool("false")`` is True, so a string verdict
+    # would otherwise satisfy a clause whose whole purpose is to prove it.
+    checks["solver_converged"] = meta.get("converged") is True
     checks["residual_within_tolerance"] = (
         _finite(meta.get("relative_residual"))
         and meta["relative_residual"] <= price_residual_tol

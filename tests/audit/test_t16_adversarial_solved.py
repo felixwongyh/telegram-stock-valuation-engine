@@ -125,6 +125,30 @@ REPORT_CASES = [
     Case("convergence unrecorded", _base(rd_solver_meta={
         "relative_residual": 1e-9, "search_bounds": [0, 1],
         "solver_method": "brentq"}), False, "evidence"),
+    # T17: convergence must be a recorded True, not merely "not False". Each of
+    # these used to slip through ``converged is False`` and report SOLVED.
+    Case("converged=0 (falsy int)", _base(rd_solver_meta={
+        "relative_residual": 1e-9, "converged": 0,
+        "search_bounds": [0, 1], "solver_method": "brentq"}), False, "evidence"),
+    Case("converged='false' (truthy string)", _base(rd_solver_meta={
+        "relative_residual": 1e-9, "converged": "false",
+        "search_bounds": [0, 1], "solver_method": "brentq"}), False, "evidence"),
+    Case("converged='yes' (truthy string)", _base(rd_solver_meta={
+        "relative_residual": 1e-9, "converged": "yes",
+        "search_bounds": [0, 1], "solver_method": "brentq"}), False, "evidence"),
+    # T17: an unrecorded residual is not a passing residual.
+    Case("residual unrecorded", _base(rd_solver_meta={
+        "converged": True, "search_bounds": [0, 1],
+        "solver_method": "brentq"}), False, "evidence"),
+    Case("residual is None", _base(rd_solver_meta={
+        "relative_residual": None, "converged": True,
+        "search_bounds": [0, 1], "solver_method": "brentq"}), False, "evidence"),
+    Case("residual is a string", _base(rd_solver_meta={
+        "relative_residual": "0.1", "converged": True,
+        "search_bounds": [0, 1], "solver_method": "brentq"}), False, "evidence"),
+    # T17: a routed-out name must never carry a solver status.
+    Case("routed out but status Solved", _base(
+        rd_routed_out=True, rd_routed_out_reason="Bank"), False, "model"),
     Case("fetch error", _base(fetch_error="boom", failure_kind="network"), False, "data"),
     Case("no rd_status, no routing", _base(rd_status=None), False, "evidence"),
     Case("nan cagr", _base(rd_implied_revenue_cagr=float("nan")), False, "data"),
@@ -264,3 +288,26 @@ def test_real_universe_matches_independent_oracle():
         if (prod == "SOLVED") != exp:
             disagreements.append((t, prod, exp, facts.get("rd_growth_band_verdict")))
     assert not disagreements, f"oracle disagreement on {len(disagreements)}/{n}: {disagreements}"
+
+
+def test_non_applicable_names_are_routed_out_before_any_solve():
+    """Routing is load-bearing on its own, independent of the verdict.
+
+    The verdict-level oracle above can only see a bad *answer*. If routing is
+    bypassed but the SOLVED gate later declines for a different reason, the bad
+    answer is hidden and the bypass survives unnoticed (this is exactly the
+    A5-routing-bypass mutant). Assert the mechanism: a name the registry says
+    must not be valued is routed out *before* any model runs, so no solver
+    status is produced for it at all.
+    """
+    from benchmark.collector import collect
+    from benchmark.registry import BY_TICKER
+
+    bypassed = []
+    for t, entry in BY_TICKER.items():
+        if t == "AMD" or entry.expect_applicable:
+            continue
+        facts = asyncio.run(collect(t)).to_dict()
+        if not facts.get("rd_routed_out") or facts.get("rd_status") is not None:
+            bypassed.append((t, facts.get("rd_routed_out"), facts.get("rd_status")))
+    assert not bypassed, f"non-applicable names reached the solver: {bypassed}"

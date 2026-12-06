@@ -103,7 +103,7 @@ MUTATIONS = [
     Mutation(
         "G7-nonfinite-residual", "non-finite residual gate removed",
         "benchmark/report.py",
-        "        if rr is not None and not math.isfinite(rr):",
+        "        if not isinstance(rr, (int, float)) or isinstance(rr, bool) or not math.isfinite(rr):",
         "        if False:",
     ),
     Mutation(

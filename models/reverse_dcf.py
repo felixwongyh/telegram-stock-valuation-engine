@@ -955,6 +955,14 @@ class ReverseDCFModel(ValuationModel):
             # units. This is a blocking data-quality condition, not a warning.
             mixed = bool(getattr(data.quality, "mixed_currencies", False))
             currency_mismatch = list(getattr(data.quality, "currency_mismatch", []) or [])
+            # T17: clause 4 was a hardcoded ``True``. The gate advertises ten
+            # independent conditions, but two were decoration: the only
+            # production call site never passed them, so "model applicable" was
+            # always satisfied. That is a fail-open path - a REIT or insurer
+            # reaching this code by any route other than the router (direct
+            # ``calculate()``, a future router change) would report SOLVED for a
+            # model that says it does not apply. Ask the model itself.
+            applicable, _na_reasons = self.applicability_check(data, profile)
             eligibility = check_solved_eligibility(
                 price=price,
                 shares=shares,
@@ -965,6 +973,7 @@ class ReverseDCFModel(ValuationModel):
                 implied_revenue_cagr=rev_cagr,
                 value_per_share=price,
                 growth_band_verdict=breakdown.get("growth_band_verdict"),
+                model_applicable=applicable,
                 data_quality_blocking=mixed,
                 price_residual_tol=self.rcfg.price_residual_tol,
                 recompute_ev=lambda g: self._project_ev(
@@ -979,7 +988,15 @@ class ReverseDCFModel(ValuationModel):
             }
             if not eligibility.ok:
                 notes.append(eligibility.note())
-                status = SolverStatus.APPROXIMATE
+                # A model that does not apply is not an "approximate" answer to
+                # the question - it is the wrong question. Report the decline
+                # the registry expects (INSURANCE/REIT_NAV names forbid any
+                # solved-shaped status), not a demoted solve.
+                status = (
+                    SolverStatus.MODEL_INELIGIBLE
+                    if not applicable
+                    else SolverStatus.APPROXIMATE
+                )
 
         return ValuationResult(
             model_name=self.model_name,

@@ -105,20 +105,23 @@ def test_clamped_wacc_is_disclosed_in_breakdown_and_report():
 
     os.environ.setdefault("UVE_SNAPSHOT_ID", "20261123")
     os.environ.setdefault("UVE_FREEZE_CACHE", "1")
-    # O (Realty Income) is a low-beta REIT whose raw WACC sits below the 6% floor
-    # at the frozen snapshot, so it is a real, reproducible clamp case.
-    d = asyncio.run(YahooFinanceProvider().get_financial_data("O"))
+    # DUK (Duke Energy) is a low-beta regulated utility whose raw WACC sits below
+    # the 6% floor at the frozen snapshot: a real, reproducible clamp case on a
+    # name the registry says *should* be valued. (This used O, a REIT that the
+    # registry forbids from solving at all - T17 made clause 4 enforce that, so
+    # the clamp case moved to an applicable name.)
+    d = asyncio.run(YahooFinanceProvider().get_financial_data("DUK"))
     d = FinancialNormalizer.normalize_all(d)
     d = DataValidator.validate(d)
     profile = BusinessClassifier().classify(d)
     m = ReverseDCFModel()
     r = m.calculate(d, profile)
     bd = r.breakdown
-    assert bd["wacc_clamped"] is True, "O raw WACC is below the floor; clamp not flagged"
+    assert bd["wacc_clamped"] is True, "DUK raw WACC is below the floor; clamp not flagged"
     assert bd["wacc_raw"] is not None and bd["wacc_raw"] < bd["wacc"]
     assert bd["wacc_clamp_reason"]
 
-    entry = build_entry("O", {
+    entry = build_entry("DUK", {
         "ticker": "O",
         "rd_status": r.status.value,
         "rd_solver_meta": bd.get("solver_meta") or {},

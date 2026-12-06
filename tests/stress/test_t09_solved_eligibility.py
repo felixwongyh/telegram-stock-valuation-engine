@@ -66,6 +66,14 @@ def test_baseline_passes():
         ({"projection_inputs_ok": False}, "projection_inputs_ok"),
         ({"model_applicable": False}, "model_applicable"),
         ({"data_quality_blocking": True}, "no_blocking_data_quality"),
+        # T17: convergence is a recorded True, not any truthy value. A string
+        # "false" is truthy, so ``bool(meta["converged"])`` would pass it.
+        ({"solver_meta": {"converged": "false", "relative_residual": 1e-10,
+                          "search_bounds": [-0.1, 0.8], "solver_method": "brentq"}},
+         "solver_converged"),
+        ({"solver_meta": {"converged": 1, "relative_residual": 1e-10,
+                          "search_bounds": [-0.1, 0.8], "solver_method": "brentq"}},
+         "solver_converged"),
         ({"implied_revenue_cagr": float("nan")}, "outputs_finite"),
         ({"value_per_share": float("inf")}, "outputs_finite"),
         ({"growth_band_verdict": None}, "band_and_root_recorded"),

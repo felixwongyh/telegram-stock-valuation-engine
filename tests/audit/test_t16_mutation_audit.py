@@ -63,7 +63,7 @@ MUTS = [
         "A2-convergence-unrecorded",
         "report must refuse to trust a solver that never recorded convergence",
         "benchmark/report.py",
-        '        if meta.get("converged") is None:\n'
+        '        if meta.get("converged") is not True:\n'
         '            return NON_CONVERGENT, "solver did not record convergence"',
         "        if False:\n"
         '            return NON_CONVERGENT, "solver did not record convergence"',
@@ -141,7 +141,7 @@ MUTS = [
         "A11-nonfinite-residual",
         "non-finite residual must be rejected",
         "benchmark/report.py",
-        "        if rr is not None and not math.isfinite(rr):",
+        "        if not isinstance(rr, (int, float)) or isinstance(rr, bool) or not math.isfinite(rr):",
         "        if False:",
         (AUD,),
     ),

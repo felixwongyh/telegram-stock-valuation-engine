@@ -73,6 +73,9 @@ _STATUS_MAP = {
     # result made the report *raise* (T16-03 exposed this: the currency guard
     # demotes to Approximate, and the report crashed on it).
     "Approximate": APPROXIMATE,
+    # The solver declined because the model does not apply to this business
+    # (eligibility clause 4). A correct decline, not a data error.
+    "Model Not Applicable (Eligibility)": MODEL_NOT_APPLICABLE,
 }
 
 
@@ -156,6 +159,18 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
     """Derive the explicit final status plus a human reason. Never blank."""
     raw = facts.get("rd_status")
 
+    # T17: a routed-out name must never carry a solver status. If both are set
+    # the record is internally contradictory; the routing decision is the
+    # conservative reading, so honour it rather than reporting a solve for a
+    # business the classifier already declined.
+    if facts.get("rd_routed_out") and raw is not None:
+        reason = facts.get("rd_routed_out_reason") or "routed out by classifier"
+        bt = facts.get("business_type") or "unknown business type"
+        return (
+            MODEL_NOT_APPLICABLE,
+            f"reverse DCF not applicable ({bt}); {reason}",
+        )
+
     if facts.get("fetch_error"):
         kind = facts.get("failure_kind")
         label = f"[{kind}] " if kind else ""
@@ -198,15 +213,16 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
     if mapped == SOLVED:
         if meta.get("multiple_roots"):
             return MULTIPLE_ROOTS, "multiple roots detected in range"
-        if meta.get("converged") is False:
-            return NON_CONVERGENT, f"residual {rr:.3e} above acceptance bar"
-        # A NaN residual satisfies ``rr <= bar`` just as it fails ``rr > bar``,
-        # so a non-finite residual would be reported SOLVED by a pure threshold
-        # test. The report is the last place this can be caught (Session #52).
-        if rr is not None and not math.isfinite(rr):
-            return DATA_ERROR, "non-finite solver residual; result unusable"
-        if meta.get("converged") is None:
+        # T17: convergence must be a recorded ``True``, not merely "not False".
+        # ``converged is False`` let ``0``, ``""`` and the string ``"false"``
+        # through - every one of them a fail-open path to SOLVED.
+        if meta.get("converged") is not True:
             return NON_CONVERGENT, "solver did not record convergence"
+        # T17: a missing residual is not a passing residual. The old ``rr is not
+        # None`` guard skipped the finiteness test when the residual was absent,
+        # so an unrecorded residual was reported SOLVED.
+        if not isinstance(rr, (int, float)) or isinstance(rr, bool) or not math.isfinite(rr):
+            return DATA_ERROR, f"relative residual {rr!r} is not a finite number"
         verdict = facts.get("rd_growth_band_verdict")
         # Compare against the *enum values the solver actually stores*
         # (``SOLVED_OUTSIDE_BASE_BAND`` ...), not the short suffixes. The two
