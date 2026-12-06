@@ -137,15 +137,68 @@ def test_m2_malformed_json_guard_is_load_bearing():
 
 
 # --------------------------------------------------------------- mutation 3
+class _No404BranchClient(SecEdgarClient):
+    """Mutant: the dedicated ``404 -> NOT_FOUND`` branch is removed, so 404 falls
+    through to the generic ``HTTP_ERROR`` branch. 403/429/5xx handling is left
+    unchanged, so this mutation isolates the 404 classification only."""
+
+    def _fetch(self, url, *, source_id):
+        client = self._client
+        resp = client.get(url, headers={"User-Agent": self._ua})
+        code = int(getattr(resp, "status_code", 0) or 0)
+        body = getattr(resp, "content", None)
+        if code == 200:
+            return self._classify_success(url, source_id, body, 1)
+        if 500 <= code <= 599:
+            return self._finish(SecFetchStatus.SERVER_ERROR, url, source_id, code,
+                                body, f"HTTP {code}", 1)
+        if code == 429:
+            return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id, code,
+                                body, "HTTP 429", 1)
+        # MUTATION: no 404 branch — 404 falls through to HTTP_ERROR below.
+        if code == 403:
+            return self._finish(SecFetchStatus.FORBIDDEN, url, source_id, code,
+                                body, "HTTP 403", 1)
+        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
+                            f"HTTP {code}", 1)
+
+
 def test_m3_404_not_treated_as_success():
-    """404 must be NOT_FOUND (missing), never OK. Disabling the 404 branch would
-    fall through to HTTP_ERROR — still non-OK — so assert the precise status and
-    that it is classified as missing, not as a failure, and not as success."""
-    client = _client(_Resp(404, b""))
-    out = client.fetch_companyfacts("789019")
-    assert out.status is SecFetchStatus.NOT_FOUND
-    assert out.is_missing
-    assert not out.ok
+    """Prove the dedicated ``404 -> NOT_FOUND`` classification is load-bearing.
+
+    Original: 404 -> NOT_FOUND (missing, not a failure, not OK).
+    Mutant (404 branch removed): 404 -> HTTP_ERROR (not missing, not OK).
+    The test compares both sides and fails if the original loses its 404 branch.
+    """
+    original = _client(_Resp(404, b""))
+    o = original.fetch_companyfacts("789019")
+    assert o.status is SecFetchStatus.NOT_FOUND
+    assert o.is_missing is True
+    assert o.is_acquisition_failure is False
+    assert o.ok is False
+
+    mutant = _mutant_client(_No404BranchClient, _Resp(404, b""))
+    m = mutant.fetch_companyfacts("789019")
+    assert m.status is SecFetchStatus.HTTP_ERROR
+    assert m.is_missing is False
+    assert m.ok is False
+
+
+def test_m3_404_distinct_from_403_429_5xx():
+    """404 must stay a distinct 'missing' classification, never confused with
+    403 (FORBIDDEN), 429 (RATE_LIMITED), or 5xx (SERVER_ERROR)."""
+    def status_for(code):
+        return _client(_Resp(code, b"")).fetch_companyfacts("789019").status
+
+    assert status_for(404) is SecFetchStatus.NOT_FOUND
+    assert status_for(403) is SecFetchStatus.FORBIDDEN
+    assert status_for(429) is SecFetchStatus.RATE_LIMITED
+    assert status_for(500) is SecFetchStatus.SERVER_ERROR
+    assert status_for(503) is SecFetchStatus.SERVER_ERROR
+    # 404 is the only one classified as missing.
+    missing = [c for c in (403, 404, 429, 500, 503)
+               if _client(_Resp(c, b"")).fetch_companyfacts("789019").is_missing]
+    assert missing == [404]
 
 
 # --------------------------------------------------------------- mutation 4

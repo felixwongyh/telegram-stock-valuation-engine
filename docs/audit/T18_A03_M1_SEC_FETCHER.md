@@ -107,12 +107,14 @@ M4).
   before write (accept/reject/no-file/no-manifest), input validation, URL
   construction, write-once storage, append-only manifest, divergence detection,
   corruption detection, determinism.
-- `tests/audit/test_t18_a03_m1_sec_fetcher_mutations.py` — **9 mutation tests**,
-  each disabling one guard and asserting the defect becomes observable
-  (empty-body, malformed-JSON, 404-not-success, write-once, divergence, CIK
-  validation, digest verification, client-init boundary, 5xx classification).
-  Every mutation verified load-bearing by temporarily deleting the guard and
-  observing the corresponding test fail, then restoring.
+- `tests/audit/test_t18_a03_m1_sec_fetcher_mutations.py` — **11 mutation tests**
+  (9 at FIX1, 10 at FIX2, 11 at FIX3; see §10–§12), each disabling one guard and
+  asserting the defect becomes observable (empty-body, malformed-JSON, 404
+  missing-vs-error, write-once, divergence, CIK validation, digest verification,
+  client-init boundary, 5xx classification, 404 distinctness).
+  Every mutation verified load-bearing by temporarily deleting the guard (or
+  running a real mutant implementation) and observing the corresponding test
+  fail, then restoring.
 
 All tests are offline: a fake HTTP client is injected; the clock and sleep are
 stubbed. No test depends on live SEC availability.
@@ -147,7 +149,8 @@ stubbed. No test depends on live SEC availability.
 New tests: R5 digest verification (5), R6 UA policy (4), R7 init containment (2),
 R8 5xx (10 incl. parametrised 500/501/502/503/504/505/599). New mutations M7–M9
 (digest verification, client-init boundary, 5xx classification), each verified
-load-bearing. M1 totals: **66 unit + 9 mutation (9/9 killed)**.
+load-bearing. M1 totals: **66 unit + 9 mutation (9/9 killed)** — *FIX1 historical
+results; superseded by §12*.
 
 ## 11. FIX2 final review close-out (A–D)
 
@@ -167,4 +170,29 @@ Recorded mutation results (original vs mutant):
 
 FIX2-A guard verified load-bearing by removing it: the
 `test_fix2a_test_user_agent_blocked_from_default_client` test then fails.
-M1 totals after FIX2: **69 unit + 10 mutation (10/10 killed)**.
+M1 totals after FIX2: **69 unit + 10 mutation (10/10 killed)** — *FIX2 historical
+results; superseded by §12*.
+
+## 12. FIX3 final review close-out (M3 404 missing-vs-error)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| FIX3-A | (M3) | `test_m3_404_not_treated_as_success` only exercised the original; the dedicated 404 branch was never removed, so the mutation was not load-bearing | Replaced with a real mutant `_No404BranchClient` (404 branch removed; 404 falls through to `HTTP_ERROR`). The test compares original vs mutant and fails if the original loses its dedicated 404 classification. Added `test_m3_404_distinct_from_403_429_5xx` so 404 stays distinct from 403/429/5xx. |
+| FIX3-B | (docs) | Test totals not clearly staged by fix | FIX1 (§10) labelled historical 66 unit + 9 mutation; FIX2 (§11) 69 unit + 10 mutation; FIX3 (§12) recorded after fresh execution. Full-suite collection error kept as a separate error (not reported as zero errors). |
+
+Recorded 404 behaviour (original vs mutant):
+
+| Case | status | is_missing | is_acquisition_failure | ok |
+|---|---|---|---|---|
+| Original 404 | `NOT_FOUND` | True | False | False |
+| Mutant 404 (branch removed) | `HTTP_ERROR` | False | True | False |
+
+404 remains distinct: 403 → `FORBIDDEN`, 429 → `RATE_LIMITED`, 500/503 →
+`SERVER_ERROR`, and only 404 is `is_missing`. Removing the production 404 branch
+makes both M3 tests fail; restoring it passes.
+
+FIX3 totals (fresh execution): **69 unit + 11 mutation (11/11 killed)**.
+`tests/audit/` **326 passed**. Full suite **2992 passed, 25 skipped, 1 error**
+(the pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+setup error — `fixture 'ticker' not found` — reported separately, not counted as
+zero errors).

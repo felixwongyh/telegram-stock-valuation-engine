@@ -349,3 +349,32 @@ suite **2991 passed, 25 skipped, 1 error** — the error is the pre-existing
 unrelated `scripts/test_phase1_refactoring.py::test_share_count` collection
 artifact (file untouched), reported separately and not counted as 0 errors.
 Stop condition honoured: M2–M5 not started.
+
+---
+
+## 2026-12-06 — Session 11: T18-A03-M1-FIX3 404 missing-vs-error mutation
+
+Remaining independent-review finding on M1, fixed without touching M2+:
+
+- **FIX3-A (M3)** — `test_m3_404_not_treated_as_success` only exercised the
+  original implementation; the dedicated 404 branch was never removed, so it was
+  not load-bearing. Replaced with a real mutant `_No404BranchClient` (404 branch
+  removed; 404 falls through to `HTTP_ERROR`). The test compares original vs
+  mutant. Added `test_m3_404_distinct_from_403_429_5xx` so 404 stays distinct
+  from 403/429/5xx.
+- **FIX3-B (docs)** — staged the totals by fix: FIX1 historical 66 unit + 9
+  mutation (§10), FIX2 69 unit + 10 mutation (§11), FIX3 recorded after fresh
+  execution (§12). Full-suite collection error kept as a separate error.
+
+Recorded 404 behaviour:
+- Original 404 → `NOT_FOUND`, is_missing=True, is_acquisition_failure=False, ok=False.
+- Mutant 404 (branch removed) → `HTTP_ERROR`, is_missing=False,
+  is_acquisition_failure=True, ok=False.
+
+Removing the production 404 branch makes both M3 tests fail; restoring it passes.
+
+Tests: M1 **69 unit + 11 mutation (11/11)**. `tests/audit/` 326 passed. Full suite
+**2992 passed, 25 skipped, 1 error** — the error is the pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count` setup error
+(`fixture 'ticker' not found`), reported separately and not counted as 0 errors.
+Stop condition honoured: M2–M5 not started.

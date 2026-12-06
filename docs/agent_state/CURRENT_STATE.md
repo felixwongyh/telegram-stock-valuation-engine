@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 10, T18-A03-M1-FIX2 final review close-out)
+**Last updated:** 2026-12-06 (Session 11, T18-A03-M1-FIX3 404 missing-vs-error mutation)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -182,8 +182,9 @@ production code.
   append-only `manifest.jsonl`, `divergences()` reproducibility gate, digest
   verification on read.
 - **`.gitignore`**: `data/sec_raw_evidence/` excluded (evidence never committed).
-- Tests: M1 now 69 unit + 10 mutation (10/10 killed; each guard verified
-  load-bearing — FIX2-A guard removal fails its test; M8/M9 run real mutants that
-  differ from the original). `tests/audit/` 325 passed; full suite 2991 passed,
-  25 skipped, plus the pre-existing unrelated `scripts/test_phase1_refactoring.py`
-  collection error (reported separately, not counted as 0 errors).
+- Tests: M1 now 69 unit + 11 mutation (11/11 killed; each guard verified
+  load-bearing — FIX2-A guard removal fails its test; M3/M8/M9 run real mutants
+  that differ from the original). `tests/audit/` 326 passed; full suite 2992
+  passed, 25 skipped, plus the pre-existing unrelated
+  `scripts/test_phase1_refactoring.py` setup error (`fixture 'ticker' not found`)
+  reported separately, not counted as 0 errors.

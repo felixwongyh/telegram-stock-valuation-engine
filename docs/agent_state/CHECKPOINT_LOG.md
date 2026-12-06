@@ -38,3 +38,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 32 | 2026-12-06 | (this) | verified | T18-A03-M1 SEC raw evidence fetcher (fail-closed status, write-once content-addressed evidence, divergence gate); 44 unit + 6 mutation (6/6); full suite 2962 passed |
 | 33 | 2026-12-06 | (this) | verified | T18-A03-M1-FIX1 evidence-integrity remediation (R5 digest-before-write, R6 UA contact fail-closed, R7 init boundary, R8 full 5xx, R9 doc SHAs); 66 unit + 9 mutation (9/9) |
 | 34 | 2026-12-06 | (this) | verified | T18-A03-M1-FIX2 final close-out (A: TEST_USER_AGENT blocked from default client; B: real M8 mutant; C: real M9 mutant + separate retry test; D: docs aligned); 69 unit + 10 mutation (10/10); full suite 2991 passed |
+| 35 | 2026-12-06 | (this) | verified | T18-A03-M1-FIX3 M3 404 missing-vs-error real mutation (original NOT_FOUND vs mutant HTTP_ERROR; 404 distinct from 403/429/5xx); 69 unit + 11 mutation (11/11); full suite 2992 passed |
