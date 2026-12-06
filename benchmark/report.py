@@ -93,6 +93,11 @@ class TickerReport:
     wacc_clamped: bool = False
     wacc_raw: Optional[float] = None
     wacc_clamp_reason: Optional[str] = None
+    #: Evidence for a DATA_QUALITY_WARNING (reason + the inputs that decided it)
+    #: and the FCF convention used. A warning without its evidence is an
+    #: unfalsifiable claim, so these travel with the status.
+    fcf_base_quality: dict[str, Any] = field(default_factory=dict)
+    fcf_source: Optional[str] = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -214,6 +219,8 @@ def build_entry(ticker: str, facts: dict[str, Any]) -> TickerReport:
         wacc_clamped=bool(facts.get("rd_wacc_clamped")),
         wacc_raw=facts.get("rd_wacc_raw"),
         wacc_clamp_reason=facts.get("rd_wacc_clamp_reason"),
+        fcf_base_quality=facts.get("rd_fcf_base_quality") or {},
+        fcf_source=facts.get("rd_fcf_source"),
         normalized_fcf=facts.get("rd_base_fcf"),
         beta_used=facts.get("beta_used"),
         beta_source=facts.get("beta_source"),

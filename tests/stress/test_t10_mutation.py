@@ -47,6 +47,7 @@ TEST_SUBSET = [
     "tests/stress/test_t09_solved_eligibility.py",
     "tests/stress/test_t05_market_regime.py",
     "tests/stress/test_t06_extreme_inputs.py",
+    "tests/stress/test_t07_evidence_quality.py",
 ]
 
 
@@ -131,6 +132,12 @@ MUTATIONS = [
         "models/reverse_dcf.py",
         "        if base_fcf is None:",
         "        if base_fcf is None and False:",
+    ),
+    Mutation(
+        "G13-fcf-evidence-wiring", "FCF warning evidence dropped before the report",
+        "benchmark/collector.py",
+        '        facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}',
+        '        facts.rd_fcf_base_quality = {}',
     ),
 ]
 

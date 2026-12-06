@@ -68,3 +68,22 @@ verdict).
 
 **Guard.** T05 `test_clamped_wacc_is_disclosed_in_breakdown_and_report` fails
 with `KeyError: 'wacc_clamped'` if the disclosure is removed.
+
+---
+
+## KI-04 — MEDIUM — DATA_QUALITY_WARNING evidence never reached the report (FIXED, T07)
+
+**Where.** `models/reverse_dcf.py` builds `fcf_base_quality` (reason, base FCF,
+OCF, capex, capex/OCF, note) and derives `growth_band_verdict =
+DATA_QUALITY_WARNING` from it. `benchmark/collector.py` copied the verdict only;
+`benchmark/report.py`'s `TickerReport` had no field for the evidence.
+
+**Impact.** 4/49 names (DUK, GOOGL, META, ORCL) carried a bare warning label in
+the report. A reader could see that the cash-flow base was distrusted but not
+why, nor by how much — the claim was unfalsifiable.
+
+**Fix.** `Facts.rd_fcf_base_quality` / `Facts.rd_fcf_source` and
+`TickerReport.fcf_base_quality` / `.fcf_source` now carry the block end to end.
+
+**Guard.** T07 asserts the evidence survives the real `collect()` pipeline for
+all four names; T10 G13 zeroes the wiring and is killed.

@@ -13,3 +13,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 7 | 2026-12-03 | (this) | verified | T03 universe integrity + golden status snapshot |
 | 8 | 2026-12-03 | (this) | verified | T05 rate stress + KI-03 WACC clamp disclosure fix |
 | 9 | 2026-12-03 | (this) | verified | T06 degenerate inputs; 12/12 mutants killed |
+| 10 | 2026-12-03 | (this) | verified | T07 evidence chain; KI-04 fixed; 13/13 mutants |

@@ -106,6 +106,11 @@ class TickerFacts:
     rd_wacc_clamped: bool = False
     rd_wacc_raw: Optional[float] = None
     rd_wacc_clamp_reason: Optional[str] = None
+    #: Evidence behind a DATA_QUALITY_WARNING: why the cash-flow base is
+    #: unreliable (negative FCF / heavy capex) plus the inputs that decided it.
+    rd_fcf_base_quality: dict = field(default_factory=dict)
+    #: Which FCF convention produced the base (reported / derived / +sbc).
+    rd_fcf_source: Optional[str] = None
 
     # ---- beta chain (Stage 3): raw -> adjusted -> used, never collapsed ----
     beta_raw: Optional[float] = None
@@ -318,6 +323,8 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
         facts.rd_wacc_clamped = bool(bd.get("wacc_clamped"))
         facts.rd_wacc_raw = _num(bd.get("wacc_raw"))
         facts.rd_wacc_clamp_reason = bd.get("wacc_clamp_reason")
+        facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}
+        facts.rd_fcf_source = bd.get("fcf_source")
 
     dcf = results.get("DCF")
     if dcf is not None:

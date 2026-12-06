@@ -12,10 +12,10 @@ actually run and produced a report under `reports/stress_tests/`.
 | T04 | Cross-industry | NOT_TESTED | — |
 | T05 | Market regimes | PASS (8) | T05_REPORT |
 | T06 | Extreme cases | PASS (14) | T06_REPORT |
-| T07 | Evidence quality | NOT_TESTED | — |
+| T07 | Evidence quality | PASS (6) | T07_REPORT |
 | T08 | False-SOLVED adversarial | PASS (fixed KI-02) | T08_REPORT |
 | T09 | Solved eligibility | PASS (25) | T09_REPORT |
-| T10 | Mutation | PASS (12/12 killed) | T10_REPORT |
+| T10 | Mutation | PASS (13/13 killed) | T10_REPORT |
 | T11 | Regression | NOT_TESTED | — |
 | T12 | Data/cache isolation | NOT_TESTED | — |
 | RES-01..05 | Resilience | NOT_TESTED | — |
