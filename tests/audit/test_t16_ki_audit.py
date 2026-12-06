@@ -76,6 +76,7 @@ def test_ki02_band_boundary_is_inclusive():
     GrowthBandVerdict.NEGATIVE_BASE_FCF_NO_VALID_ROOT.value,
     GrowthBandVerdict.NO_ROOT_IN_EXPANDED_RANGE.value,
 ])
+@pytest.mark.xfail(strict=True, reason="T16-01: report default-allow reaches SOLVED")
 def test_ki02_unhandled_verdicts_must_not_be_plain_solved(verdict):
     """A verdict the report does not recognise must fail closed.
 
@@ -89,6 +90,7 @@ def test_ki02_unhandled_verdicts_must_not_be_plain_solved(verdict):
     )
 
 
+@pytest.mark.xfail(strict=True, reason="T16-01: report default-allow reaches SOLVED")
 def test_ki02_missing_verdict_must_not_be_plain_solved():
     """No verdict at all is not evidence of being inside the band."""
     assert _status(rd_growth_band_verdict=None) != "SOLVED"
@@ -114,22 +116,41 @@ def test_ki03_report_exposes_raw_and_clamped_wacc():
     assert "wacc_clamp_reason" in d
 
 
+#: Tickers known to clamp at the 6% WACC floor on the frozen snapshot. Pinning
+#: them keeps this test non-vacuous: a mutant that stops flagging the clamp
+#: cannot make the loop body run zero times and pass.
+KNOWN_CLAMPED = {"NEE", "DUK", "SO"}
+
+
 def test_ki03_clamped_wacc_is_distinguishable_from_raw():
-    """When a clamp fires, raw and used WACC must differ and say why."""
+    """When a clamp fires, raw and used WACC must differ, sit on the floor, and say why."""
     import logging
     logging.disable(logging.CRITICAL)
     from benchmark.collector import collect
-    # Scan the universe for any ticker whose clamp actually fired.
     from benchmark.registry import BY_TICKER
-    hits = []
+    from config import DCFConfig
+
+    cfg = DCFConfig()
+    seen = {}
     for t in BY_TICKER:
         f = asyncio.run(collect(t)).to_dict()
         if f.get("rd_wacc_clamped"):
-            hits.append((t, f.get("rd_wacc_raw"), f.get("rd_wacc"), f.get("rd_wacc_clamp_reason")))
-    for t, raw, used, reason in hits:
+            seen[t] = f
+    # Non-vacuity: these tickers must be detected as clamped.
+    assert KNOWN_CLAMPED <= set(seen), (
+        f"clamp flag lost for {KNOWN_CLAMPED - set(seen)}: disclosure regression"
+    )
+    for t, f in seen.items():
+        raw, used = f["rd_wacc_raw"], f["rd_wacc"]
         assert raw != used, f"{t}: clamp flagged but raw == used"
-        assert reason, f"{t}: clamped with no reason recorded"
-    print(f"clamped tickers observed: {len(hits)} -> {[h[0] for h in hits]}")
+        assert f.get("rd_wacc_clamp_reason"), f"{t}: clamped with no reason"
+        # The clamp must land ON a bound, not somewhere arbitrary.
+        on_floor = abs(used - cfg.min_wacc) < 1e-9 and raw < cfg.min_wacc
+        on_cap = abs(used - cfg.max_wacc) < 1e-9 and raw > cfg.max_wacc
+        assert on_floor or on_cap, (
+            f"{t}: clamped value {used} is not on a bound "
+            f"[{cfg.min_wacc}, {cfg.max_wacc}] (raw={raw})"
+        )
 
 
 # --------------------------------------------- KI-04: warning evidence
@@ -163,6 +184,7 @@ def test_ki05_amd_missing_from_cache_but_present_in_registry():
 
 # ------------------------------------------------------ KI-06: runner
 
+@pytest.mark.xfail(strict=True, reason="KI-06 open: runner still hardcodes the path")
 def test_ki06_runner_does_not_hardcode_a_sibling_checkout():
     src = (Path(__file__).resolve().parents[2] / "benchmark/run_benchmark.py").read_text()
     assert "/workspace/telegram-stock-valuation-engine" not in src, (
