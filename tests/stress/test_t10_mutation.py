@@ -46,6 +46,7 @@ TEST_SUBSET = [
     "tests/test_report_status.py",
     "tests/stress/test_t09_solved_eligibility.py",
     "tests/stress/test_t05_market_regime.py",
+    "tests/stress/test_t06_extreme_inputs.py",
 ]
 
 
@@ -118,6 +119,18 @@ MUTATIONS = [
         "models/reverse_dcf.py",
         '            "wacc_clamped": bool(getattr(wacc_breakdown, "wacc_clamped", False)),',
         '            "wacc_clamped": False,',
+    ),
+    Mutation(
+        "G11-price-share-guard", "non-finite/zero price-share guard removed (T06)",
+        "models/reverse_dcf.py",
+        "        if not _is_finite_positive(price) or not _is_finite_positive(shares):",
+        "        if False:",
+    ),
+    Mutation(
+        "G12-fcf-missing-guard", "missing-FCF guard replaced by a fabricated zero",
+        "models/reverse_dcf.py",
+        "        if base_fcf is None:",
+        "        if base_fcf is None and False:",
     ),
 ]
 
