@@ -50,6 +50,7 @@ TEST_SUBSET = [
     "tests/stress/test_t07_evidence_quality.py",
     "tests/stress/test_t04_cross_industry.py",
     "tests/stress/test_t12_cache_isolation.py",
+    "tests/stress/test_res_resilience.py",
 ]
 
 
@@ -158,6 +159,12 @@ MUTATIONS = [
         "data/providers.py",
         '    if not (len(pinned) == 8 and pinned.isdigit()):',
         '    if not (len(pinned) == 8 and pinned.isdigit()) and False:',
+    ),
+    Mutation(
+        "G17-schema-guard", "stale cache schema accepted as valid (RES-02)",
+        "data/providers.py",
+        "            if int(blob.get(\"__cache_schema_version__\") or 0) != self._CACHE_SCHEMA_VERSION:",
+        "            if False:",
     ),
 ]
 
