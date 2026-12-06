@@ -23,6 +23,7 @@ from data.pit_contracts import (
     PitValuationSnapshot,
     check_identity_binding,
     IdentityBinding,
+    PitVintageRef,
 )
 
 UTC = timezone.utc
@@ -36,6 +37,7 @@ def _obs(**o):
         public_availability_timestamp=datetime(2010, 7, 30, tzinfo=UTC),
         currency="USD", unit="USD",
         source_id="sec", source_document_id="acc-1", accession_number="acc-1",
+        restatement_status=pc.RestatementStatus.ORIGINAL,
     )
     base.update(o)
     return PitObservation(**base)
@@ -48,7 +50,10 @@ def _snap(**o):
         market_price=25.0, market_price_timestamp=datetime(2010, 8, 1, tzinfo=UTC),
         market_price_basis=PriceBasis.RAW, market_price_currency="USD",
         share_count=1e9, share_count_timestamp=datetime(2010, 7, 30, tzinfo=UTC),
-        financial_data_version_ids=("acc-1",), wacc_assumption_version="w",
+        financial_data_version_ids=("acc-1",),
+        wacc_vintage=PitVintageRef(version_id="w",
+                                   public_availability_timestamp=datetime(2010, 7, 1, tzinfo=UTC),
+                                   source_id="damodaran"),
         model_version="m", input_hash="h",
     )
     base.update(o)
@@ -198,3 +203,96 @@ def test_m8_retrieved_at_guard_is_not_over_strict():
     obs = _obs(retrieved_at=datetime(2026, 12, 6, tzinfo=UTC))
     v = obs.check_temporal(CUTOFF)
     assert v.ok, "a normally-retrieved historical observation was refused — over-strict"
+
+
+# --------------------------------------------------------------- mutation 9 (R1)
+def test_m9_unknown_restatement_guard_is_load_bearing():
+    """Removing the UNKNOWN branch must let an UNKNOWN observation through,
+    proving that branch — not some other check — is what refuses UNKNOWN."""
+    unknown = _obs(restatement_status=pc.RestatementStatus.UNKNOWN)
+    assert not unknown.check_temporal(CUTOFF).ok
+
+    original = PitObservation.check_temporal
+
+    def temporal_without_unknown_guard(self, information_cutoff):
+        v = original(self, information_cutoff)
+        kept = tuple(i for i in v.issues
+                     if not (i.code is PitReasonCode.RESTATEMENT_NOT_AVAILABLE
+                             and i.field_name == "restatement_status"))
+        return PitValidation(ok=not kept, issues=kept)
+
+    with patch.object(PitObservation, "check_temporal", temporal_without_unknown_guard):
+        v = unknown.check_temporal(CUTOFF)
+    assert v.ok, "UNKNOWN restatement guard is dead — UNKNOWN passed as ORIGINAL"
+
+
+# --------------------------------------------------------------- mutation 10 (R2)
+def test_m10_wacc_vintage_availability_guard_is_load_bearing():
+    """Removing the WACC vintage availability check must admit a future-dated
+    vintage, proving the guard (not the version string) enforces eligibility."""
+    future_ref = PitVintageRef(version_id="wacc-x",
+                               public_availability_timestamp=datetime(2011, 1, 1, tzinfo=UTC),
+                               source_id="damodaran")
+    snap = _snap(wacc_vintage=future_ref)
+    assert not snap.validate().ok
+
+    original = PitValuationSnapshot.validate
+
+    def validate_without_vintage_avail_guard(self):
+        v = original(self)
+        kept = tuple(i for i in v.issues
+                     if not (i.field_name == "wacc_vintage"
+                             and i.code in (PitReasonCode.FUTURE_INFORMATION,
+                                            PitReasonCode.UNKNOWN_PUBLICATION_TIME)))
+        return PitValidation(ok=not kept, issues=kept)
+
+    with patch.object(PitValuationSnapshot, "validate", validate_without_vintage_avail_guard):
+        v = snap.validate()
+    assert v.ok, "WACC vintage availability guard is dead — future vintage admitted"
+
+
+# --------------------------------------------------------------- mutation 11 (R2)
+def test_m11_fx_vintage_availability_guard_is_load_bearing():
+    future_ref = PitVintageRef(version_id="ecb-x",
+                               public_availability_timestamp=datetime(2010, 9, 15, tzinfo=UTC),
+                               source_id="ecb")
+    snap = _snap(market_price_currency="EUR", fx_vintages=(future_ref,))
+    assert not snap.validate().ok
+
+    original = PitValuationSnapshot.validate
+
+    def validate_without_fx_avail_guard(self):
+        v = original(self)
+        kept = tuple(i for i in v.issues
+                     if not (i.field_name == "fx_vintages"
+                             and i.code in (PitReasonCode.FUTURE_INFORMATION,
+                                            PitReasonCode.UNKNOWN_PUBLICATION_TIME)))
+        return PitValidation(ok=not kept, issues=kept)
+
+    with patch.object(PitValuationSnapshot, "validate", validate_without_fx_avail_guard):
+        v = snap.validate()
+    assert v.ok, "FX vintage availability guard is dead — future FX vintage admitted"
+
+
+# --------------------------------------------------------------- mutation 12 (R3)
+def test_m12_identity_binding_validation_guard_is_load_bearing():
+    """The pre-validation loop is what turns a malformed binding into a clean
+    refusal. Prove it: (a) the real path refuses without raising; (b) bypassing
+    the loop and calling covers() on a naive binding raises TypeError — so the
+    guard is genuinely load-bearing, not decorative."""
+    bad = [IdentityBinding("ABC", "CIK-A", datetime(2000, 1, 1), None)]  # naive valid_from
+    instant = datetime(2016, 6, 1, tzinfo=UTC)
+
+    # (a) real path: clean refusal, no exception.
+    v = check_identity_binding(ticker="ABC", entity_id="CIK-A", instant=instant, bindings=bad)
+    assert not v.ok
+    assert v.has(PitReasonCode.NAIVE_TIMESTAMP)
+
+    # (b) bypass the guard: the raw comparison leaks TypeError.
+    raised = False
+    try:
+        bad[0].covers(instant)  # naive valid_from vs aware instant
+    except TypeError:
+        raised = True
+    assert raised, ("covers() did not raise on a naive binding — the validation "
+                    "loop would then be unnecessary, contradicting the fix")

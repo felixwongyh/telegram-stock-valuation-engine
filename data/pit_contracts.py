@@ -329,12 +329,26 @@ class PitObservation:
                     issues.append(PitIssue(PitReasonCode.TEMPORAL_CONFLICT,
                                            "availability precedes filing_timestamp",
                                            "public_availability_timestamp"))
-            if self.restatement_status is RestatementStatus.AMENDED:
+
+        # Restatement status must be *known* and, if amended, its own availability
+        # must be no later than the cutoff. UNKNOWN is not silently treated as
+        # ORIGINAL: we cannot tell whether the value reflects a later revision.
+        if information_cutoff is not None and _is_aware(information_cutoff):
+            if self.restatement_status is RestatementStatus.UNKNOWN:
+                issues.append(PitIssue(PitReasonCode.RESTATEMENT_NOT_AVAILABLE,
+                                       "restatement_status is UNKNOWN; cannot tell whether "
+                                       "this value reflects a later revision",
+                                       "restatement_status"))
+            elif self.restatement_status is RestatementStatus.AMENDED:
                 if self.restatement_timestamp is None:
                     issues.append(PitIssue(PitReasonCode.RESTATEMENT_NOT_AVAILABLE,
                                            "amended value has no restatement_timestamp",
                                            "restatement_timestamp"))
-                elif _is_aware(self.restatement_timestamp) and self.restatement_timestamp > information_cutoff:
+                elif not _is_aware(self.restatement_timestamp):
+                    issues.append(PitIssue(PitReasonCode.NAIVE_TIMESTAMP,
+                                           "restatement_timestamp has no timezone",
+                                           "restatement_timestamp"))
+                elif self.restatement_timestamp > information_cutoff:
                     issues.append(PitIssue(PitReasonCode.RESTATEMENT_NOT_AVAILABLE,
                                            "amended value became available after the cutoff",
                                            "restatement_timestamp"))
@@ -349,6 +363,68 @@ class PitObservation:
 
     def availability_or_none(self) -> Optional[datetime]:
         return self.public_availability_timestamp
+
+
+# ---------------------------------------------------------------------------
+# Versioned assumption references (WACC / FX) — a string proves nothing
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class PitVintageRef:
+    """A versioned, provenance-bearing reference to a WACC or FX assumption set.
+
+    A version *string* does not establish that the assumption set was available
+    at a historical cutoff: the string could name a series produced years later.
+    This reference therefore carries its own public-availability instant and
+    source, and validates against the cutoff exactly like a PIT observation.
+
+    ``version_id`` is the reproducible identifier (a content hash or explicit
+    vintage tag). The availability instant is the earliest moment that exact
+    version was public; it is never inferred from the version string.
+    """
+
+    version_id: str
+    public_availability_timestamp: Optional[datetime] = None
+    source_id: Optional[str] = None
+    source_document_id: Optional[str] = None
+
+    def validate(
+        self,
+        *,
+        information_cutoff: Optional[datetime],
+        missing_code: "PitReasonCode",
+        field_name: str,
+    ) -> PitValidation:
+        """Fail closed on: missing version, missing/naive availability, naive
+        cutoff, future availability, missing provenance."""
+        issues: List[PitIssue] = []
+
+        if _blank(self.version_id):
+            issues.append(PitIssue(missing_code, "version_id is missing", field_name))
+
+        avail = self.public_availability_timestamp
+        if avail is None:
+            issues.append(PitIssue(PitReasonCode.UNKNOWN_PUBLICATION_TIME,
+                                   "public_availability_timestamp is missing", field_name))
+        elif not _is_aware(avail):
+            issues.append(PitIssue(PitReasonCode.NAIVE_TIMESTAMP,
+                                   "public_availability_timestamp has no timezone", field_name))
+
+        if _blank(self.source_id):
+            issues.append(PitIssue(PitReasonCode.SOURCE_PROVENANCE_MISSING,
+                                   "source_id is missing", field_name))
+
+        if information_cutoff is None:
+            issues.append(PitIssue(PitReasonCode.UNKNOWN_PUBLICATION_TIME,
+                                   "information_cutoff is unknown; eligibility unverifiable",
+                                   field_name))
+        elif not _is_aware(information_cutoff):
+            issues.append(PitIssue(PitReasonCode.NAIVE_TIMESTAMP,
+                                   "information_cutoff has no timezone", field_name))
+        elif _is_aware(avail) and avail > information_cutoff:
+            issues.append(PitIssue(PitReasonCode.FUTURE_INFORMATION,
+                                   "vintage became available after the cutoff", field_name))
+
+        return PitValidation.refused(*issues) if issues else PitValidation.valid()
 
 
 # ---------------------------------------------------------------------------
@@ -379,8 +455,11 @@ class PitValuationSnapshot:
     share_count_timestamp: Optional[datetime] = None
 
     financial_data_version_ids: Tuple[str, ...] = ()
-    fx_data_version_ids: Tuple[str, ...] = ()
-    wacc_assumption_version: Optional[str] = None
+    # WACC and FX are versioned *references*, not bare strings: a string cannot
+    # prove the assumption set was public at the cutoff. Both are validated
+    # against the cutoff by ``validate``.
+    wacc_vintage: Optional[PitVintageRef] = None
+    fx_vintages: Tuple[PitVintageRef, ...] = ()
     model_version: Optional[str] = None
 
     input_hash: Optional[str] = None
@@ -422,10 +501,10 @@ class PitValuationSnapshot:
         # assumed. Base currency defaults to USD and is documented.
         if (self.market_price_currency
                 and str(self.market_price_currency).strip().upper() != "USD"
-                and not self.fx_data_version_ids):
+                and not self.fx_vintages):
             issues.append(PitIssue(PitReasonCode.FX_UNAVAILABLE,
                                    f"price currency {self.market_price_currency} needs an "
-                                   f"FX vintage; none supplied", "fx_data_version_ids"))
+                                   f"FX vintage; none supplied", "fx_vintages"))
 
         if self.share_count is None or not _is_finite_number(self.share_count) or self.share_count <= 0:
             issues.append(PitIssue(PitReasonCode.HISTORICAL_SHARE_COUNT_MISSING,
@@ -437,9 +516,24 @@ class PitValuationSnapshot:
         if not self.financial_data_version_ids:
             issues.append(PitIssue(PitReasonCode.DATA_VERSION_MISSING,
                                    "no financial_data_version_ids", "financial_data_version_ids"))
-        if _blank(self.wacc_assumption_version):
+        # WACC: a version string is not proof of availability. A required
+        # vintage reference must exist and be public at the cutoff.
+        if self.wacc_vintage is None:
             issues.append(PitIssue(PitReasonCode.WACC_VINTAGE_MISSING,
-                                   "wacc_assumption_version missing", "wacc_assumption_version"))
+                                   "no wacc_vintage reference", "wacc_vintage"))
+        else:
+            issues.extend(self.wacc_vintage.validate(
+                information_cutoff=self.information_cutoff_timestamp,
+                missing_code=PitReasonCode.WACC_VINTAGE_MISSING,
+                field_name="wacc_vintage",
+            ).issues)
+        # FX: every supplied vintage must itself be public at the cutoff.
+        for ref in self.fx_vintages:
+            issues.extend(ref.validate(
+                information_cutoff=self.information_cutoff_timestamp,
+                missing_code=PitReasonCode.FX_UNAVAILABLE,
+                field_name="fx_vintages",
+            ).issues)
         if _blank(self.model_version):
             issues.append(PitIssue(PitReasonCode.DATA_VERSION_MISSING,
                                    "model_version missing", "model_version"))
@@ -519,13 +613,26 @@ def check_identity_binding(
     """Resolve ``ticker`` at ``instant`` and confirm it is ``entity_id``.
 
     Refuses (``IDENTITY_UNVERIFIED``) when zero or more than one binding covers
-    the instant, or when the covering binding names a different issuer. This is
-    the contract that makes a reused ticker fail closed instead of silently
-    attaching a historical price/fact to the wrong company.
+    the instant, or when the covering binding names a different issuer. Every
+    binding is validated first; a malformed binding is itself a refusal (never
+    silently discarded, which could leave an apparently unambiguous but
+    incomplete identity history). Expected malformed input yields a refusal,
+    never a ``TypeError``/comparison exception.
     """
     issues: List[PitIssue] = []
     if not _is_aware(instant):
         issues.append(PitIssue(PitReasonCode.NAIVE_TIMESTAMP, "instant has no timezone", "instant"))
+        return PitValidation.refused(*issues)
+
+    # Validate every candidate binding before trusting any of them. A malformed
+    # binding is a hard refusal: dropping it could hide that the identity
+    # history is incomplete or that the symbol was reused.
+    for b in bindings:
+        bv = b.validate()
+        if not bv.ok:
+            for i in bv.issues:
+                issues.append(PitIssue(i.code, f"malformed binding: {i.detail}", i.field_name))
+    if issues:
         return PitValidation.refused(*issues)
 
     matching = [b for b in bindings if b.ticker == ticker and b.covers(instant)]
@@ -619,9 +726,10 @@ _SNAP_FIELDS = (
     "valuation_timestamp", "information_cutoff_timestamp", "entity_id",
     "ticker_at_time", "market_price", "market_price_timestamp",
     "market_price_basis", "market_price_currency", "share_count",
-    "share_count_timestamp", "financial_data_version_ids", "fx_data_version_ids",
-    "wacc_assumption_version", "model_version", "input_hash", "output_hash",
+    "share_count_timestamp", "financial_data_version_ids", "wacc_vintage",
+    "fx_vintages", "model_version", "input_hash", "output_hash",
 )
+_VINTAGE_FIELDS = ("version_id", "public_availability_timestamp", "source_id", "source_document_id")
 
 
 def _canonicalize(obj: Any) -> Any:
@@ -633,6 +741,8 @@ def _canonicalize(obj: Any) -> Any:
         return {k: _canonicalize(getattr(obj, k)) for k in _OBS_FIELDS}
     if isinstance(obj, PitValuationSnapshot):
         return {k: _canonicalize(getattr(obj, k)) for k in _SNAP_FIELDS}
+    if isinstance(obj, PitVintageRef):
+        return {k: _canonicalize(getattr(obj, k)) for k in _VINTAGE_FIELDS}
     if isinstance(obj, dict):
         return {str(k): _canonicalize(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

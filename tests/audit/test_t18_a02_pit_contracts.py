@@ -21,6 +21,7 @@ from data.pit_contracts import (
     PitObservation,
     PitReasonCode,
     PitValuationSnapshot,
+    PitVintageRef,
     PriceBasis,
     RestatementStatus,
     canonical_hash,
@@ -52,6 +53,7 @@ def valid_obs(**overrides) -> PitObservation:
         source_id="sec_companyconcept",
         source_document_id="0001193125-10-171791",
         accession_number="0001193125-10-171791",
+        restatement_status=RestatementStatus.ORIGINAL,
     )
     base.update(overrides)
     return PitObservation(**base)
@@ -197,6 +199,12 @@ def test_missing_currency_is_refused():
     assert v.has(PitReasonCode.CURRENCY_MISMATCH)
 
 
+def test_empty_metric_is_refused():
+    v = valid_obs(metric="").check_structure()
+    assert not v.ok
+    assert v.has(PitReasonCode.METRIC_MISSING)
+
+
 def test_non_finite_value_is_refused():
     for bad in (float("nan"), float("inf"), "100"):
         v = valid_obs(value=bad).check_structure()
@@ -310,7 +318,11 @@ def _valid_snapshot(**overrides) -> PitValuationSnapshot:
         share_count=8_700_000_000.0,
         share_count_timestamp=datetime(2010, 7, 30, tzinfo=UTC),
         financial_data_version_ids=("0001193125-10-171791",),
-        wacc_assumption_version="wacc-2010.08",
+        wacc_vintage=PitVintageRef(
+            version_id="wacc-2010.08",
+            public_availability_timestamp=datetime(2010, 7, 1, tzinfo=UTC),
+            source_id="damodaran",
+        ),
         model_version="reverse_dcf-1.0",
         input_hash="deadbeef",
     )
@@ -353,12 +365,15 @@ def test_snapshot_missing_fx_for_non_usd_is_refused():
     assert v.has(PitReasonCode.FX_UNAVAILABLE)
     # with an FX vintage it passes the FX check
     v2 = _valid_snapshot(market_price_currency="EUR",
-                         fx_data_version_ids=("ecb-2010-08-01",)).validate()
+                         fx_vintages=(PitVintageRef(
+                             version_id="ecb-2010-08-01",
+                             public_availability_timestamp=datetime(2010, 8, 1, tzinfo=UTC),
+                             source_id="ecb"),)).validate()
     assert not v2.has(PitReasonCode.FX_UNAVAILABLE)
 
 
 def test_snapshot_missing_wacc_vintage_is_refused():
-    v = _valid_snapshot(wacc_assumption_version=None).validate()
+    v = _valid_snapshot(wacc_vintage=None).validate()
     assert not v.ok
     assert v.has(PitReasonCode.WACC_VINTAGE_MISSING)
 

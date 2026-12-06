@@ -33,3 +33,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 27 | 2026-12-06 12:56 | 316006e | verified | T17 re-audit: clause-4, convergence, residual, routed-out fail-opens; 2810 passed |
 | 28 | 2026-12-06 | (this) | verified | T18-A01 read-only data feasibility audit; verdict PARTIALLY_VERIFIED, PROCEED-NARROWED |
 | 29 | 2026-12-06 | (this) | verified | T18-A02 PIT contracts + reason codes; 42 adversarial + 8 mutation (8/8 killed); full suite 2862 passed |
+| 30 | 2026-12-06 | (this) | verified | T18-A02-R1 review remediation (R1 restatement, R2 WACC/FX vintages, R3 identity); 88 T18 tests, 12/12 mutations; full suite 2900 passed |

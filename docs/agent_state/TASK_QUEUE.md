@@ -32,7 +32,8 @@ breadth. Mathematical correctness (T01) must be established independently —
 production code may not be its own oracle.
 
 | T18-A01 | Historical data feasibility audit (read-only) | DONE | docs/audit/T18_A01_DATA_FEASIBILITY_AUDIT.md — verdict PARTIALLY_VERIFIED, PROCEED-NARROWED |
-| T18-A02 | PIT observation/snapshot dataclasses + reason codes (no I/O) | DONE | data/pit_contracts.py; 42 adversarial + 8 mutation (8/8 killed); awaiting review |
+| T18-A02 | PIT observation/snapshot dataclasses + reason codes (no I/O) | DONE | data/pit_contracts.py; awaiting review |
+| T18-A02-R1 | Review remediation: R1 restatement fail-closed, R2 WACC/FX vintage eligibility, R3 identity malformed input, docs count | DONE | 43 base + 12 mutation (12/12) + 29 remediation + 4 coverage; awaiting review |
 | T18-A03 | SEC companyconcept → filed-dated PIT observations + concept resolver | TODO | |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |

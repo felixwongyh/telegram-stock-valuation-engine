@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 5, T18-A02 PIT contracts)
+**Last updated:** 2026-12-06 (Session 6, T18-A02-R1 review remediation)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -114,3 +114,27 @@ data to VERIFIED and changes no existing SOLVED decision.
 Tests: 42 adversarial (each asserts a specific reason code) + 8 mutation
 (8/8 killed). Full suite 2862 passed, 25 skipped; one pre-existing unrelated
 collection error in `scripts/test_phase1_refactoring.py` (present at 5ff419a).
+
+---
+
+## Session 6 — T18-A02-R1 review remediation (2026-12-06)
+
+Fixed the three issues from the independent review of T18-A02. Contract layer
+only; no fetcher, no reconstruction, no SOLVED change; module still imported by
+no production code.
+
+- **R1** `RestatementStatus.UNKNOWN` now fails closed (`RESTATEMENT_NOT_AVAILABLE`)
+  instead of being treated as ORIGINAL. ORIGINAL passes; AMENDED needs a
+  timezone-aware `restatement_timestamp` <= cutoff.
+- **R2** WACC and FX are now `PitVintageRef` objects (version_id + availability +
+  source) validated against the cutoff, not bare strings. Missing/naive/future/
+  no-provenance all fail closed. Approach A; no fetching, nothing VERIFIED.
+- **R3** `check_identity_binding` validates every binding first; malformed input
+  (naive timestamps, invalid interval, empty ticker/entity) yields a clean
+  refusal and never a TypeError; malformed bindings are not silently discarded.
+- **Docs** reconciled: 18 reason codes (was mis-stated as 16); every code now
+  documented and test-referenced (enforced by a coverage-guard test).
+
+Tests: 43 base + 12 mutation (12/12 killed) + 29 remediation + 4 coverage = 88;
+`tests/audit/` 234 passed; full suite 2900 passed, 25 skipped, plus the
+pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`.

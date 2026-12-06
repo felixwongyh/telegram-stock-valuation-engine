@@ -175,3 +175,41 @@ error with this task's new files removed. Not touched.
 
 **Not done (later tasks):** price basis proof (A05), concept/tag continuity
 (A03), WACC/FX vintages, survivorship (A07).
+
+---
+
+## 2026-12-06 — Session 6: T18-A02-R1 review remediation
+
+Contract layer only. No fetcher, no reconstruction, no SOLVED change; module
+still imported by no production code. Fixed the three independent-review issues.
+
+**R1 — restatement fails closed.** `RestatementStatus.UNKNOWN` was silently
+treated as ORIGINAL because the timestamp checks only ran for AMENDED. Now
+UNKNOWN is refused with `RESTATEMENT_NOT_AVAILABLE` (cannot rule out a later
+revision). ORIGINAL passes under normal rules; AMENDED needs a tz-aware
+`restatement_timestamp` <= cutoff. Mutation 9 proves the branch is load-bearing.
+
+**R2 — WACC/FX temporal eligibility.** A version string proves nothing about
+availability. Replaced `wacc_assumption_version: str` / `fx_data_version_ids:
+tuple[str]` with `PitVintageRef` objects (version_id + public_availability +
+source), validated against the cutoff. Missing/naive/future/no-provenance all
+fail closed. Approach A from the brief; no fetching; nothing marked VERIFIED.
+Mutations 10–11 prove the availability guards are load-bearing.
+
+**R3 — identity binding malformed input.** `check_identity_binding` now validates
+every binding before use; malformed input yields a clean refusal and never leaks
+TypeError from the naive-vs-aware `covers()` comparison; malformed bindings are
+not silently discarded. Mutation 12 proves the pre-validation loop is
+load-bearing (bypassing it makes `covers()` raise).
+
+**Docs.** Reconciled the count (enum has 18, doc had said 16) and enriched the
+per-code meanings; added a coverage-guard test that pins the documented count to
+the enum and requires every code to be documented and test-referenced.
+
+**Tests.** 43 base + 12 mutation (12/12 killed) + 29 remediation + 4 coverage =
+88. `tests/audit/` 234 passed. Full suite 2900 passed, 25 skipped.
+
+**Pre-existing, unrelated.** `scripts/test_phase1_refactoring.py::test_share_count`
+still errors at collection (script function with a `ticker` arg). Present at
+`5ff419a`; identical with this task's files removed. Not touched. The full suite
+is therefore NOT completely clean — this is the only error.
