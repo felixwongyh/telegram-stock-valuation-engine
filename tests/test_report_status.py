@@ -23,6 +23,7 @@ from benchmark.report import (
     build_report,
     snapshot_id,
 )
+from config import GrowthBandVerdict
 
 
 def _solved(**over) -> dict:
@@ -34,7 +35,7 @@ def _solved(**over) -> dict:
         "rd_solver_meta": {"relative_residual": 1e-12, "converged": True,
                            "n_roots_detected": 1, "multiple_roots": False},
         "business_type": "MatureTech",
-        "rd_growth_band_verdict": "WITHIN_BASE_BAND",
+        "rd_growth_band_verdict": GrowthBandVerdict.WITHIN_BASE_BAND.value,
     }
     f.update(over)
     return f
@@ -90,7 +91,18 @@ def test_multiple_roots_are_reported_as_ambiguous() -> None:
 
 
 def test_solved_outside_band_is_flagged_not_hidden() -> None:
-    facts = _solved(rd_growth_band_verdict="OUTSIDE_BASE_BAND")
+    # Must use the value the solver actually stores. The old short-string
+    # "OUTSIDE_BASE_BAND" matched a dead branch and hid a real false-SOLVED.
+    facts = _solved(
+        rd_growth_band_verdict=GrowthBandVerdict.OUTSIDE_BASE_BAND.value
+    )
+    assert build_report({"TEST": facts})["entries"][0]["final_status"] == OUT_OF_BAND
+
+
+def test_solved_extreme_growth_is_flagged_not_hidden() -> None:
+    facts = _solved(
+        rd_growth_band_verdict=GrowthBandVerdict.EXTREME_GROWTH.value
+    )
     assert build_report({"TEST": facts})["entries"][0]["final_status"] == OUT_OF_BAND
 
 

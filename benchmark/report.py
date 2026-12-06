@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from benchmark.registry import BY_TICKER
+from config import GrowthBandVerdict
 
 # ---- final status vocabulary (§1.1) --------------------------------------
 SOLVED = "SOLVED"
@@ -40,6 +41,11 @@ OUT_OF_BAND = "SOLVED_OUTSIDE_ECONOMIC_BAND"  # solved but economically absurd
 # solver may have converged. It must never be folded into NO_SOLUTION (which
 # claims "no root in range") or DATA_ERROR (which claims the fetch failed).
 SHARE_BASIS_BLOCKED = "SHARE_BASIS_BLOCKED"
+#: A solve that converged but rests on a cash-flow base the solver itself
+#: flagged unreliable. Distinct from OUT_OF_BAND (economics implausible) and
+#: from DATA_ERROR (inputs unusable): the number exists but must not be read as
+#: a normal valuation conclusion.
+DATA_QUALITY_WARNING = "DATA_QUALITY_WARNING"
 
 _STATUS_MAP = {
     "Solved": SOLVED,
@@ -165,8 +171,17 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
         if meta.get("converged") is None:
             return NON_CONVERGENT, "solver did not record convergence"
         verdict = facts.get("rd_growth_band_verdict")
-        if verdict == "OUTSIDE_BASE_BAND":
+        # Compare against the *enum values the solver actually stores*
+        # (``SOLVED_OUTSIDE_BASE_BAND`` ...), not the short suffixes. The two
+        # vocabularies drifted once already: a short-string compare here left
+        # every out-of-band solve reported as plain SOLVED.
+        if verdict in (
+            GrowthBandVerdict.OUTSIDE_BASE_BAND.value,
+            GrowthBandVerdict.EXTREME_GROWTH.value,
+        ):
             return OUT_OF_BAND, "solved, but implied growth is economically implausible"
+        if verdict == GrowthBandVerdict.DATA_QUALITY_WARNING.value:
+            return DATA_QUALITY_WARNING, "solved, but the cash-flow base is unreliable"
         return SOLVED, "unique root inside the price residual bar"
 
     return mapped, f"solver reported {raw!r}"
@@ -240,5 +255,5 @@ def build_report(raw: dict[str, dict[str, Any]]) -> dict[str, Any]:
 __all__ = [
     "TickerReport", "build_report", "build_entry", "snapshot_id",
     "SOLVED", "NO_SOLUTION", "DATA_ERROR", "MODEL_NOT_APPLICABLE",
-    "NON_CONVERGENT", "MULTIPLE_ROOTS", "OUT_OF_BAND",
+    "NON_CONVERGENT", "MULTIPLE_ROOTS", "OUT_OF_BAND", "DATA_QUALITY_WARNING",
 ]
