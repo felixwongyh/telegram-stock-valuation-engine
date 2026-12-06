@@ -9,13 +9,13 @@ actually run and produced a report under `reports/stress_tests/`.
 | T01 | Mathematical correctness (independent) | PASS (19) | T01_REPORT |
 | T02 | Reverse-valuation correctness | PASS (25) | T02_REPORT |
 | T03 | Financial data quality | PASS (49 tickers, 0 false-SOLVED) | T03_REPORT |
-| T04 | Cross-industry | NOT_TESTED | — |
+| T04 | Cross-industry | PASS (15) | T04_REPORT |
 | T05 | Market regimes | PASS (8) | T05_REPORT |
 | T06 | Extreme cases | PASS (14) | T06_REPORT |
 | T07 | Evidence quality | PASS (6) | T07_REPORT |
 | T08 | False-SOLVED adversarial | PASS (fixed KI-02) | T08_REPORT |
 | T09 | Solved eligibility | PASS (25) | T09_REPORT |
-| T10 | Mutation | PASS (13/13 killed) | T10_REPORT |
+| T10 | Mutation | PASS (14/14 killed) | T10_REPORT |
 | T11 | Regression | NOT_TESTED | — |
 | T12 | Data/cache isolation | NOT_TESTED | — |
 | RES-01..05 | Resilience | NOT_TESTED | — |

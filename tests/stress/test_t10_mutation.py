@@ -48,6 +48,7 @@ TEST_SUBSET = [
     "tests/stress/test_t05_market_regime.py",
     "tests/stress/test_t06_extreme_inputs.py",
     "tests/stress/test_t07_evidence_quality.py",
+    "tests/stress/test_t04_cross_industry.py",
 ]
 
 
@@ -138,6 +139,12 @@ MUTATIONS = [
         "benchmark/collector.py",
         '        facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}',
         '        facts.rd_fcf_base_quality = {}',
+    ),
+    Mutation(
+        "G14-bank-routing", "bank/REIT/insurer decline signal dropped (T04)",
+        "benchmark/collector.py",
+        '        facts.rd_routed_out = "ReverseDCF" in facts.not_applicable_models',
+        "        facts.rd_routed_out = False",
     ),
 ]
 
