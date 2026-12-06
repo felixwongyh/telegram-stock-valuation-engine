@@ -392,15 +392,15 @@ Two items only; no M2–M5, no production valuation/SOLVED/PIT changes.
   is_acquisition_failure **True**, ok False. The added
   `is_acquisition_failure is True` mutant assertion was previously missing.
 - **FIX4-B (SHA docs)** — the six state docs now distinguish the **FIX3 code
-  commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the **authoritative
-  final branch tip** (`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`
-  after FIX4). The code commit is no longer called the branch tip.
+  commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the branch tip
+  immediately after FIX4 (`b31b6ae143ae90a66f890afc18a92ea657e549d5`; historical —
+  **not** the final tip). The code commit is no longer called the branch tip.
 
 Exact SHA record (FIX5, recorded verbatim — do not rely on a command):
 
 - FIX3 code commit = `ccc0e1e1a8967f34266674952fc1337f5411d116` (not the branch tip)
-- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
-- Authoritative remote branch HEAD after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical; remote HEAD immediately after FIX4 = same SHA, **not** the current tip)
+- FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (current authoritative remote branch HEAD = same SHA)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 
 Recorded 404 behaviour (original vs mutant, complete):
@@ -415,3 +415,23 @@ Tests (fresh this session): M1 **69 unit + 11 mutation (11/11)**. `tests/audit/`
 pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
 setup error (`fixture 'ticker' not found`), reported separately and not counted
 as 0 errors. Stop condition honoured: M2–M5 not started.
+
+---
+
+## 2026-12-06 — Session 14: T18-A03-M1-FIX6 historical FIX4 vs current FIX5 HEAD
+
+Documentation-only correction to the branch-tip chronology. No code/test change.
+
+- **FIX6** — earlier FIX5-era docs described `b31b6ae` as the "authoritative final
+  branch tip". That was correct only at the moment FIX4 landed; FIX5 then advanced
+  the branch to `d9f25ec`. All current-state records now separate the two:
+  - **Historical — FIX4 completion:** FIX4 commit
+    `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote HEAD immediately after FIX4 =
+    same SHA (**not** the current tip).
+  - **Current — after FIX5:** FIX5 commit
+    `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; **current authoritative remote
+    branch HEAD = same SHA**.
+  - Main remains `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+- FIX3 remains labelled a code/test commit only, not the branch tip. Historical
+  test results were not rewritten (FIX4 totals 69 unit + 11 mutation; full suite
+  2992 passed, 25 skipped, 1 separate pre-existing setup error).

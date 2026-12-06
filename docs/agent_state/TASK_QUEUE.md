@@ -40,7 +40,8 @@ production code may not be its own oracle.
 | T18-A03-M1-FIX2 | Final close-out: offline-only test UA, real M8/M9 mutants, doc SHA alignment | DONE | 69 unit + 10 mutation (10/10); reviewed |
 | T18-A03-M1-FIX3 | M3 404 missing-vs-error real mutation; doc totals staged | DONE | 69 unit + 11 mutation (11/11); reviewed |
 | T18-A03-M1-FIX4 | Complete M3 404 assertions (acquisition-failure) + SHA doc alignment | DONE | 69 unit + 11 mutation (11/11); reviewed |
-| T18-A03-M1-FIX5 | Record exact authoritative branch tip (docs only) | DONE | FIX3 code `ccc0e1e1a8967f34266674952fc1337f5411d116`; FIX4/remote HEAD `b31b6ae143ae90a66f890afc18a92ea657e549d5`; main `730702d`; awaiting review |
+| T18-A03-M1-FIX5 | Record exact authoritative branch tip (docs only) | DONE | FIX3 code commit (not tip) `ccc0e1e1a8967f34266674952fc1337f5411d116`; FIX4 commit = branch HEAD immediately after FIX4 `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical); main `730702d`; reviewed |
+| T18-A03-M1-FIX6 | Distinguish historical FIX4 HEAD from current FIX5 HEAD (docs only) | DONE | FIX4 `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical, not current tip); FIX5 `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` = current remote HEAD; main `730702d`; awaiting review |
 | T18-A03-M2..M5 | Filing-dated extraction, concept resolver, PIT cutoff, adversarial | TODO | M2 blocked on M1 review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |

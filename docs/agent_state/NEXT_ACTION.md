@@ -1,6 +1,6 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T18-A03-M1-FIX5 complete (documentation-only) — awaiting independent review before T18-A03-M2.
+**CURRENT TASK:** T18-A03-M1-FIX6 complete (documentation-only) — awaiting independent review before T18-A03-M2.
 
 **LAST VERIFIED STATE:** full suite `2992 passed, 25 skipped, 0 failed` (+1
 pre-existing unrelated setup error in `scripts/test_phase1_refactoring.py`,
@@ -14,10 +14,12 @@ remains but the vintage-leak defect is fixed and handled explicitly).
 
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`.
 FIX3 code commit `ccc0e1e1a8967f34266674952fc1337f5411d116` (code only — **not**
-the branch tip). FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
-Authoritative remote branch HEAD after FIX4 =
-`b31b6ae143ae90a66f890afc18a92ea657e549d5`. No PR opened, `main` untouched at
-`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+the branch tip). Historical FIX4 completion: FIX4 commit
+`b31b6ae143ae90a66f890afc18a92ea657e549d5`, remote HEAD immediately after FIX4 =
+`b31b6ae143ae90a66f890afc18a92ea657e549d5` (**not** the current tip). Current after
+FIX5: FIX5 commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` = **current
+authoritative remote branch HEAD** `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`.
+No PR opened, `main` untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 **NEXT ACTION:** review the T18-A03-M1 SEC raw evidence fetcher
 (`docs/audit/T18_A03_M1_SEC_FETCHER.md`). On approval, begin T18-A03-M2

@@ -202,7 +202,7 @@ zero errors).
 | # | Finding | Fix |
 |---|---|---|
 | FIX4-A | Mutant branch of `test_m3_404_not_treated_as_success` asserted status, `is_missing`, `ok` but not `is_acquisition_failure`, so the complete missing-vs-failure distinction was not enforced on the mutant side | Added `assert m.is_acquisition_failure is True` (mutant). Both sides now assert all four properties: original (`NOT_FOUND`, missing=True, acquisition_failure=False, ok=False) and mutant (`HTTP_ERROR`, missing=False, acquisition_failure=True, ok=False). |
-| FIX4-B | Docs called the FIX3 code commit the "branch tip" | Six state docs now distinguish the **FIX3 code commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the **authoritative final branch tip** `b31b6ae143ae90a66f890afc18a92ea657e549d5` (the FIX4 commit and independently verified remote branch HEAD). |
+| FIX4-B | Docs called the FIX3 code commit the "branch tip" | Six state docs now distinguish the **FIX3 code commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the branch HEAD immediately after FIX4 `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical at that stage; superseded as the current tip by FIX5 — see §14–§15). |
 
 FIX4 totals (fresh execution): **69 unit + 11 mutation (11/11 killed)**.
 `tests/audit/` **326 passed**. Full suite **2992 passed, 25 skipped, 1 error**
@@ -213,10 +213,22 @@ FIX4 totals (fresh execution): **69 unit + 11 mutation (11/11 killed)**.
 Exact SHA record, verbatim (do not rely on a command or another report):
 
 - FIX3 code commit = `ccc0e1e1a8967f34266674952fc1337f5411d116` (code/test only — **not** the branch tip)
-- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
-- Authoritative remote branch HEAD after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical; remote HEAD immediately after FIX4 = same SHA, **not** the current tip)
+- FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (current authoritative remote branch HEAD = same SHA)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 
 No production code or test logic changed. Test totals unchanged (69 unit + 11
 mutation; `tests/audit/` 326; full suite 2992 passed, 25 skipped, 1 separate
 pre-existing setup error).
+
+## 15. FIX6 historical FIX4 HEAD vs current FIX5 HEAD (documentation-only)
+
+Chronology corrected so no record calls the FIX4 SHA the current tip:
+
+- **Historical — FIX4 completion:** FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote branch HEAD immediately after FIX4 = same SHA. Correct at that stage; **not** the current tip.
+- **Current — after FIX5:** FIX5 documentation commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; **current authoritative remote branch HEAD = same SHA**.
+- **Main:** `730702d772c56c3ec1150dce4a79f58e9afcb76d` (untouched).
+- **FIX3:** remains a code/test commit only (`ccc0e1e1a8967f34266674952fc1337f5411d116`), not the branch tip.
+
+Documentation-only; no production code or test logic changed; historical test
+results not rewritten.

@@ -1,12 +1,15 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 13, T18-A03-M1-FIX5 record exact authoritative branch tip)
+**Last updated:** 2026-12-06 (Session 14, T18-A03-M1-FIX6 distinguish historical FIX4 HEAD from current FIX5 HEAD)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Main (untouched):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 **FIX3 code commit:** `ccc0e1e1a8967f34266674952fc1337f5411d116` — code/test change only, **not** the branch tip.
-**FIX4 commit:** `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
-**Authoritative remote branch HEAD after FIX4:** `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
+
+Chronology (historical vs current):
+- **Historical — FIX4 completion:** FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote branch HEAD immediately after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (**not** the current tip).
+- **Current — after FIX5:** FIX5 documentation commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; **current authoritative remote branch HEAD = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`**.
+
 Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
 ---
