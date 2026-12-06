@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 6, T18-A02-R1 review remediation)
+**Last updated:** 2026-12-06 (Session 7, T18-A02-R1-FIX1 runtime-type fail-closed)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -138,3 +138,27 @@ no production code.
 Tests: 43 base + 12 mutation (12/12 killed) + 29 remediation + 4 coverage = 88;
 `tests/audit/` 234 passed; full suite 2900 passed, 25 skipped, plus the
 pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`.
+
+---
+
+## Session 7 — T18-A02-R1-FIX1 (2026-12-06)
+
+Fixed the remaining independent-review finding: `restatement_status` was checked
+only by identity (`is UNKNOWN` / `is AMENDED`), so a non-enum value (`None`,
+`"unknown"`, `"original"`, an arbitrary object) skipped both branches and was
+admitted as if ORIGINAL.
+
+- **Fix:** `check_structure` rejects any non-`RestatementStatus` value with the
+  new `RESTATEMENT_STATUS_INVALID` code, so the refusal flows through
+  `validate()` and `resolve_observations()`. No string coercion; nothing defaults
+  to ORIGINAL. `check_temporal` also guards the identity comparisons so a
+  malformed value can never be compared.
+- **Valid behaviour preserved:** ORIGINAL admissible; AMENDED admissible only
+  with a tz-aware `restatement_timestamp` <= cutoff; UNKNOWN still refused.
+- **Reason codes:** now 19 (`RESTATEMENT_STATUS_INVALID` added; documented and
+  test-referenced, enforced by the coverage-guard test).
+
+Tests: 43 base + 13 mutation (13/13 killed) + 40 remediation + 4 coverage = 100;
+`tests/audit/` 246 passed; full suite 2912 passed, 25 skipped, plus the
+pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`
+(from `5ff419a`).

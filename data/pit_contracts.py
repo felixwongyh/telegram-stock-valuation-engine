@@ -92,6 +92,7 @@ class PitReasonCode(str, Enum):
     # --- structural extensions -------------------------------------------
     METRIC_MISSING = "METRIC_MISSING"
     VALUE_MISSING = "VALUE_MISSING"
+    RESTATEMENT_STATUS_INVALID = "RESTATEMENT_STATUS_INVALID"
 
     @property
     def code(self) -> str:
@@ -190,6 +191,17 @@ def _blank(s: Optional[str]) -> bool:
     return s is None or not str(s).strip()
 
 
+def _restatement_status_valid(status: Any) -> bool:
+    """True only for a genuine ``RestatementStatus`` member.
+
+    Dataclass annotations do not enforce types at runtime, so ``None``, the
+    strings ``"unknown"``/``"original"``, ints or arbitrary objects can reach
+    ``restatement_status``. None of those may be treated as ORIGINAL: they are
+    rejected explicitly rather than silently coerced or defaulted.
+    """
+    return isinstance(status, RestatementStatus)
+
+
 # ---------------------------------------------------------------------------
 # PIT observation
 # ---------------------------------------------------------------------------
@@ -266,6 +278,15 @@ class PitObservation:
                 issues.append(PitIssue(PitReasonCode.NAIVE_TIMESTAMP,
                                        f"{fname} has no timezone; UTC is not assumed", fname))
 
+        # restatement_status must be a real RestatementStatus member. A missing
+        # or malformed value (None, "unknown", arbitrary object) must never be
+        # silently treated as ORIGINAL.
+        if not _restatement_status_valid(self.restatement_status):
+            issues.append(PitIssue(PitReasonCode.RESTATEMENT_STATUS_INVALID,
+                                   f"restatement_status is not a RestatementStatus "
+                                   f"(got {type(self.restatement_status).__name__})",
+                                   "restatement_status"))
+
         # filing_date must be real and must not be a period_end substitution.
         if self.filing_date is None:
             issues.append(PitIssue(PitReasonCode.UNKNOWN_PUBLICATION_TIME,
@@ -333,7 +354,10 @@ class PitObservation:
         # Restatement status must be *known* and, if amended, its own availability
         # must be no later than the cutoff. UNKNOWN is not silently treated as
         # ORIGINAL: we cannot tell whether the value reflects a later revision.
-        if information_cutoff is not None and _is_aware(information_cutoff):
+        # A malformed (non-enum) status is refused structurally; do not compare
+        # it here so no garbage value can slip through as an implicit ORIGINAL.
+        if (information_cutoff is not None and _is_aware(information_cutoff)
+                and _restatement_status_valid(self.restatement_status)):
             if self.restatement_status is RestatementStatus.UNKNOWN:
                 issues.append(PitIssue(PitReasonCode.RESTATEMENT_NOT_AVAILABLE,
                                        "restatement_status is UNKNOWN; cannot tell whether "

@@ -213,3 +213,44 @@ the enum and requires every code to be documented and test-referenced.
 still errors at collection (script function with a `ticker` arg). Present at
 `5ff419a`; identical with this task's files removed. Not touched. The full suite
 is therefore NOT completely clean — this is the only error.
+
+---
+
+## 2026-12-06 — Session 7: T18-A02-R1-FIX1 runtime-type fail-closed
+
+Contract layer only. No fetcher, no reconstruction, no SOLVED change; module
+still imported by no production code.
+
+**Defect.** `PitObservation.check_temporal` tested `restatement_status` with
+identity (`is UNKNOWN` / `is AMENDED`). Dataclass annotations do not enforce
+runtime types, so `None`, `"unknown"`, `"original"`, ints, or arbitrary objects
+skipped both branches and were admitted as if ORIGINAL — a fail-open bug
+confirmed by reproduction (all five malformed values passed `validate()`).
+
+**Fix.** Added `RESTATEMENT_STATUS_INVALID` (19th reason code). `check_structure`
+now refuses any value that is not a genuine `RestatementStatus` member, so the
+refusal flows through the real `validate()` path and therefore blocks
+`resolve_observations()` (which drops observations failing `validate`).
+`check_temporal` also guards its identity comparisons with the same type check so
+a malformed value is never compared. No string coercion; no defaulting to
+ORIGINAL.
+
+**Valid behaviour preserved.** ORIGINAL admissible under normal rules; AMENDED
+admissible only with a tz-aware `restatement_timestamp` <= cutoff; UNKNOWN still
+refused with `RESTATEMENT_NOT_AVAILABLE`.
+
+**Tests.** Added positive (ORIGINAL, AMENDED-before-cutoff) and negative (UNKNOWN,
+None, "unknown", "original", arbitrary object, int, list) cases asserting
+`validate()` refuses, the specific code is present, and `resolve_observations()`
+admits nothing. Mutation 13 is load-bearing: with the guard disabled, `"original"`
+passes every remaining check and is admitted by `resolve_observations`; the test
+fails if the guard is removed from the production path (verified by temporarily
+deleting the guard and observing the failure, then restoring).
+
+Totals: 43 base + 13 mutation (13/13 killed) + 40 remediation + 4 coverage = 100;
+`tests/audit/` 246 passed; full suite 2912 passed, 25 skipped.
+
+**Pre-existing, unrelated.** `scripts/test_phase1_refactoring.py::test_share_count`
+still errors at collection (a script function using `return` instead of `assert`).
+Present at `5ff419a`; reproduces with this task's files removed. Not touched. The
+full suite is therefore NOT completely clean — this is the only error.

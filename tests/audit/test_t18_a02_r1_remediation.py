@@ -22,6 +22,7 @@ from data.pit_contracts import (
     PriceBasis,
     RestatementStatus,
     check_identity_binding,
+    resolve_observations,
 )
 
 UTC = timezone.utc
@@ -308,3 +309,83 @@ def test_r3_naive_instant_is_refused():
                                instant=datetime(2016, 6, 1), bindings=_bindings())
     assert not v.ok
     assert v.has(PitReasonCode.NAIVE_TIMESTAMP)
+
+
+# ===========================================================================
+# FIX1 — restatement_status runtime type is enforced (dataclasses do not
+# enforce annotations, so None / "unknown" / arbitrary objects must fail closed)
+# ===========================================================================
+MALFORMED_STATUSES = [None, "unknown", "original", 42, object(), 1.0, ["ORIGINAL"]]
+
+
+def test_fix1_original_is_admissible():
+    assert obs(restatement_status=RestatementStatus.ORIGINAL).validate(
+        information_cutoff=CUTOFF).ok
+
+
+def test_fix1_amended_before_cutoff_is_admissible():
+    v = obs(restatement_status=RestatementStatus.AMENDED,
+            restatement_timestamp=datetime(2010, 8, 1, tzinfo=UTC)).validate(
+                information_cutoff=CUTOFF)
+    assert v.ok, v.codes
+
+
+def test_fix1_unknown_is_refused():
+    v = obs(restatement_status=RestatementStatus.UNKNOWN).validate(information_cutoff=CUTOFF)
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_NOT_AVAILABLE)
+
+
+def test_fix1_none_is_refused():
+    v = obs(restatement_status=None).validate(information_cutoff=CUTOFF)
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+
+def test_fix1_string_unknown_is_refused():
+    v = obs(restatement_status="unknown").validate(information_cutoff=CUTOFF)
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+
+def test_fix1_string_original_is_refused():
+    """A string that *looks* valid must not be coerced to ORIGINAL."""
+    v = obs(restatement_status="original").validate(information_cutoff=CUTOFF)
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+
+def test_fix1_arbitrary_object_is_refused():
+    v = obs(restatement_status=object()).validate(information_cutoff=CUTOFF)
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+
+def test_fix1_int_and_list_are_refused():
+    for bad in (42, 1.0, ["ORIGINAL"]):
+        v = obs(restatement_status=bad).validate(information_cutoff=CUTOFF)
+        assert not v.ok, f"{bad!r} was admitted"
+        assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID), f"{bad!r} wrong code"
+
+
+def test_fix1_malformed_status_rejected_by_structure_too():
+    """check_structure (no cutoff) also rejects a malformed status, so the guard
+    is not dependent on a cutoff being supplied."""
+    v = obs(restatement_status="original").check_structure()
+    assert not v.ok
+    assert v.has(PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+
+def test_fix1_resolve_observations_does_not_admit_malformed_status():
+    """The refusal must survive the real resolve path, not just validate()."""
+    for bad in MALFORMED_STATUSES:
+        chosen, _ = resolve_observations(
+            [obs(restatement_status=bad)], information_cutoff=CUTOFF)
+        assert chosen == (), f"resolve admitted a malformed status {bad!r}"
+
+
+def test_fix1_resolve_observations_still_admits_valid_original():
+    """Anti-vacuity: the resolve path is not simply refusing everything."""
+    chosen, _ = resolve_observations(
+        [obs(restatement_status=RestatementStatus.ORIGINAL)], information_cutoff=CUTOFF)
+    assert len(chosen) == 1

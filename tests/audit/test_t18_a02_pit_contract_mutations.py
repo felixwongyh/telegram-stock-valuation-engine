@@ -296,3 +296,31 @@ def test_m12_identity_binding_validation_guard_is_load_bearing():
         raised = True
     assert raised, ("covers() did not raise on a naive binding — the validation "
                     "loop would then be unnecessary, contradicting the fix")
+
+
+# --------------------------------------------------------------- mutation 13 (FIX1)
+def test_m13_restatement_status_type_guard_is_load_bearing():
+    """The runtime-type guard is what refuses a malformed restatement_status.
+    Disable it (make every value "valid") and prove that a string status that
+    is *not* UNKNOWN/AMENDED then passes every remaining check and is admitted
+    through the real resolve path — so the guard is load-bearing, not decorative.
+
+    A malformed value such as "original" is not an enum member, so with the guard
+    removed both the UNKNOWN and AMENDED branches are skipped and nothing else
+    refuses it: it would be silently treated as ORIGINAL.
+    """
+    bad = _obs(restatement_status="original")  # string, not a RestatementStatus
+
+    # Real path: refused with the specific code.
+    assert not bad.validate(information_cutoff=CUTOFF).ok
+    assert bad.validate(information_cutoff=CUTOFF).has(
+        PitReasonCode.RESTATEMENT_STATUS_INVALID)
+
+    # Disable the guard entirely.
+    with patch.object(pc, "_restatement_status_valid", lambda status: True):
+        v = bad.validate(information_cutoff=CUTOFF)
+        assert v.ok, "type guard is dead — malformed status admitted with guard disabled"
+        chosen, _ = pc.resolve_observations([bad], information_cutoff=CUTOFF)
+        assert len(chosen) == 1, (
+            "resolve path did not admit the malformed observation even with the "
+            "guard disabled — the mutation is not exercising the real path")

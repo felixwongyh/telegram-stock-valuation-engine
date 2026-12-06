@@ -20,7 +20,7 @@ New module `data/pit_contracts.py` (no production module imports it):
 
 | Type | Purpose |
 |---|---|
-| `PitReasonCode` | 18 stable, machine-readable refusal codes (16 from the brief + `METRIC_MISSING` / `VALUE_MISSING` structural extensions). |
+| `PitReasonCode` | 19 stable, machine-readable refusal codes (16 from the brief + `METRIC_MISSING`, `VALUE_MISSING`, `RESTATEMENT_STATUS_INVALID` structural extensions). |
 | `RestatementStatus` | `ORIGINAL` / `AMENDED` / `UNKNOWN`. |
 | `PriceBasis` | `RAW` / `ADJUSTED` / `UNVERIFIED`; only `RAW` is admissible. |
 | `DataQualityStatus` | Trust ladder; this module never assigns `VERIFIED`. |
@@ -96,6 +96,7 @@ A `filing_date` is a date. The module never invents an intraday publication time
 | `CURRENCY_MISMATCH` | Currency missing. |
 | `METRIC_MISSING` *(extension)* | Metric name empty. |
 | `VALUE_MISSING` *(extension)* | Value missing / non-finite / non-numeric. |
+| `RESTATEMENT_STATUS_INVALID` *(extension)* | `restatement_status` is not a `RestatementStatus` member (`None`, a string such as `"unknown"`/`"original"`, or an arbitrary object). Dataclass annotations do not enforce runtime types, so this is rejected explicitly and never coerced or defaulted to `ORIGINAL`. |
 
 Every code is a **refusal**. No code is a warning that lets data through, and no
 broad `except` converts a failure into a success.
@@ -113,13 +114,14 @@ no/overlapping bindings, snapshot price/share/WACC/FX/hash/naive/cutoff cases,
 structural-valid-but-temporal-invalid, data-quality not promoted, hash
 determinism).
 
-**Mutation suite** `tests/audit/test_t18_a02_pit_contract_mutations.py` — 12
+**Mutation suite** `tests/audit/test_t18_a02_pit_contract_mutations.py` — 13
 mutation tests. Each neuters one guard (via `unittest.mock.patch` on the real
 module) and asserts the defect then slips through — i.e. the guard is
 load-bearing. Includes mutation 8 (inverse: an over-strict `retrieved_at` rule
-was *not* added) and mutations 9–12 for the R1/R2/R3 remediations below.
+was *not* added), mutations 9–12 for the R1/R2/R3 remediations, and mutation
+13 for the R1-FIX1 runtime-type guard.
 
-**Remediation suite** `tests/audit/test_t18_a02_r1_remediation.py` — 29 tests
+**Remediation suite** `tests/audit/test_t18_a02_r1_remediation.py` — 40 tests
 covering R1 (restatement status), R2 (WACC/FX vintage eligibility) and R3
 (identity-binding malformed input), each with positive baselines and negative
 assertions on the specific reason code.
@@ -143,6 +145,17 @@ later revision. `ORIGINAL` passes under the normal structural/provenance rules;
 cutoff (missing → `RESTATEMENT_NOT_AVAILABLE`, naive → `NAIVE_TIMESTAMP`, future
 → `RESTATEMENT_NOT_AVAILABLE`). Mutation 9 proves the `UNKNOWN` branch is what
 refuses it.
+
+**R1-FIX1 — runtime type is enforced.** Dataclass annotations do not enforce
+types at runtime, so `restatement_status` could hold `None`, a string like
+`"unknown"`/`"original"`, or an arbitrary object; the identity comparisons
+(`is UNKNOWN` / `is AMENDED`) would then skip both branches and admit the value
+as if it were `ORIGINAL`. `check_structure` now rejects any non-`RestatementStatus`
+value with `RESTATEMENT_STATUS_INVALID`, so the refusal flows through
+`validate()` and `resolve_observations()` (which drops any observation failing
+`validate`). No string is coerced and nothing defaults to `ORIGINAL`. Mutation 13
+proves the guard is load-bearing: with it disabled, `"original"` passes every
+remaining check and is admitted by `resolve_observations`.
 
 **R2 — WACC/FX temporal eligibility.** A version *string* proves nothing about
 historical availability. WACC and FX are now `PitVintageRef` objects carrying
