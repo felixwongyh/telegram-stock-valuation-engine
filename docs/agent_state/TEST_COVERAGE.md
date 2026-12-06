@@ -16,6 +16,6 @@ actually run and produced a report under `reports/stress_tests/`.
 | T08 | False-SOLVED adversarial | PASS (fixed KI-02) | T08_REPORT |
 | T09 | Solved eligibility | PASS (25) | T09_REPORT |
 | T10 | Mutation | PASS (17/17 killed) | T10_REPORT |
-| T11 | Regression | NOT_TESTED | — |
+| T11 | Regression | PASS (6) | T11_REPORT |
 | T12 | Data/cache isolation | PASS (22) | T12_REPORT |
 | RES-01..05 | Resilience | PASS (9) | RES_REPORT |
