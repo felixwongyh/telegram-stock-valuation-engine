@@ -43,6 +43,7 @@ TEST_SUBSET = [
     "tests/stress/test_t08_false_solved.py",
     "tests/test_reverse_dcf.py",
     "tests/test_report_status.py",
+    "tests/stress/test_t09_solved_eligibility.py",
 ]
 
 
@@ -97,6 +98,18 @@ MUTATIONS = [
         "benchmark/report.py",
         "        if rr is not None and not math.isfinite(rr):",
         "        if False:",
+    ),
+    Mutation(
+        "G8-eligibility-residual", "eligibility residual clause forced True",
+        "models/solved_eligibility.py",
+        "        and meta[\"relative_residual\"] <= price_residual_tol\n    )",
+        "        and True\n    )",
+    ),
+    Mutation(
+        "G9-eligibility-recompute", "eligibility independent-recompute forced True",
+        "models/solved_eligibility.py",
+        "    if recompute_ev is None or not _finite(implied_revenue_cagr):\n        checks[\"root_independently_recomputed\"] = False",
+        "    if False:\n        checks[\"root_independently_recomputed\"] = False",
     ),
 ]
 
