@@ -1,0 +1,361 @@
+"""T18-A03-M1 — SEC raw evidence fetcher tests.
+
+Everything here is offline and deterministic: a fake HTTP client is injected and
+the clock/sleep are stubbed, so no test touches the network. The tests enforce
+the two properties M1 exists to guarantee:
+
+1. No acquisition failure is ever reported as an empty success.
+2. Raw evidence is preserved verbatim, content-addressed, and write-once.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from data.sec_edgar_client import (
+    DEFAULT_USER_AGENT,
+    EvidenceRecord,
+    SecEdgarClient,
+    SecFetchStatus,
+    SecOutcome,
+    SecRawEvidenceStore,
+)
+
+UTC = timezone.utc
+FIXED_NOW = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
+
+
+class _Resp:
+    def __init__(self, status_code: int = 200, content: bytes = b"", json_raises: bool = False):
+        self.status_code = status_code
+        self.content = content
+        self._json_raises = json_raises
+
+    def json(self):
+        if self._json_raises:
+            raise ValueError("invalid json")
+        return json.loads(self.content.decode("utf-8"))
+
+
+class FakeClient:
+    """Serves a scripted sequence of responses per URL; records every request."""
+
+    def __init__(self, responses):
+        # responses: dict[url-substring] -> _Resp | list[_Resp] | Exception
+        self._responses = responses
+        self.calls: list[tuple[str, dict]] = []
+        self._counts: dict[str, int] = {}
+
+    def get(self, url, headers=None, **kw):
+        self.calls.append((url, headers or {}))
+        for needle, resp in self._responses.items():
+            if needle in url:
+                if isinstance(resp, Exception):
+                    raise resp
+                if isinstance(resp, list):
+                    i = self._counts.get(needle, 0)
+                    self._counts[needle] = i + 1
+                    return resp[min(i, len(resp) - 1)]
+                return resp
+        return _Resp(404, b"")
+
+    def close(self):
+        pass
+
+
+def make_client(responses, *, max_retries=3):
+    sleeps: list[float] = []
+    return (
+        SecEdgarClient(
+            client=FakeClient(responses),
+            now_fn=lambda: FIXED_NOW,
+            sleep_fn=sleeps.append,
+            monotonic_fn=lambda: 0.0,
+            min_interval_seconds=0.0,
+            max_retries=max_retries,
+        ),
+        sleeps,
+    )
+
+
+GOOD = b'{"cik": "0000789019", "entityName": "MICROSOFT CORP"}'
+
+
+# ===========================================================================
+# Success path
+# ===========================================================================
+def test_success_returns_ok_with_body_and_sha():
+    client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.OK
+    assert out.ok
+    assert out.body == GOOD
+    assert out.sha256 == hashlib.sha256(GOOD).hexdigest()
+    assert out.http_status == 200
+    assert out.retrieved_at == FIXED_NOW
+
+
+def test_user_agent_sent_on_every_request():
+    client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    client.fetch_companyfacts("789019")
+    _, headers = client._client.calls[0]
+    assert headers["User-Agent"] == DEFAULT_USER_AGENT
+
+
+def test_blank_user_agent_rejected():
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent="   ")
+
+
+# ===========================================================================
+# Every failure mode is distinct and non-OK (never an empty success)
+# ===========================================================================
+@pytest.mark.parametrize(
+    "resp, expected",
+    [
+        (_Resp(403, b"forbidden"), SecFetchStatus.FORBIDDEN),
+        (_Resp(404, b""), SecFetchStatus.NOT_FOUND),
+        (_Resp(500, b"boom"), SecFetchStatus.SERVER_ERROR),
+        (_Resp(503, b"unavailable"), SecFetchStatus.SERVER_ERROR),
+        (_Resp(429, b"slow down"), SecFetchStatus.RATE_LIMITED),
+        (_Resp(400, b"bad"), SecFetchStatus.HTTP_ERROR),
+        (_Resp(200, b""), SecFetchStatus.EMPTY_BODY),
+        (_Resp(200, b"not json {"), SecFetchStatus.MALFORMED_JSON),
+    ],
+)
+def test_failure_modes_are_distinct_and_non_ok(resp, expected):
+    client, _ = make_client({"companyfacts": resp})
+    out = client.fetch_companyfacts("789019")
+    assert out.status is expected
+    assert not out.ok
+    # The critical anti-pattern: a failure must never look like an empty success.
+    if expected in (SecFetchStatus.EMPTY_BODY, SecFetchStatus.NOT_FOUND):
+        assert out.body is None
+    else:
+        # Any body SEC actually returned is preserved for evidence, even on error.
+        assert out.body == resp.content
+
+
+def test_not_found_is_missing_not_failure():
+    client, _ = make_client({"companyfacts": _Resp(404, b"")})
+    out = client.fetch_companyfacts("789019")
+    assert out.is_missing
+    assert not out.is_acquisition_failure
+
+
+def test_rate_limit_is_acquisition_failure_not_missing():
+    client, _ = make_client({"companyfacts": _Resp(429, b"slow")}, max_retries=2)
+    out = client.fetch_companyfacts("789019")
+    assert out.is_acquisition_failure
+    assert not out.is_missing
+
+
+def test_retryable_status_is_retried_then_succeeds():
+    responses = [_Resp(503, b"x"), _Resp(503, b"x"), _Resp(200, GOOD)]
+    client, sleeps = make_client({"companyfacts": responses}, max_retries=3)
+    out = client.fetch_companyfacts("789019")
+    assert out.ok
+    assert out.attempts == 3
+    assert len(sleeps) == 2  # two backoffs before the third attempt
+
+
+def test_retry_exhaustion_preserves_error_body():
+    responses = [_Resp(500, b"err-a"), _Resp(500, b"err-b")]
+    client, _ = make_client({"companyfacts": responses}, max_retries=2)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.SERVER_ERROR
+    assert out.body == b"err-b"  # last error body preserved
+    assert out.attempts == 2
+
+
+def test_timeout_is_classified_and_retried():
+    class ReadTimeout(Exception):
+        pass
+
+    client, sleeps = make_client(
+        {"companyfacts": ReadTimeout("timed out")}, max_retries=2
+    )
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.TIMEOUT
+    assert not out.ok
+    assert out.body is None
+    assert len(sleeps) == 1
+
+
+def test_network_error_is_classified():
+    class ConnectError(Exception):
+        pass
+
+    client, _ = make_client({"companyfacts": ConnectError("no route")})
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.NETWORK_ERROR
+    assert not out.ok
+
+
+def test_forbidden_is_terminal_no_retry():
+    client, sleeps = make_client({"companyfacts": _Resp(403, b"no")}, max_retries=3)
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.FORBIDDEN
+    assert out.attempts == 1
+    assert sleeps == []
+
+
+def test_not_found_is_terminal_no_retry():
+    client, sleeps = make_client({"companyfacts": _Resp(404, b"")}, max_retries=3)
+    out = client.fetch_companyfacts("789019")
+    assert out.attempts == 1
+    assert sleeps == []
+
+
+# ===========================================================================
+# Input validation — invalid identifiers never reach the network
+# ===========================================================================
+@pytest.mark.parametrize("bad_cik", ["abc", "", "0", 0, True, None, -5])
+def test_invalid_cik_returns_invalid_request_without_network(bad_cik):
+    client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    out = client.fetch_companyfacts(bad_cik)
+    assert out.status is SecFetchStatus.INVALID_REQUEST
+    assert client._client.calls == []
+
+
+@pytest.mark.parametrize("bad", ["../etc/passwd", "", "a b", "x" * 200, 123, None])
+def test_invalid_taxonomy_or_tag_rejected(bad):
+    client, _ = make_client({"companyconcept": _Resp(200, GOOD)})
+    out = client.fetch_companyconcept("789019", bad, "Revenues")
+    assert out.status is SecFetchStatus.INVALID_REQUEST
+    out2 = client.fetch_companyconcept("789019", "us-gaap", bad)
+    assert out2.status is SecFetchStatus.INVALID_REQUEST
+    assert client._client.calls == []
+
+
+def test_cik_normalization_forms():
+    assert SecEdgarClient.normalize_cik(789019) == "0000789019"
+    assert SecEdgarClient.normalize_cik("789019") == "0000789019"
+    assert SecEdgarClient.normalize_cik("CIK0000789019") == "0000789019"
+    assert SecEdgarClient.normalize_cik(" 789019 ") == "0000789019"
+
+
+# ===========================================================================
+# Endpoint URL construction
+# ===========================================================================
+def test_companyconcept_url_shape():
+    client, _ = make_client({"companyconcept": _Resp(200, GOOD)})
+    client.fetch_companyconcept("789019", "us-gaap", "Revenues")
+    url, _ = client._client.calls[0]
+    assert url == (
+        "https://data.sec.gov/api/xbrl/companyconcept/CIK0000789019/us-gaap/Revenues.json"
+    )
+
+
+def test_companyfacts_url_shape():
+    client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    client.fetch_companyfacts("789019")
+    url, _ = client._client.calls[0]
+    assert url == "https://data.sec.gov/api/xbrl/companyfacts/CIK0000789019.json"
+
+
+# ===========================================================================
+# Raw evidence store: content-addressed, write-once, reproducible
+# ===========================================================================
+def _ok_outcome(body: bytes, url="u", source_id="s") -> SecOutcome:
+    return SecOutcome(
+        status=SecFetchStatus.OK, url=url, source_id=source_id,
+        retrieved_at=FIXED_NOW, http_status=200, body=body,
+        sha256=hashlib.sha256(body).hexdigest(),
+    )
+
+
+def test_store_preserves_bytes_verbatim(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    body = b'{"entityName": "A\xc2\xa0B"}'  # non-ASCII preserved exactly
+    rec = store.put(_ok_outcome(body))
+    assert rec.sha256 == hashlib.sha256(body).hexdigest()
+    assert store.get_bytes(rec.sha256) == body
+
+
+def test_store_is_write_once_never_overwrites(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    body = b'{"a": 1}'
+    rec1 = store.put(_ok_outcome(body))
+    path = store.root / "raw" / f"{rec1.sha256}.bin"
+    mtime_before = path.stat().st_mtime_ns
+    rec2 = store.put(_ok_outcome(body))  # same bytes again
+    assert rec1.sha256 == rec2.sha256
+    assert path.stat().st_mtime_ns == mtime_before  # untouched
+
+
+def test_store_manifest_is_append_only(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    store.put(_ok_outcome(b'{"a": 1}'))
+    store.put(_ok_outcome(b'{"a": 2}'))
+    recs = store.records()
+    assert len(recs) == 2
+    assert {r.sha256 for r in recs} == {
+        hashlib.sha256(b'{"a": 1}').hexdigest(),
+        hashlib.sha256(b'{"a": 2}').hexdigest(),
+    }
+
+
+def test_store_records_failures_without_payload(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    out = SecOutcome(
+        status=SecFetchStatus.FORBIDDEN, url="u", source_id="s",
+        retrieved_at=FIXED_NOW, http_status=403, body=None, sha256=None,
+        error_detail="HTTP 403",
+    )
+    rec = store.put(out)
+    assert rec.sha256 is None
+    assert rec.http_status == 403
+    assert rec.status == "FORBIDDEN"
+    # Failure recorded, but no raw bytes written.
+    assert not (store.root / "raw").exists() or not any((store.root / "raw").iterdir())
+
+
+def test_divergences_detects_changed_payload_for_same_url(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    store.put(_ok_outcome(b'{"v": 1}', url="https://x/y"))
+    assert store.divergences() == {}  # one payload so far
+    store.put(_ok_outcome(b'{"v": 2}', url="https://x/y"))  # changed bytes
+    div = store.divergences()
+    assert "https://x/y" in div
+    assert len(div["https://x/y"]) == 2
+
+
+def test_identical_payloads_do_not_register_divergence(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    store.put(_ok_outcome(b'{"v": 1}', url="https://x/y"))
+    store.put(_ok_outcome(b'{"v": 1}', url="https://x/y"))
+    assert store.divergences() == {}
+
+
+def test_store_detects_corrupted_evidence(tmp_path):
+    store = SecRawEvidenceStore(tmp_path)
+    rec = store.put(_ok_outcome(b'{"a": 1}'))
+    path = store.root / "raw" / f"{rec.sha256}.bin"
+    path.write_bytes(b"tampered")  # corrupt on disk
+    with pytest.raises(RuntimeError):
+        store.get_bytes(rec.sha256)
+
+
+# ===========================================================================
+# Determinism / reproducibility
+# ===========================================================================
+def test_same_bytes_same_sha_across_clients():
+    c1, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    c2, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    assert c1.fetch_companyfacts("789019").sha256 == c2.fetch_companyfacts("789019").sha256
+
+
+def test_two_identical_payloads_produce_identical_manifest_records(tmp_path):
+    body = GOOD
+    s1 = SecRawEvidenceStore(tmp_path / "a")
+    s2 = SecRawEvidenceStore(tmp_path / "b")
+    r1 = s1.put(_ok_outcome(body))
+    r2 = s2.put(_ok_outcome(body))
+    # Everything except the store root is identical.
+    assert r1.sha256 == r2.sha256
+    assert r1.status == r2.status
+    assert r1.size == r2.size

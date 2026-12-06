@@ -35,3 +35,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 29 | 2026-12-06 | (this) | verified | T18-A02 PIT contracts + reason codes; 42 adversarial + 8 mutation (8/8 killed); full suite 2862 passed |
 | 30 | 2026-12-06 | (this) | verified | T18-A02-R1 review remediation (R1 restatement, R2 WACC/FX vintages, R3 identity); 88 T18 tests, 12/12 mutations; full suite 2900 passed |
 | 31 | 2026-12-06 | (this) | verified | T18-A02-R1-FIX1 runtime-type fail-closed for restatement_status; +RESTATEMENT_STATUS_INVALID (19 codes); 100 T18 tests, 13/13 mutations; full suite 2912 passed |
+| 32 | 2026-12-06 | (this) | verified | T18-A03-M1 SEC raw evidence fetcher (fail-closed status, write-once content-addressed evidence, divergence gate); 44 unit + 6 mutation (6/6); full suite 2962 passed |

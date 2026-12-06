@@ -55,6 +55,9 @@ Thumbs.db
 .cache/telegram_updates/
 !.gitkeep
 
+# SEC raw evidence (externally sourced; hashed + manifest-tracked, never committed)
+data/sec_raw_evidence/
+
 # Logs
 logs/
 *.log

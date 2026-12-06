@@ -254,3 +254,39 @@ Totals: 43 base + 13 mutation (13/13 killed) + 40 remediation + 4 coverage = 100
 still errors at collection (a script function using `return` instead of `assert`).
 Present at `5ff419a`; reproduces with this task's files removed. Not touched. The
 full suite is therefore NOT completely clean — this is the only error.
+
+---
+
+## 2026-12-06 — Session 8: T18-A03-M1 SEC raw evidence fetcher
+
+Micro-task 1 of 5 for T18-A03. No extraction, no concept resolution, no PIT
+construction, no SOLVED/valuation change; module imported by no production code.
+
+**New module `data/sec_edgar_client.py`.**
+- Read-only EDGAR acquisition for `companyfacts`, `companyconcept`, `submissions`.
+- Every acquisition returns `SecOutcome`; only `SecFetchStatus.OK` is success.
+  A 200 with an empty body -> `EMPTY_BODY`; non-JSON -> `MALFORMED_JSON`; 403 ->
+  `FORBIDDEN`; 404 -> `NOT_FOUND`; 429 -> `RATE_LIMITED`; 5xx -> `SERVER_ERROR`;
+  other non-200 -> `HTTP_ERROR`; timeouts/network -> `TIMEOUT`/`NETWORK_ERROR`.
+  No path turns an error into an empty successful dataset.
+- `NOT_FOUND` (missing) is separated from acquisition failure (`is_missing` vs
+  `is_acquisition_failure`).
+- Configurable UA (blank rejected), 0.11 s min interval, retry+backoff on
+  429/5xx, terminal 403/404. Invalid CIK/taxonomy/tag -> `INVALID_REQUEST`
+  without any network call.
+- `SecRawEvidenceStore`: content-addressed write-once bytes (`raw/<sha256>.bin`),
+  append-only `manifest.jsonl`, digest verification on read, and `divergences()`
+  as the reproducibility gate (same URL, different successful payload -> gate
+  failure, never a silent substitution).
+
+**Tests.** 44 unit tests (all failure modes, retries, input validation, storage,
+determinism) + 6 mutation tests. Each mutation was verified load-bearing by
+temporarily deleting the production guard and observing the test fail, then
+restoring. Offline only: fake HTTP client injected, clock/sleep stubbed.
+
+Totals: M1 50 passed; `tests/audit/` 296 passed; full suite 2962 passed, 25
+skipped, plus the pre-existing unrelated `scripts/test_phase1_refactoring.py`
+collection error (present at `5ff419a`; not caused by this work).
+
+**Stop condition.** Per authorization, M2–M5 are NOT started in this batch. Await
+independent review of M1.

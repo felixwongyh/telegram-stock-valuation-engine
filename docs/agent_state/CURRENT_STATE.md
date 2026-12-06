@@ -1,10 +1,10 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 7, T18-A02-R1-FIX1 runtime-type fail-closed)
+**Last updated:** 2026-12-06 (Session 8, T18-A03-M1 SEC raw evidence fetcher)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**Last successful push SHA:** `316006eb3d911d7b6169d6173b44efd3d6391423` (verified remote tip)
+**Last successful push SHA:** `45ab7c116cef559ba7ccfb41965af62508ce4a37` (verified remote tip before M1)
 
 ---
 
@@ -162,3 +162,27 @@ Tests: 43 base + 13 mutation (13/13 killed) + 40 remediation + 4 coverage = 100;
 `tests/audit/` 246 passed; full suite 2912 passed, 25 skipped, plus the
 pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`
 (from `5ff419a`).
+
+---
+
+## Session 8 — T18-A03-M1 (2026-12-06)
+
+SEC as-filed data foundation, micro-task 1 of 5. **No** extraction, concept
+resolution, PIT construction, or SOLVED/valuation change; module imported by no
+production code.
+
+- **`data/sec_edgar_client.py`** (new): read-only EDGAR client for
+  `companyfacts`, `companyconcept`, `submissions`. Every acquisition returns an
+  explicit `SecOutcome`; only `OK` means a trustworthy payload. 403/404/429/5xx,
+  timeout, network error, empty body, malformed JSON each map to a distinct
+  non-OK status. `NOT_FOUND` (missing) is separated from acquisition failure.
+  Configurable UA (blank rejected), 0.11 s min interval, retry+backoff on
+  429/5xx, terminal 403/404. Invalid CIK/taxonomy/tag never hit the network.
+- **`SecRawEvidenceStore`**: content-addressed write-once bytes (`raw/<sha>.bin`),
+  append-only `manifest.jsonl`, `divergences()` reproducibility gate, digest
+  verification on read.
+- **`.gitignore`**: `data/sec_raw_evidence/` excluded (evidence never committed).
+- Tests: 44 unit + 6 mutation (6/6 killed; each guard verified load-bearing by
+  temporary removal). `tests/audit/` 296 passed; full suite 2962 passed, 25
+  skipped, plus the pre-existing unrelated `scripts/test_phase1_refactoring.py`
+  collection error.
