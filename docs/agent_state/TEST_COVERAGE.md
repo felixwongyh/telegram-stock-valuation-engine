@@ -28,3 +28,11 @@ actually run and produced a report under `reports/stress_tests/`.
 | T18-A03-M1-FIX2 | Final close-out (offline UA, real mutants) | PASS (69 unit + 10 mutation 10/10) | T18_A03_M1_SEC_FETCHER |
 | T18-A03-M1-FIX3 | M3 404 missing-vs-error real mutation | PASS (69 unit + 11 mutation 11/11) | T18_A03_M1_SEC_FETCHER |
 | T18-A03-M1-FIX4 | Complete M3 404 assertions + SHA docs | PASS (69 unit + 11 mutation 11/11) | T18_A03_M1_SEC_FETCHER |
+| T18-A03-M1-FIX5 | Record exact authoritative branch tip (docs only; no code/test change) | PASS (unchanged: 69 unit + 11 mutation 11/11) | T18_A03_M1_SEC_FETCHER |
+
+## Exact SHA record (FIX5, verbatim)
+
+- FIX3 code commit = `ccc0e1e1a8967f34266674952fc1337f5411d116` (code/test only — **not** the branch tip)
+- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- Authoritative remote branch HEAD after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`

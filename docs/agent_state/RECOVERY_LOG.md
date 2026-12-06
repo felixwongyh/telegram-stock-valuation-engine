@@ -396,6 +396,13 @@ Two items only; no M2–M5, no production valuation/SOLVED/PIT changes.
   final branch tip** (`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`
   after FIX4). The code commit is no longer called the branch tip.
 
+Exact SHA record (FIX5, recorded verbatim — do not rely on a command):
+
+- FIX3 code commit = `ccc0e1e1a8967f34266674952fc1337f5411d116` (not the branch tip)
+- FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- Authoritative remote branch HEAD after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5`
+- Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
+
 Recorded 404 behaviour (original vs mutant, complete):
 
 | Case | status | is_missing | is_acquisition_failure | ok |

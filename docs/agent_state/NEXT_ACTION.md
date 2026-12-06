@@ -1,6 +1,6 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T18-A03-M1-FIX4 complete — awaiting independent review before T18-A03-M2.
+**CURRENT TASK:** T18-A03-M1-FIX5 complete (documentation-only) — awaiting independent review before T18-A03-M2.
 
 **LAST VERIFIED STATE:** full suite `2992 passed, 25 skipped, 0 failed` (+1
 pre-existing unrelated setup error in `scripts/test_phase1_refactoring.py`,
@@ -12,10 +12,12 @@ reported separately — not counted as 0 errors). M1 69 unit + 11 mutation (11/1
 **KNOWN FAILURES:** none. KI-02/03/04/05/06 fixed (KI-05's AMD 20261123 data gap
 remains but the vintage-leak defect is fixed and handled explicitly).
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. FIX3 code commit
-`ccc0e1e` (code only — not the tip). Authoritative final branch tip:
-`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (after FIX4 this is
-the single FIX4 commit). No PR opened, `main` untouched at `730702d`.
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`.
+FIX3 code commit `ccc0e1e1a8967f34266674952fc1337f5411d116` (code only — **not**
+the branch tip). FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
+Authoritative remote branch HEAD after FIX4 =
+`b31b6ae143ae90a66f890afc18a92ea657e549d5`. No PR opened, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 **NEXT ACTION:** review the T18-A03-M1 SEC raw evidence fetcher
 (`docs/audit/T18_A03_M1_SEC_FETCHER.md`). On approval, begin T18-A03-M2

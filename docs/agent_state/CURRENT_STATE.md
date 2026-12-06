@@ -1,12 +1,13 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 12, T18-A03-M1-FIX4 final 404 assertions + SHA docs)
+**Last updated:** 2026-12-06 (Session 13, T18-A03-M1-FIX5 record exact authoritative branch tip)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
-**Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
+**Main (untouched):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 **FIX3 code commit:** `ccc0e1e1a8967f34266674952fc1337f5411d116` — code/test change only, **not** the branch tip.
-**Authoritative final branch tip:** `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (after FIX4 this is the single FIX4 commit; its exact SHA is in the FIX4 checkpoint report).
-Prior: FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
+**FIX4 commit:** `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
+**Authoritative remote branch HEAD after FIX4:** `b31b6ae143ae90a66f890afc18a92ea657e549d5`.
+Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
 ---
 
