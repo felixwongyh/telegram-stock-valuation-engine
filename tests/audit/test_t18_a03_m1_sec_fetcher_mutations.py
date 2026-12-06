@@ -181,6 +181,7 @@ def test_m3_404_not_treated_as_success():
     m = mutant.fetch_companyfacts("789019")
     assert m.status is SecFetchStatus.HTTP_ERROR
     assert m.is_missing is False
+    assert m.is_acquisition_failure is True
     assert m.ok is False
 
 

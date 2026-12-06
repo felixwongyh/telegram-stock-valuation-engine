@@ -1,10 +1,12 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 11, T18-A03-M1-FIX3 404 missing-vs-error mutation)
+**Last updated:** 2026-12-06 (Session 12, T18-A03-M1-FIX4 final 404 assertions + SHA docs)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**FIX3 deliverable SHA:** `ccc0e1e1a8967f34266674952fc1337f5411d116`. Authoritative branch tip: `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`. Prior: FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
+**FIX3 code commit:** `ccc0e1e1a8967f34266674952fc1337f5411d116` — code/test change only, **not** the branch tip.
+**Authoritative final branch tip:** `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (after FIX4 this is the single FIX4 commit; its exact SHA is in the FIX4 checkpoint report).
+Prior: FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
 ---
 

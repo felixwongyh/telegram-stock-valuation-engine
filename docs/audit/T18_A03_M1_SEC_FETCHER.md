@@ -196,3 +196,14 @@ FIX3 totals (fresh execution): **69 unit + 11 mutation (11/11 killed)**.
 (the pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
 setup error — `fixture 'ticker' not found` — reported separately, not counted as
 zero errors).
+
+## 13. FIX4 final assertions + SHA documentation
+
+| # | Finding | Fix |
+|---|---|---|
+| FIX4-A | Mutant branch of `test_m3_404_not_treated_as_success` asserted status, `is_missing`, `ok` but not `is_acquisition_failure`, so the complete missing-vs-failure distinction was not enforced on the mutant side | Added `assert m.is_acquisition_failure is True` (mutant). Both sides now assert all four properties: original (`NOT_FOUND`, missing=True, acquisition_failure=False, ok=False) and mutant (`HTTP_ERROR`, missing=False, acquisition_failure=True, ok=False). |
+| FIX4-B | Docs called the FIX3 code commit the "branch tip" | Six state docs now distinguish the **FIX3 code commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the **authoritative final branch tip** (`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` after FIX4). |
+
+FIX4 totals (fresh execution): **69 unit + 11 mutation (11/11 killed)**.
+`tests/audit/` **326 passed**. Full suite **2992 passed, 25 skipped, 1 error**
+(the same pre-existing unrelated setup error, reported separately).

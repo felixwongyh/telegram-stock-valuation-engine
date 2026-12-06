@@ -38,7 +38,8 @@ production code may not be its own oracle.
 | T18-A03-M1 | SEC raw evidence fetcher (read-only, fail-closed, write-once) | DONE | 44 unit + 6 mutation (6/6); reviewed |
 | T18-A03-M1-FIX1 | Evidence-integrity remediation R5–R9 | DONE | 66 unit + 9 mutation (9/9); reviewed |
 | T18-A03-M1-FIX2 | Final close-out: offline-only test UA, real M8/M9 mutants, doc SHA alignment | DONE | 69 unit + 10 mutation (10/10); reviewed |
-| T18-A03-M1-FIX3 | M3 404 missing-vs-error real mutation; doc totals staged | DONE | 69 unit + 11 mutation (11/11); awaiting review |
+| T18-A03-M1-FIX3 | M3 404 missing-vs-error real mutation; doc totals staged | DONE | 69 unit + 11 mutation (11/11); reviewed |
+| T18-A03-M1-FIX4 | Complete M3 404 assertions (acquisition-failure) + SHA doc alignment | DONE | 69 unit + 11 mutation (11/11); awaiting review |
 | T18-A03-M2..M5 | Filing-dated extraction, concept resolver, PIT cutoff, adversarial | TODO | M2 blocked on M1 review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |

@@ -378,3 +378,33 @@ Tests: M1 **69 unit + 11 mutation (11/11)**. `tests/audit/` 326 passed. Full sui
 `scripts/test_phase1_refactoring.py::test_share_count` setup error
 (`fixture 'ticker' not found`), reported separately and not counted as 0 errors.
 Stop condition honoured: M2–M5 not started.
+
+---
+
+## 2026-12-06 — Session 12: T18-A03-M1-FIX4 final 404 assertions + SHA docs
+
+Two items only; no M2–M5, no production valuation/SOLVED/PIT changes.
+
+- **FIX4-A (M3 completeness)** — `test_m3_404_not_treated_as_success` now asserts
+  the complete missing-vs-acquisition-failure distinction on **both** sides.
+  Original 404: status `NOT_FOUND`, is_missing True, is_acquisition_failure False,
+  ok False. Mutant 404 (branch removed): status `HTTP_ERROR`, is_missing False,
+  is_acquisition_failure **True**, ok False. The added
+  `is_acquisition_failure is True` mutant assertion was previously missing.
+- **FIX4-B (SHA docs)** — the six state docs now distinguish the **FIX3 code
+  commit** `ccc0e1e1a8967f34266674952fc1337f5411d116` from the **authoritative
+  final branch tip** (`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`
+  after FIX4). The code commit is no longer called the branch tip.
+
+Recorded 404 behaviour (original vs mutant, complete):
+
+| Case | status | is_missing | is_acquisition_failure | ok |
+|---|---|---|---|---|
+| Original 404 | `NOT_FOUND` | True | False | False |
+| Mutant 404 (branch removed) | `HTTP_ERROR` | False | True | False |
+
+Tests (fresh this session): M1 **69 unit + 11 mutation (11/11)**. `tests/audit/`
+326 passed. Full suite **2992 passed, 25 skipped, 1 error** — the error is the
+pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+setup error (`fixture 'ticker' not found`), reported separately and not counted
+as 0 errors. Stop condition honoured: M2–M5 not started.
