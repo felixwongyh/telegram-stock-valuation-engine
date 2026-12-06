@@ -19,3 +19,4 @@ actually run and produced a report under `reports/stress_tests/`.
 | T11 | Regression | PASS (6) | T11_REPORT |
 | T12 | Data/cache isolation | PASS (22) | T12_REPORT |
 | RES-01..05 | Resilience | PASS (9) | RES_REPORT |
+| T18-A01 | Historical data feasibility audit | PASS (read-only; probes re-runnable) | T18_A01_DATA_FEASIBILITY_AUDIT |

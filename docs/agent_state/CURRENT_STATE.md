@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 3, T17 re-audit)
+**Last updated:** 2026-12-06 (Session 4, T18-A01 feasibility audit)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -75,3 +75,22 @@ A5 bypass directly.
   from solved-shaped to `MODEL_NOT_APPLICABLE`.
 - Pushed tip `316006e` (fast-forward from `a84a9ea`); `main` untouched at
   `730702d`. No PR, no force, no reset.
+
+---
+
+## Session 4 — T18-A01 historical data feasibility audit (2026-12-06)
+
+Read-only audit; no production code changed. Report:
+`docs/audit/T18_A01_DATA_FEASIBILITY_AUDIT.md`.
+
+**Finding.** The production valuation path is NOT point-in-time: Yahoo core
+statements carry only `period_end` + a retrieval clock, no filing date. A genuine
+PIT channel already exists in-repo (SEC EDGAR XBRL `filed`/`accn`, used today by
+the share-count engine) and exposes revenue/operating-income/OCF/capex with
+filing dates. Probes: filing lags 25–51 days (MSFT/NVDA/KO/JNJ/WMT); delisted
+XBRL-era statements exist (Twitter), pre-XBRL do not (Lehman 404); no FX
+conversion, no index-membership data, no delisted-price handling.
+
+**Verdict: PARTIALLY_VERIFIED — PROCEED, NARROWED** to US SEC XBRL-era filers;
+statements from EDGAR as-filed; price/WACC/FX limitations recorded, not papered
+over. Proposed micro-queue T18-A02..A10 recorded in TASK_QUEUE.md.

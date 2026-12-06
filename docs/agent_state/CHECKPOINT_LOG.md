@@ -31,3 +31,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 25 | 2026-12-06 12:19 | 72a25d2 | verified | T16-03 currency consistency guard; map Approximate fail-closed |
 | 26 | 2026-12-06 12:35 | a84a9ea | verified | T16-05 clause 10; KI-05 snapshot-scoped universe; KI-06 runner path |
 | 27 | 2026-12-06 12:56 | 316006e | verified | T17 re-audit: clause-4, convergence, residual, routed-out fail-opens; 2810 passed |
+| 28 | 2026-12-06 | (this) | verified | T18-A01 read-only data feasibility audit; verdict PARTIALLY_VERIFIED, PROCEED-NARROWED |

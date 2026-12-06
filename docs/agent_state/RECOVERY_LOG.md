@@ -108,3 +108,37 @@ main   : 730702d772c56c3ec1150dce4a79f58e9afcb76d (untouched)
 ```
 
 Push was a fast-forward (`a84a9ea..316006e`). No force, no reset, no PR.
+
+---
+
+## 2026-12-06 — Session 4: T18-A01 historical data feasibility audit
+
+Read-only. No production code changed; `.cache/` unchanged (no snapshot written).
+
+**Why.** T18 asks whether the Reverse DCF can be evaluated on genuinely
+point-in-time history. Phase A must establish data feasibility before any
+implementation.
+
+**What the probes showed.**
+
+- The production path is **not** PIT: Yahoo fundamentals timeseries returns
+  `asOfDate` (period end) + `reportedValue` (latest revision) with no `filed`
+  field. `FinancialStatement` carries `period_end` and a retrieval clock only.
+- A genuine PIT channel **already exists**: SEC EDGAR `companyconcept` carries
+  `filed`, `accn`, `form`, `end`; `data/share_count_engine.py` already consumes
+  them. Revenue/operating-income/OCF/capex all resolve with filing dates.
+- Filing lag versus period end: MSFT 29d, NVDA 25d, KO 51d, JNJ 42d, WMT 41d —
+  the window in which the data did not yet exist.
+- Delisted XBRL-era statements exist (Twitter, filed 2022-02-16); pre-XBRL do
+  not (Lehman CIK 0000806856 → HTTP 404). XBRL era starts ~2009.
+- Tag continuity is not guaranteed (Twitter `Revenues` present,
+  `RevenueFromContractWithCustomerExcludingAssessedTax` absent).
+- No FX conversion, no index-membership history, no delisted-price handling;
+  beta is a single Damodaran 2026-01 snapshot; ERP/RF/TG are hardcoded defaults.
+
+**Verdict: PARTIALLY_VERIFIED — PROCEED, NARROWED** to US SEC XBRL-era filers.
+Report: `docs/audit/T18_A01_DATA_FEASIBILITY_AUDIT.md`.
+
+**Highest-risk unresolved:** price basis (raw vs split/dividend-adjusted) — an
+adjusted close encodes future corporate actions. This must be resolved (A05)
+before any historical SOLVED claim.

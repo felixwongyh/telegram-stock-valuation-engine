@@ -30,3 +30,14 @@ Statuses: `TODO` / `IN_PROGRESS` / `DONE` / `BLOCKED` / `NOT_TESTED`
 Per protocol §0 and §12: False-SOLVED prevention (T08) outranks coverage
 breadth. Mathematical correctness (T01) must be established independently —
 production code may not be its own oracle.
+
+| T18-A01 | Historical data feasibility audit (read-only) | DONE | docs/audit/T18_A01_DATA_FEASIBILITY_AUDIT.md — verdict PARTIALLY_VERIFIED, PROCEED-NARROWED |
+| T18-A02 | PIT observation/snapshot dataclasses + reason codes (no I/O) | TODO | awaiting review of A01 |
+| T18-A03 | SEC companyconcept → filed-dated PIT observations + concept resolver | TODO | |
+| T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
+| T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
+| T18-A06 | Snapshot builder with input/output hashes | TODO | |
+| T18-A07 | Prototype backtest, >=2 industries incl. delisted XBRL-era name | TODO | |
+| T18-A08 | Outcome evaluation separated from input reconstruction | TODO | |
+| T18-A09 | Adversarial + mutation suite for temporal controls | TODO | |
+| T18-A10 | Independent audit + final T18 report | TODO | |
