@@ -317,3 +317,35 @@ Independent-review findings on M1, all fixed without touching M2+:
 Tests: M1 now 66 unit + 9 mutation (9/9). Each new mutation (M7 digest, M8 init
 boundary, M9 5xx) verified load-bearing by deleting the guard and watching the
 test fail, then restoring. Stop condition honoured: M2–M5 not started.
+
+---
+
+## 2026-12-06 — Session 10: T18-A03-M1-FIX2 final review close-out
+
+Remaining independent-review findings on M1, fixed without touching M2+:
+
+- **FIX2-A (R6)** — `TEST_USER_AGENT` can no longer reach the default (real) HTTP
+  client path: `SecEdgarClient(user_agent=TEST_USER_AGENT, client=None)` raises
+  `ValueError` at construction, before any network request. Fake-client offline
+  use is preserved. This only guarantees the default network path is blocked; it
+  does not claim to detect whether an injected client is a real network client.
+- **FIX2-B (M8)** — replaced the M8 mutation that merely re-ran the original. It
+  now runs a real mutant (`_NoInitBoundaryClient`, construction hoisted outside
+  try/except). Original returns `CLIENT_INIT_ERROR`; the mutant lets the same
+  `RuntimeError` escape; the test asserts both sides.
+- **FIX2-C (M9)** — replaced the M9 mutation that only emptied
+  `RETRYABLE_STATUSES`. It now runs a real mutant (`_No5xxBranchClient`, 500–599
+  branch removed): original maps 501/505/599 → `SERVER_ERROR`, mutant → `HTTP_ERROR`.
+  Retry policy verified separately (501 attempts==1/no sleep; 500 retried), so
+  classification and retry are not conflated.
+- **FIX2-D (R9)** — all checkpoint docs aligned to the actual remote branch HEAD.
+
+Recorded mutation results (original vs mutant):
+- M8: original `CLIENT_INIT_ERROR` (no raise); mutant raises `RuntimeError`.
+- M9 (501/505/599): original `SERVER_ERROR`; mutant `HTTP_ERROR`.
+
+Tests: M1 now **69 unit + 10 mutation (10/10)**. `tests/audit/` 325 passed. Full
+suite **2991 passed, 25 skipped, 1 error** — the error is the pre-existing
+unrelated `scripts/test_phase1_refactoring.py::test_share_count` collection
+artifact (file untouched), reported separately and not counted as 0 errors.
+Stop condition honoured: M2–M5 not started.

@@ -148,3 +148,23 @@ New tests: R5 digest verification (5), R6 UA policy (4), R7 init containment (2)
 R8 5xx (10 incl. parametrised 500/501/502/503/504/505/599). New mutations M7–M9
 (digest verification, client-init boundary, 5xx classification), each verified
 load-bearing. M1 totals: **66 unit + 9 mutation (9/9 killed)**.
+
+## 11. FIX2 final review close-out (A–D)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| FIX2-A | (R6 follow-up) | `allow_test_user_agent=True` could still drive the default real HTTP client | `TEST_USER_AGENT` + `client=None` now raises `ValueError` at construction, before any request. Fake-client offline use preserved. Guarantees only that the default network path is blocked; does not claim to detect whether an injected client is a real network client. |
+| FIX2-B | (M8) | M8 mutation merely re-ran the original | Replaced with a real mutant `_NoInitBoundaryClient` (construction hoisted outside try/except). Original → `CLIENT_INIT_ERROR`; mutant → `RuntimeError` escapes. Test asserts both sides. |
+| FIX2-C | (M9) | M9 mutation only emptied `RETRYABLE_STATUSES`; classification branch still present | Replaced with a real mutant `_No5xxBranchClient` (500–599 branch removed). Original 501/505/599 → `SERVER_ERROR`; mutant → `HTTP_ERROR`. Retry policy tested separately (`test_m9_retry_policy_is_separate_from_classification`). |
+| FIX2-D | (R9) | Final docs SHA / test counts out of sync | All checkpoint docs aligned to the actual remote branch HEAD; stale `2962`/`44 unit` numbers replaced with this run's real results; pre-existing collection error reported separately. |
+
+Recorded mutation results (original vs mutant):
+
+| Mutation | Original | Mutant | Killed |
+|---|---|---|---|
+| M8 init boundary | `CLIENT_INIT_ERROR` (no raise) | `RuntimeError` escapes | yes |
+| M9 5xx classification (501/505/599) | `SERVER_ERROR` | `HTTP_ERROR` | yes |
+
+FIX2-A guard verified load-bearing by removing it: the
+`test_fix2a_test_user_agent_blocked_from_default_client` test then fails.
+M1 totals after FIX2: **69 unit + 10 mutation (10/10 killed)**.

@@ -1,10 +1,11 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T18-A03-M1 complete — awaiting independent review before T18-A03-M2.
+**CURRENT TASK:** T18-A03-M1-FIX2 complete — awaiting independent review before T18-A03-M2.
 
-**LAST VERIFIED STATE:** full suite `2962 passed, 25 skipped, 0 failed` (+1
-pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`);
-M1 mutation 9/9 killed. FIX1 feature+docs `b8e704d` (docs-only tip record `1a6995d`); M1 feature `91f09ee`, M1 docs `8f923b4`.
+**LAST VERIFIED STATE:** full suite `2991 passed, 25 skipped, 0 failed` (+1
+pre-existing unrelated collection error in `scripts/test_phase1_refactoring.py`,
+reported separately — not counted as 0 errors). M1 69 unit + 10 mutation (10/10);
+`tests/audit/` 325 passed.
 
 **TESTS COMPLETED:** Baseline, T01–T12, RES-01..05, T16 audit, T17 re-audit. All PASS.
 
