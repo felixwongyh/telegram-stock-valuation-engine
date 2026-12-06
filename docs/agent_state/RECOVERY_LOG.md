@@ -400,7 +400,8 @@ Exact SHA record (FIX5, recorded verbatim — do not rely on a command):
 
 - FIX3 code commit = `ccc0e1e1a8967f34266674952fc1337f5411d116` (not the branch tip)
 - FIX4 commit = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical; remote HEAD immediately after FIX4 = same SHA, **not** the current tip)
-- FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (current authoritative remote branch HEAD = same SHA)
+- FIX5 commit = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (historical; remote HEAD immediately after FIX5 = same SHA, **not** the current tip)
+- FIX6 commit = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` (current authoritative remote branch HEAD = same SHA)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 
 Recorded 404 behaviour (original vs mutant, complete):
@@ -418,7 +419,11 @@ as 0 errors. Stop condition honoured: M2–M5 not started.
 
 ---
 
-## 2026-12-06 — Session 14: T18-A03-M1-FIX6 historical FIX4 vs current FIX5 HEAD
+## 2026-12-06 — Session 14: T18-A03-M1-FIX6 historical FIX4 vs FIX5 HEAD (superseded)
+
+> Note: at FIX6 time this entry labelled FIX5 `d9f25ec` as "current"; FIX6 then
+> advanced the branch to `20fbc11`, so FIX5 is now historical and FIX6 is current.
+> See Session 15 for the corrected chronology.
 
 Documentation-only correction to the branch-tip chronology. No code/test change.
 
@@ -435,3 +440,28 @@ Documentation-only correction to the branch-tip chronology. No code/test change.
 - FIX3 remains labelled a code/test commit only, not the branch tip. Historical
   test results were not rewritten (FIX4 totals 69 unit + 11 mutation; full suite
   2992 passed, 25 skipped, 1 separate pre-existing setup error).
+
+---
+
+## 2026-12-06 — Session 15: T18-A03-M1-FIX7 record FIX6 as current remote HEAD
+
+Documentation-only chronology correction found in independent review of FIX6.
+No production code, test logic, or valuation logic changed; historical test
+results not rewritten.
+
+- **FIX7** — FIX6 advanced the remote branch from FIX5 `d9f25ec` to FIX6
+  `20fbc11`, but the docs still called FIX5 the current remote HEAD. Corrected:
+  - **Historical — FIX4 completion:** FIX4 commit
+    `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote HEAD immediately after FIX4 =
+    same SHA (**not** the current tip).
+  - **Historical — FIX5 completion:** FIX5 commit
+    `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; remote HEAD immediately after FIX5 =
+    same SHA (**not** the current tip).
+  - **Current — FIX6 completion:** FIX6 commit
+    `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; **current authoritative remote
+    branch HEAD = same SHA**.
+  - FIX3 remains a code/test commit only (`ccc0e1e…`), not a branch tip. Main
+    remains `730702d772c56c3ec1150dce4a79f58e9afcb76d` (untouched).
+- This is a documentation/chronology fix only — **not** a code or test fix.
+  Historical test counts unchanged (69 unit + 11 mutation; full suite 2992
+  passed, 25 skipped, 1 separate pre-existing setup error).
