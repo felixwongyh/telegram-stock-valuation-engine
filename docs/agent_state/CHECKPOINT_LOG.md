@@ -15,3 +15,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 9 | 2026-12-03 | (this) | verified | T06 degenerate inputs; 12/12 mutants killed |
 | 10 | 2026-12-03 | (this) | verified | T07 evidence chain; KI-04 fixed; 13/13 mutants |
 | 11 | 2026-12-03 | (this) | verified | T04 cross-industry; 14/14 mutants; AMD snapshot gap noted |
+| 12 | 2026-12-03 | (this) | verified | T12 cache isolation; 16/16 mutants; cache intact |

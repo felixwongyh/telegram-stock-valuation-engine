@@ -49,6 +49,7 @@ TEST_SUBSET = [
     "tests/stress/test_t06_extreme_inputs.py",
     "tests/stress/test_t07_evidence_quality.py",
     "tests/stress/test_t04_cross_industry.py",
+    "tests/stress/test_t12_cache_isolation.py",
 ]
 
 
@@ -145,6 +146,18 @@ MUTATIONS = [
         "benchmark/collector.py",
         '        facts.rd_routed_out = "ReverseDCF" in facts.not_applicable_models',
         "        facts.rd_routed_out = False",
+    ),
+    Mutation(
+        "G15-archival-guard", "archival cache protection disabled (T12)",
+        "data/providers.py",
+        "    if os.environ.get(SNAPSHOT_ID_ENV, \"\").strip():\n        return True",
+        "    if False:\n        return True",
+    ),
+    Mutation(
+        "G16-malformed-pin", "malformed snapshot pin falls back to the clock (T12)",
+        "data/providers.py",
+        '    if not (len(pinned) == 8 and pinned.isdigit()):',
+        '    if not (len(pinned) == 8 and pinned.isdigit()) and False:',
     ),
 ]
 
