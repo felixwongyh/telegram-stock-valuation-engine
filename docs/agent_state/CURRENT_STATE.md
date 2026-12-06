@@ -4,7 +4,7 @@
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
-**Last successful push SHA:** _none yet on work branch_
+**Last successful push SHA:** `f2286dd`+ (branch pushed through the T11 commit)
 
 ---
 
@@ -39,3 +39,21 @@ Work branch has new dirs `docs/agent_state/`, `reports/stress_tests/` (untracked
 ## Next step
 
 See `NEXT_ACTION.md`.
+
+---
+
+## Session close (2026-12-03)
+
+Protocol complete: T01–T12 + RES-01..05 all PASS.
+
+- Full suite: **2662 passed, 25 skipped, 0 failed**.
+- Stress suites: 182 tests across 13 files.
+- Mutation: **17/17 killed**.
+- Defects fixed: KI-02 (HIGH, false-SOLVED at report layer), KI-03 (WACC clamp
+  undisclosed), KI-04 (warning evidence never left the model).
+- Open, low: KI-05 (AMD missing from snapshot), KI-06 (run_benchmark.py path).
+
+Not done, and recorded as such: a genuine **historical backtest** (T09's original
+scope). The frozen snapshot contains one point in time per ticker, so there is no
+price history to backtest against. T09 instead gates SOLVED-eligibility, which is
+what the available data supports.

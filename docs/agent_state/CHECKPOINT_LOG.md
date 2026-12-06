@@ -18,3 +18,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 12 | 2026-12-03 | (this) | verified | T12 cache isolation; 16/16 mutants; cache intact |
 | 13 | 2026-12-03 | (this) | verified | RES-01..05 resilience; G17 initially SURVIVED (test weakness) then fixed; 17/17 killed |
 | 14 | 2026-12-03 | (this) | verified | T11 regression; distribution 17/10/9/9/4 recorded; 2662 passed |
+| 15 | 2026-12-03 | (this) | verified | RES + FINAL_SUMMARY; all 13 suites PASS; 2662 passed; 17/17 mutants |

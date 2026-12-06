@@ -1,23 +1,22 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T10 — mutation testing of the guards just exercised.
+**CURRENT TASK:** none — protocol complete.
 
-**LAST VERIFIED STATE:** `209d7cf`; full suite `2480 passed, 25 skipped, 0 failed`.
-KI-02 (false-SOLVED at report layer) fixed and verified on real MSFT.
+**LAST VERIFIED STATE:** full suite `2662 passed, 25 skipped, 0 failed`;
+stress suites 182 tests; mutation 17/17 killed.
 
-**FILES MODIFIED (this session):** `benchmark/report.py`,
-`tests/test_report_status.py`, `reports/stress_tests/**`, `docs/agent_state/**`.
+**TESTS COMPLETED:** Baseline, T01–T12, RES-01..05. All PASS.
 
-**TESTS COMPLETED:** Baseline, T01, T02, T08 (+ full regression).
+**KNOWN FAILURES:** none. KI-02/03/04 fixed. KI-05 (AMD snapshot gap) and
+KI-06 (`run_benchmark.py` hardcoded path) open, both low, neither affects
+valuation correctness.
 
-**TESTS NOT COMPLETED:** T03–T07, T09, T10, T11 (formal), T12, RES-01..05.
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`.
 
-**KNOWN FAILURES:** none. KI-02 closed; KI-01 mitigated.
+**NEXT ACTION (if the protocol is re-run):** resolve KI-05 by adding an
+`AMD_20261123.json` snapshot or dropping AMD from the registry, and fix KI-06 by
+deriving `run_benchmark.py` paths from `__file__`.
 
-**GITHUB STATUS:** pushed through `209d7cf`.
-
-**NEXT ACTION:** T10 — for each guard (band-verdict compare, residual bar,
-multiple-roots, non-finite target), mutate the guard and confirm a test fails.
-
-**ACCEPTANCE CRITERIA:** every mutated guard is caught by at least one test;
-mutation results recorded under `reports/stress_tests/mutation/`.
+**ACCEPTANCE CRITERIA MET:** every suite has a report under
+`reports/stress_tests/`; every mutated guard is caught by a test; false-SOLVED
+count is 0.

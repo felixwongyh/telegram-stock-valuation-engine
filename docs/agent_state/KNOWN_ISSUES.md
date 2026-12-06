@@ -6,6 +6,11 @@ Severity is about *valuation trustworthiness*, not code aesthetics.
 | ID | Severity | Area | Summary | Status |
 | --- | --- | --- | --- | --- |
 | KI-01 | INFO | test infra | `.cache/yahoo_finance/` can be polluted by live fetches; 9 extras incl. `AMD_20261123.json` broke a provenance test until removed | MITIGATED (backed up, cache reset) |
+| KI-02 | HIGH | report status | band-verdict compared against a short string the solver never stores, so out-of-band solves reported as plain SOLVED | **FIXED** (T08) |
+| KI-03 | MEDIUM | WACC | clamp applied but `wacc_raw`/`wacc_clamped` never reached the report; band edge presented as model output | **FIXED** (T05) |
+| KI-04 | MEDIUM | evidence | `DATA_QUALITY_WARNING` shipped as a bare label; reason + inputs never left the model | **FIXED** (T07) |
+| KI-05 | LOW | coverage | registry lists 50 names but frozen snapshot holds 49; AMD has no cache file | OPEN (data gap) |
+| KI-06 | LOW | test infra | `benchmark/run_benchmark.py` hardcodes `/workspace/telegram-stock-valuation-engine`, a separate checkout at an old commit | OPEN |
 
 _(New issues appended as discovered. Each entry must cite a reproducible probe
 and a report under `reports/stress_tests/`.)_
@@ -87,3 +92,26 @@ why, nor by how much — the claim was unfalsifiable.
 
 **Guard.** T07 asserts the evidence survives the real `collect()` pipeline for
 all four names; T10 G13 zeroes the wiring and is killed.
+
+---
+
+## KI-05 — LOW — registry/snapshot mismatch on AMD (OPEN, data gap)
+
+**Found by:** T04, T11, T12.
+`benchmark/registry.py` lists 50 tickers; `.cache/yahoo_finance/` holds 49.
+`AMD_20261123.json` is absent, so `collect("AMD")` correctly returns
+`FrozenSnapshotMissError` / `failure_kind="frozen_miss"` rather than fetching
+live data into a frozen snapshot. Not a code defect — the guard works — but the
+report covers 49/50 names and any audit that assumes 50 will see a hole.
+Suites exclude AMD explicitly via `NO_SNAPSHOT` so the exclusion is visible.
+
+## KI-06 — LOW — benchmark runner hardcodes a stale sibling checkout (OPEN)
+
+**Found by:** T11.
+`benchmark/run_benchmark.py` sets
+`RESULTS_DIR = "/workspace/telegram-stock-valuation-engine/benchmark/results"`
+and `sys.path.insert(0, "/workspace/telegram-stock-valuation-engine")`. That
+directory exists and is a *different* checkout at commit `1c1890e`, while work
+happens in `/workspace/project`. Running the script therefore executes stale
+code and writes results outside the working tree. T11 avoids it by driving
+`collect`/`build_report` directly. Fix: derive paths from `__file__`.
