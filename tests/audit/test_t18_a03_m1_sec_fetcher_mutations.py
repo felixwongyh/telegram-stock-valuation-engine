@@ -67,6 +67,36 @@ def _client(resp):
     )
 
 
+class _SeqFakeClient:
+    """Serves a scripted sequence of responses (last one repeats)."""
+
+    def __init__(self, resps):
+        self._resps = resps
+        self.calls = 0
+
+    def get(self, url, headers=None, **kw):
+        self.calls += 1
+        return self._resps[min(self.calls - 1, len(self._resps) - 1)]
+
+    def close(self):
+        pass
+
+
+def _retry_client(resps, *, max_retries):
+    sleeps: list[float] = []
+    c = SecEdgarClient(
+        user_agent=TEST_USER_AGENT,
+        allow_test_user_agent=True,
+        client=_SeqFakeClient(resps),
+        now_fn=lambda: FIXED_NOW,
+        sleep_fn=sleeps.append,
+        monotonic_fn=lambda: 0.0,
+        min_interval_seconds=0.0,
+        max_retries=max_retries,
+    )
+    return c, sleeps
+
+
 # --------------------------------------------------------------- mutation 1
 def test_m1_empty_body_guard_is_load_bearing():
     """Disable the empty-body check: an empty 200 becomes OK. Proves the guard is
@@ -222,31 +252,122 @@ def test_m7_digest_verification_is_load_bearing(tmp_path):
 
 
 # --------------------------------------------------------------- mutation 8 (R7)
+class _NoInitBoundaryClient(SecEdgarClient):
+    """Mutant: client construction hoisted OUTSIDE any try/except. A construction
+    failure therefore escapes to the caller instead of becoming CLIENT_INIT_ERROR.
+    This is a real mutation implementation, not a re-assertion of the original."""
+
+    def _fetch(self, url, *, source_id):
+        if self._client is not None:
+            client, close = self._client, False
+        else:
+            client, close = self._build_http_client(), True  # raises here, uncaught
+        try:
+            resp = client.get(url, headers={"User-Agent": self._ua})
+        finally:
+            if close:
+                client.close()
+        # Minimal remainder (unreachable in this mutation's test path).
+        code = int(getattr(resp, "status_code", 0) or 0)
+        body = getattr(resp, "content", None)
+        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
+                            f"HTTP {code}", 1)
+
+
 def test_m8_client_init_boundary_is_load_bearing():
-    """Move client creation back outside the try (simulate by patching
-    _build_http_client to raise and calling _fetch through a client that does NOT
-    inject a client): without the boundary the exception would escape."""
+    """Prove the init-exception boundary is load-bearing.
+
+    Original: a construction failure returns CLIENT_INIT_ERROR (no raise).
+    Mutant (construction outside try): the same failure escapes as RuntimeError.
+    The test detects this difference; that is what makes the guard load-bearing.
+    """
     def boom(self):
         raise RuntimeError("cannot build client")
 
-    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
-                            min_interval_seconds=0.0)
+    # A real contact UA so construction succeeds; client=None exercises the
+    # default build path (TEST_USER_AGENT may not use it — see FIX2-A).
+    real_ua = "ValuationEngine-Audit/1.0 (research; contact: qa@corp.example-real.io)"
+
+    original = SecEdgarClient(user_agent=real_ua, min_interval_seconds=0.0)
     with patch.object(SecEdgarClient, "_build_http_client", boom):
-        out = client.fetch_companyfacts("789019")  # must not raise
-    assert out.status is SecFetchStatus.CLIENT_INIT_ERROR, (
-        "init boundary is dead — exception escaped or was misclassified")
+        out = original.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.CLIENT_INIT_ERROR  # contained
+    assert not out.ok
+
+    mutant = _NoInitBoundaryClient(user_agent=real_ua, min_interval_seconds=0.0)
+    with patch.object(SecEdgarClient, "_build_http_client", boom):
+        with pytest.raises(RuntimeError):
+            mutant.fetch_companyfacts("789019")  # mutation lets it escape
 
 
 # --------------------------------------------------------------- mutation 9 (R8)
-def test_m9_5xx_classification_is_load_bearing():
-    """501 is a 5xx but not in the retryable set. It must be SERVER_ERROR and not
-    retried. Disabling the 500<=code<=599 branch would classify it HTTP_ERROR."""
-    client = _client(_Resp(501, b"no"))
-    assert client.fetch_companyfacts("789019").status is SecFetchStatus.SERVER_ERROR
+class _No5xxBranchClient(SecEdgarClient):
+    """Mutant: the ``500 <= code <= 599`` classification branch is removed
+    entirely, so 501/505/599 fall through to HTTP_ERROR. Retry policy is left
+    untouched; classification is what this mutation removes."""
 
-    # With an empty retryable set the retry branch cannot apply; the 5xx branch
-    # must still classify 501 as SERVER_ERROR.
-    with patch.object(sec, "RETRYABLE_STATUSES", frozenset()):
-        out = client.fetch_companyfacts("789019")
-    assert out.status is SecFetchStatus.SERVER_ERROR, (
-        "5xx classification guard is dead — 501 not classified SERVER_ERROR")
+    def _fetch(self, url, *, source_id):
+        client = self._client
+        resp = client.get(url, headers={"User-Agent": self._ua})
+        code = int(getattr(resp, "status_code", 0) or 0)
+        body = getattr(resp, "content", None)
+        if code == 200:
+            return self._classify_success(url, source_id, body, 1)
+        # MUTATION: no 5xx branch. Non-5xx handling below is unchanged.
+        if code == 429:
+            return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id, code,
+                                body, "HTTP 429", 1)
+        if code == 404:
+            return self._finish(SecFetchStatus.NOT_FOUND, url, source_id, code,
+                                body, "HTTP 404", 1)
+        if code == 403:
+            return self._finish(SecFetchStatus.FORBIDDEN, url, source_id, code,
+                                body, "HTTP 403", 1)
+        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
+                            f"HTTP {code}", 1)
+
+
+def _mutant_client(mutant_cls, resp):
+    return mutant_cls(
+        user_agent=TEST_USER_AGENT,
+        allow_test_user_agent=True,
+        client=FakeClient(resp),
+        now_fn=lambda: FIXED_NOW,
+        sleep_fn=lambda _: None,
+        monotonic_fn=lambda: 0.0,
+        min_interval_seconds=0.0,
+        max_retries=1,
+    )
+
+
+def test_m9_5xx_classification_is_load_bearing():
+    """Prove the 5xx classification branch is load-bearing (classification only).
+
+    Original: 501/505/599 -> SERVER_ERROR.
+    Mutant (branch removed): the same codes -> HTTP_ERROR.
+    The test detects the difference, so the branch is what produces SERVER_ERROR.
+    """
+    for code in (501, 505, 599):
+        original = _client(_Resp(code, b"x"))
+        assert original.fetch_companyfacts("789019").status is SecFetchStatus.SERVER_ERROR
+        mutant = _mutant_client(_No5xxBranchClient, _Resp(code, b"x"))
+        assert mutant.fetch_companyfacts("789019").status is SecFetchStatus.HTTP_ERROR, (
+            f"5xx classification guard is dead — {code} not SERVER_ERROR under original")
+
+
+def test_m9_retry_policy_is_separate_from_classification():
+    """Retry policy verified independently of classification: 501 is a 5xx but
+    non-transient (attempts==1, no sleep); 500 is transient (retried)."""
+    # 501: classified SERVER_ERROR and NOT retried.
+    c501, sleeps501 = _retry_client([_Resp(501, b"no")], max_retries=3)
+    out501 = c501.fetch_companyfacts("789019")
+    assert out501.status is SecFetchStatus.SERVER_ERROR
+    assert out501.attempts == 1
+    assert sleeps501 == []
+
+    # 500: classified SERVER_ERROR and retried up to exhaustion.
+    c500, sleeps500 = _retry_client([_Resp(500, b"a"), _Resp(500, b"b")], max_retries=2)
+    out500 = c500.fetch_companyfacts("789019")
+    assert out500.status is SecFetchStatus.SERVER_ERROR
+    assert out500.attempts == 2
+    assert len(sleeps500) == 1

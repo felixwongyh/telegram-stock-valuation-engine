@@ -128,10 +128,46 @@ def test_user_agent_without_contact_fails_closed():
 
 def test_test_user_agent_requires_explicit_opt_in():
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent=TEST_USER_AGENT)
-    # With the explicit flag it is accepted (offline use only).
-    c = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True)
+        SecEdgarClient(user_agent=TEST_USER_AGENT, client=FakeClient({}))
+    # With the explicit flag AND an injected client it is accepted (offline only).
+    c = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+                       client=FakeClient({}))
     assert c._ua == TEST_USER_AGENT
+
+
+def test_fix2a_test_user_agent_blocked_from_default_client():
+    """TEST_USER_AGENT must never reach the default (real) HTTP client path:
+    constructing it with no injected client fails before any network call."""
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True)
+    # And even when the flag is set, client=None is refused.
+    with pytest.raises(ValueError):
+        SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True, client=None)
+
+
+def test_fix2a_test_user_agent_with_fake_client_still_works():
+    """Offline fake-client use remains fully supported."""
+    client, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    out = client.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.OK
+    assert out.body == GOOD
+
+
+def test_fix2a_real_contact_default_client_init_and_fake_request():
+    """A real-contact UA can build the default HTTP client (construction only, no
+    network) and can still serve a fake-client request."""
+    c = SecEdgarClient(user_agent="V/1.0 (contact: qa@corp.example-real.io)",
+                       min_interval_seconds=0.0)
+    assert c._client is None  # will use the default build path
+    assert c._ua != TEST_USER_AGENT
+    # The default build path must succeed for a real-contact UA.
+    built = c._build_http_client()
+    assert built is not None
+    built.close()
+    # Fake-client request still works with a real contact UA.
+    real, _ = make_client({"companyfacts": _Resp(200, GOOD)})
+    out = real.fetch_companyfacts("789019")
+    assert out.status is SecFetchStatus.OK
 
 
 def test_real_contact_accepted_via_arg_and_env(monkeypatch):
@@ -450,8 +486,9 @@ def test_r7_client_init_exception_does_not_escape(monkeypatch):
         raise RuntimeError("cannot build client")
 
     monkeypatch.setattr(SecEdgarClient, "_build_http_client", boom)
-    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
-                            min_interval_seconds=0.0)
+    client = SecEdgarClient(
+        user_agent="V/1.0 (contact: qa@corp.example-real.io)",
+        min_interval_seconds=0.0)
     out = client.fetch_companyfacts("789019")  # must not raise
     assert out.status is SecFetchStatus.CLIENT_INIT_ERROR
     assert not out.ok

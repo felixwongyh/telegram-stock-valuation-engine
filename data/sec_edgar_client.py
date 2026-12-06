@@ -392,6 +392,13 @@ class SecEdgarClient:
         monotonic_fn: Optional[Callable[[], float]] = None,
     ) -> None:
         self._ua = self._resolve_user_agent(user_agent, contact_email, allow_test_user_agent)
+        # TEST_USER_AGENT is for offline tests only. It must never reach the
+        # default (real) HTTP client path, so require an injected client.
+        if self._ua == TEST_USER_AGENT and client is None:
+            raise ValueError(
+                "TEST_USER_AGENT cannot be used with the default HTTP client: "
+                "inject a client (offline only)"
+            )
         self._client = client
         self._max_retries = max(1, int(max_retries))
         self._backoff = float(backoff_seconds)
