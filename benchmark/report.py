@@ -87,6 +87,12 @@ class TickerReport:
     nwc_estimator_method: Optional[str] = None
     nwc_confidence: Optional[str] = None
     growth_band: Optional[str] = None
+    #: True when the reported WACC is a guard-rail clamp, not a model output.
+    #: A clamp means the cost of capital was forced into [min_wacc, max_wacc];
+    #: the valuation is then driven by the band edge, which the reader must know.
+    wacc_clamped: bool = False
+    wacc_raw: Optional[float] = None
+    wacc_clamp_reason: Optional[str] = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -205,6 +211,9 @@ def build_entry(ticker: str, facts: dict[str, Any]) -> TickerReport:
             else ("WARN" if facts.get("validation_warnings") else "OK")
         ),
         wacc=facts.get("rd_wacc") or facts.get("dcf_wacc"),
+        wacc_clamped=bool(facts.get("rd_wacc_clamped")),
+        wacc_raw=facts.get("rd_wacc_raw"),
+        wacc_clamp_reason=facts.get("rd_wacc_clamp_reason"),
         normalized_fcf=facts.get("rd_base_fcf"),
         beta_used=facts.get("beta_used"),
         beta_source=facts.get("beta_source"),

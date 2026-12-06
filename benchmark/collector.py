@@ -101,6 +101,11 @@ class TickerFacts:
     rd_projection_vs_reported_fcf: dict = field(default_factory=dict)
     rd_base_fcf: Optional[float] = None
     rd_base_revenue: Optional[float] = None
+    #: WACC clamp disclosure: True when the raw cost of capital sat outside the
+    #: guard-rail band and the reported WACC is the clamp, not a model result.
+    rd_wacc_clamped: bool = False
+    rd_wacc_raw: Optional[float] = None
+    rd_wacc_clamp_reason: Optional[str] = None
 
     # ---- beta chain (Stage 3): raw -> adjusted -> used, never collapsed ----
     beta_raw: Optional[float] = None
@@ -310,6 +315,9 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
         facts.rd_projection_vs_reported_fcf = bd.get("projection_vs_reported_fcf") or {}
         facts.rd_base_fcf = _num(bd.get("base_fcf"))
         facts.rd_base_revenue = _num(bd.get("base_revenue"))
+        facts.rd_wacc_clamped = bool(bd.get("wacc_clamped"))
+        facts.rd_wacc_raw = _num(bd.get("wacc_raw"))
+        facts.rd_wacc_clamp_reason = bd.get("wacc_clamp_reason")
 
     dcf = results.get("DCF")
     if dcf is not None:

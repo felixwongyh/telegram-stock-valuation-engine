@@ -46,3 +46,25 @@ same verdicts correctly (it uses the full enum strings), and
 any `SOLVED_*` verdict that is not `WITHIN_BASE_BAND` as `OUT_OF_BAND`; treat
 `DATA_QUALITY_WARNING` as its own non-SOLVED status. Correct the masking test to
 use real enum values.
+
+---
+
+## KI-03 — MEDIUM — WACC clamp computed but never disclosed (FIXED, T05)
+
+**Where.** `valuation/wacc.py` computes `wacc_clamped`, `wacc_raw`,
+`wacc_clamp_reason` and `wacc_clamp_note()`. Repo-wide grep found **no consumer**;
+the reverse-DCF `breakdown` exposed only the clamped `wacc`.
+
+**Impact.** A reader sees a discount rate that is really a guard-rail band edge
+(6% floor / 25% ceiling) presented as a model output. Measured incidence at the
+frozen snapshot: 5/49 clamp — BRK-B 4.51%, DUK 5.75%, NEE 5.82%, O 5.93%,
+SO 5.72%. BRK-B, DUK and O are reported SOLVED, so their valuations are driven
+by the 6% floor with no disclosure.
+
+**Fix.** Surface the disclosure end to end: `breakdown["wacc_clamped"|
+"wacc_raw"|"wacc_clamp_reason"]` -> `Facts.rd_wacc_*` -> `TickerReport.wacc_*`.
+Disclosure only; no status logic changed (a clamp is an annotation, not a
+verdict).
+
+**Guard.** T05 `test_clamped_wacc_is_disclosed_in_breakdown_and_report` fails
+with `KeyError: 'wacc_clamped'` if the disclosure is removed.

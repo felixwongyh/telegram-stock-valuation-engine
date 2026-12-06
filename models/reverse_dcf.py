@@ -318,10 +318,10 @@ class ReverseDCFModel(ValuationModel):
         # rate below the risk-free rate is economically incoherent, so the solver
         # must report that as a binding bound rather than emit a sub-Rf point
         # estimate (Session #33).
+        wacc_breakdown = None
         try:
-            risk_free_rate = float(
-                self._dcf._estimate_wacc_breakdown(data, profile).risk_free_rate
-            )
+            wacc_breakdown = self._dcf._estimate_wacc_breakdown(data, profile)
+            risk_free_rate = float(wacc_breakdown.risk_free_rate)
         except Exception:
             risk_free_rate = None
 
@@ -539,6 +539,17 @@ class ReverseDCFModel(ValuationModel):
             "solver_search_band": [search_lo, search_hi],
             "solver_meta": dict(solver_meta),
             "fcf_base_quality": fcf_quality,
+            # WACC clamp disclosure. ``_estimate_wacc_breakdown`` clamps the raw
+            # cost of capital into [min_wacc, max_wacc] as a guard-rail; without
+            # this the reader sees the clamped figure as if it were the model's
+            # own output and cannot tell that an input band was binding. The flag
+            # is a disclosure only - it never changes the solved status.
+            "wacc_clamped": bool(getattr(wacc_breakdown, "wacc_clamped", False)),
+            "wacc_raw": (
+                getattr(wacc_breakdown, "wacc_raw", None)
+                if wacc_breakdown is not None else None
+            ),
+            "wacc_clamp_reason": getattr(wacc_breakdown, "wacc_clamp_reason", None),
         }
 
         # ---- Projection-vs-reported FCF reconciliation ----------------------

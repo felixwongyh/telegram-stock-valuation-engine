@@ -22,6 +22,7 @@ Guards covered:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,7 @@ TEST_SUBSET = [
     "tests/test_reverse_dcf.py",
     "tests/test_report_status.py",
     "tests/stress/test_t09_solved_eligibility.py",
+    "tests/stress/test_t05_market_regime.py",
 ]
 
 
@@ -111,6 +113,12 @@ MUTATIONS = [
         "    if recompute_ev is None or not _finite(implied_revenue_cagr):\n        checks[\"root_independently_recomputed\"] = False",
         "    if False:\n        checks[\"root_independently_recomputed\"] = False",
     ),
+    Mutation(
+        "G10-wacc-clamp-disclosure", "WACC clamp disclosure dropped (KI-03)",
+        "models/reverse_dcf.py",
+        '            "wacc_clamped": bool(getattr(wacc_breakdown, "wacc_clamped", False)),',
+        '            "wacc_clamped": False,',
+    ),
 ]
 
 
@@ -119,7 +127,7 @@ def _copy_repo(dst: Path) -> None:
         REPO, dst,
         ignore=shutil.ignore_patterns(
             ".git", ".agent_tmp", "__pycache__", "*.pyc", ".pytest_cache",
-            "node_modules", ".cache",
+            "node_modules",
         ),
     )
 
@@ -149,8 +157,19 @@ def test_mutant_is_killed(mut: Mutation, tmp_path: Path):
     _copy_repo(root)
     _apply(mut, root)
     proc = _run_tests(root)
-    killed = proc.returncode != 0
-    tail = (proc.stdout or "").strip().splitlines()[-3:]
+    out = proc.stdout or ""
+    lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+    tail = lines[-3:]
+    # A mutant only counts as killed by a genuine test FAILURE. A collection
+    # error or an all-skipped run is a broken harness, not a detection, so parse
+    # the pytest summary line rather than trusting the exit code.
+    summary = next(
+        (ln for ln in reversed(lines) if re.search(r"\d+ (passed|failed|error)", ln)),
+        "",
+    )
+    killed = bool(re.search(r"\b\d+ failed\b", summary)) and not re.search(
+        r"\b\d+ error", summary
+    )
     assert killed, (
         f"SURVIVING MUTANT {mut.mid} ({mut.guard}): guard is not load-bearing — "
         f"no test failed after breaking it. tail={tail}"

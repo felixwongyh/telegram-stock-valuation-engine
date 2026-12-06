@@ -11,3 +11,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 5 | 2026-12-03 | (this) | verified | T10 mutation + stress tree relocated to tests/stress |
 | 6 | 2026-12-03 | (this) | verified | T09 eligibility + T10 extended to 9 mutants |
 | 7 | 2026-12-03 | (this) | verified | T03 universe integrity + golden status snapshot |
+| 8 | 2026-12-03 | (this) | verified | T05 rate stress + KI-03 WACC clamp disclosure fix |
