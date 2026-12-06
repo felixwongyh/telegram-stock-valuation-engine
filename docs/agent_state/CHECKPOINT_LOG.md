@@ -32,3 +32,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 26 | 2026-12-06 12:35 | a84a9ea | verified | T16-05 clause 10; KI-05 snapshot-scoped universe; KI-06 runner path |
 | 27 | 2026-12-06 12:56 | 316006e | verified | T17 re-audit: clause-4, convergence, residual, routed-out fail-opens; 2810 passed |
 | 28 | 2026-12-06 | (this) | verified | T18-A01 read-only data feasibility audit; verdict PARTIALLY_VERIFIED, PROCEED-NARROWED |
+| 29 | 2026-12-06 | (this) | verified | T18-A02 PIT contracts + reason codes; 42 adversarial + 8 mutation (8/8 killed); full suite 2862 passed |

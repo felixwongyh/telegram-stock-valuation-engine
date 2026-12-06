@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 4, T18-A01 feasibility audit)
+**Last updated:** 2026-12-06 (Session 5, T18-A02 PIT contracts)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Baseline commit (main):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -94,3 +94,23 @@ conversion, no index-membership data, no delisted-price handling.
 **Verdict: PARTIALLY_VERIFIED — PROCEED, NARROWED** to US SEC XBRL-era filers;
 statements from EDGAR as-filed; price/WACC/FX limitations recorded, not papered
 over. Proposed micro-queue T18-A02..A10 recorded in TASK_QUEUE.md.
+
+---
+
+## Session 5 — T18-A02 point-in-time contracts (2026-12-06)
+
+New module `data/pit_contracts.py` (contract-only; imported by no production
+module). Defines immutable `PitObservation` / `PitValuationSnapshot`, 16 stable
+reason codes, `IdentityBinding` for ticker reuse, deterministic
+`resolve_observations`, and `canonical_hash`. Enforces
+`public_availability <= information_cutoff`; refuses naive timestamps, missing
+provenance, non-RAW price basis, missing FX/WACC vintages, period-end
+substitution, conflicting duplicates, and reused tickers.
+
+Four concerns kept separate per brief §6: structure, provenance, temporal,
+eligibility. This layer answers structure + temporal only; it never promotes
+data to VERIFIED and changes no existing SOLVED decision.
+
+Tests: 42 adversarial (each asserts a specific reason code) + 8 mutation
+(8/8 killed). Full suite 2862 passed, 25 skipped; one pre-existing unrelated
+collection error in `scripts/test_phase1_refactoring.py` (present at 5ff419a).

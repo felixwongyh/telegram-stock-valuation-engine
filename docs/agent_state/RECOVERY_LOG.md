@@ -142,3 +142,36 @@ Report: `docs/audit/T18_A01_DATA_FEASIBILITY_AUDIT.md`.
 **Highest-risk unresolved:** price basis (raw vs split/dividend-adjusted) — an
 adjusted close encodes future corporate actions. This must be resolved (A05)
 before any historical SOLVED claim.
+
+---
+
+## 2026-12-06 — Session 5: T18-A02 point-in-time contracts
+
+Contract layer only. No fetcher, no reconstruction, no backtest, no change to
+any production SOLVED decision.
+
+**Added** `data/pit_contracts.py` (imported by no production module):
+- `PitObservation`, `PitValuationSnapshot` (immutable, timezone-aware).
+- 16 stable reason codes (`PitReasonCode`) incl. the 15 from the brief plus
+  `METRIC_MISSING` / `VALUE_MISSING` structural extensions.
+- `IdentityBinding` + `check_identity_binding` for ticker reuse.
+- `resolve_observations` (deterministic, conflict-dropping) and `canonical_hash`.
+
+**Invariant.** `public_availability_timestamp <= information_cutoff_timestamp`.
+`retrieved_at` is NOT compared to the cutoff (retrieval is always "today"); an
+inverse mutation test guards against ever adding that over-strict rule.
+
+**Separation (brief §6).** structure / provenance / temporal / eligibility are
+distinct. `validate()` answers structure+temporal only; provenance is presence
+-checked; eligibility is out of scope. `data_quality_status` is never promoted.
+
+**Tests.** 42 adversarial (each asserts a specific reason code) + 8 mutation
+(8/8 killed). `tests/audit/` 196 passed. Full suite 2862 passed, 25 skipped.
+
+**Pre-existing, unrelated.** `scripts/test_phase1_refactoring.py::test_share_count`
+errors at collection because it is a script function with a `ticker` argument,
+not a pytest test. Present at commit `5ff419a`; the suite shows the identical
+error with this task's new files removed. Not touched.
+
+**Not done (later tasks):** price basis proof (A05), concept/tag continuity
+(A03), WACC/FX vintages, survivorship (A07).

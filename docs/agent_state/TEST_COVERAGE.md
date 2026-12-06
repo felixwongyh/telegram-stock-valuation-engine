@@ -20,3 +20,4 @@ actually run and produced a report under `reports/stress_tests/`.
 | T12 | Data/cache isolation | PASS (22) | T12_REPORT |
 | RES-01..05 | Resilience | PASS (9) | RES_REPORT |
 | T18-A01 | Historical data feasibility audit | PASS (read-only; probes re-runnable) | T18_A01_DATA_FEASIBILITY_AUDIT |
+| T18-A02 | PIT contracts + reason codes | PASS (42 adversarial + 8 mutation, 8/8 killed) | T18_A02_PIT_CONTRACTS |
