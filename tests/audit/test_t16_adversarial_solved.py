@@ -234,27 +234,15 @@ def _run_with_patched(ticker, mutate, verify):
         YahooFinanceProvider.get_financial_data = real
 
 
-PIPELINE_DEFECTS = {"currency mismatch (report USD, trade EUR)"}
-PIPELINE_PASSING = [c for c in PIPELINE_CASES if c[0] not in PIPELINE_DEFECTS]
-
-
-@pytest.mark.parametrize("name,ticker,mutate,verify", PIPELINE_PASSING,
-                         ids=[c[0] for c in PIPELINE_PASSING])
+# T16-03 fixed in T17: every pipeline case, including the currency mismatch, must
+# now be non-SOLVED. No exemption set remains.
+@pytest.mark.parametrize("name,ticker,mutate,verify", PIPELINE_CASES,
+                         ids=[c[0] for c in PIPELINE_CASES])
 def test_pipeline_corruption_never_yields_solved(name, ticker, mutate, verify):
     """Each corrupted input must not produce a SOLVED verdict."""
     facts = _run_with_patched(ticker, mutate, verify)
     status = build_report({ticker: facts})["entries"][0]["final_status"]
     assert status != "SOLVED", f"[{name}] produced SOLVED"
-
-
-@pytest.mark.parametrize("name,ticker,mutate,verify",
-                         [c for c in PIPELINE_CASES if c[0] in PIPELINE_DEFECTS],
-                         ids=[c[0] for c in PIPELINE_CASES if c[0] in PIPELINE_DEFECTS])
-@pytest.mark.xfail(strict=True, reason="T16-03: no currency guard; mismatch yields SOLVED")
-def test_known_defect_currency_mismatch_yields_solved(name, ticker, mutate, verify):
-    """Desired behaviour: a currency mismatch must not yield SOLVED."""
-    facts = _run_with_patched(ticker, mutate, verify)
-    assert build_report({ticker: facts})["entries"][0]["final_status"] != "SOLVED"
 
 
 # ------------------------------------------------------- real universe

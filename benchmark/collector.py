@@ -152,6 +152,10 @@ class TickerFacts:
 
     # ---- data quality ----
     data_quality_score: Optional[int] = None
+    #: Distinct currencies found across statements when they disagree. Non-empty
+    #: means the price and the cash flows are in different units, so no per-share
+    #: valuation is meaningful (T16-03).
+    currency_mismatch: list[str] = field(default_factory=list)
     reconciliation_mismatches: list[str] = field(default_factory=list)
     validation_warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -325,6 +329,7 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
         facts.rd_wacc_clamp_reason = bd.get("wacc_clamp_reason")
         facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}
         facts.rd_fcf_source = bd.get("fcf_source")
+        facts.currency_mismatch = list(bd.get("currency_mismatch") or [])
 
     dcf = results.get("DCF")
     if dcf is not None:

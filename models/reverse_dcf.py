@@ -950,6 +950,11 @@ class ReverseDCFModel(ValuationModel):
         if status is SolverStatus.SOLVED:
             from models.solved_eligibility import check_solved_eligibility
 
+            # T16-03: a mixed-currency dataset cannot support a per-share
+            # valuation - the price and the cash flows would be in different
+            # units. This is a blocking data-quality condition, not a warning.
+            mixed = bool(getattr(data.quality, "mixed_currencies", False))
+            currency_mismatch = list(getattr(data.quality, "currency_mismatch", []) or [])
             eligibility = check_solved_eligibility(
                 price=price,
                 shares=shares,
@@ -960,11 +965,13 @@ class ReverseDCFModel(ValuationModel):
                 implied_revenue_cagr=rev_cagr,
                 value_per_share=price,
                 growth_band_verdict=breakdown.get("growth_band_verdict"),
+                data_quality_blocking=mixed,
                 price_residual_tol=self.rcfg.price_residual_tol,
                 recompute_ev=lambda g: self._project_ev(
                     data, profile, g, wacc, tg, horizon
                 ),
             )
+            breakdown["currency_mismatch"] = currency_mismatch
             breakdown["solved_eligibility"] = {
                 "passed": eligibility.ok,
                 "checks": eligibility.checks,

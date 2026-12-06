@@ -33,6 +33,11 @@ REPO = Path(__file__).resolve().parents[2]
 
 AUD = "tests/audit/test_t16_adversarial_solved.py"
 KI = "tests/audit/test_t16_ki_audit.py"
+#: Collector-plumbing assertions. A7/A8 drop fields the report reasons about;
+#: after T16-01 the report fails *closed* on the loss, so the report-oracle suite
+#: alone no longer notices. These tests assert the facts themselves, so the
+#: mutant is still killed for the right reason.
+PLUMB = "tests/audit/test_t17_collector_plumbing.py"
 
 
 @dataclass(frozen=True)
@@ -102,7 +107,7 @@ MUTS = [
         "benchmark/collector.py",
         '        facts.rd_growth_band_verdict = bd.get("growth_band_verdict")',
         "        facts.rd_growth_band_verdict = None",
-        (AUD,),
+        (AUD, PLUMB),
     ),
     Mut(
         "A8-convergence-dropped",
@@ -110,7 +115,7 @@ MUTS = [
         "benchmark/collector.py",
         '        facts.rd_solver_meta = bd.get("solver_meta") or {}',
         "        facts.rd_solver_meta = {}",
-        (AUD,),
+        (AUD, PLUMB),
     ),
     Mut(
         "A9-eligibility-recompute",

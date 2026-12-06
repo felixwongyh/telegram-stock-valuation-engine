@@ -46,6 +46,13 @@ SHARE_BASIS_BLOCKED = "SHARE_BASIS_BLOCKED"
 #: from DATA_ERROR (inputs unusable): the number exists but must not be read as
 #: a normal valuation conclusion.
 DATA_QUALITY_WARNING = "DATA_QUALITY_WARNING"
+#: A produced number the model declined to stand behind: either a converged
+#: solve that failed the SOLVED eligibility gate, or a diagnostic/approximate
+#: figure (e.g. peer multiple, unit economics). Distinct from SOLVED (not a
+#: promise), NO_SOLUTION (a root *was* found) and DATA_ERROR (the inputs were
+#: usable enough to produce a figure). Fail-closed default for "a number exists
+#: but it is not a solve".
+APPROXIMATE = "APPROXIMATE"
 
 _STATUS_MAP = {
     "Solved": SOLVED,
@@ -59,6 +66,13 @@ _STATUS_MAP = {
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,
     "Share Basis Unverified": SHARE_BASIS_BLOCKED,
+    # A converged solve that failed the SOLVED eligibility gate, or a diagnostic
+    # figure the model itself declined to stand behind. It must never be reported
+    # as SOLVED, but it is also not a fetch failure or a "no root" verdict, so it
+    # gets its own non-solving status. Previously unmapped, so any Approximate
+    # result made the report *raise* (T16-03 exposed this: the currency guard
+    # demotes to Approximate, and the report crashed on it).
+    "Approximate": APPROXIMATE,
 }
 
 
@@ -168,6 +182,18 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
 
     meta = facts.get("rd_solver_meta") or {}
     rr = meta.get("relative_residual")
+
+    # T16-03: a dataset mixing currencies cannot yield a meaningful per-share
+    # valuation - the price and the cash flows are in different units. The
+    # solver already demotes this, but the report is the last line of defence:
+    # never report SOLVED when the currencies disagree, whatever the upstream
+    # status says.
+    currency_mismatch = facts.get("currency_mismatch") or []
+    if currency_mismatch:
+        return DATA_ERROR, (
+            f"mixed currencies {sorted(currency_mismatch)}; price and financial "
+            "statements are not in the same unit, so no per-share valuation is valid"
+        )
 
     if mapped == SOLVED:
         if meta.get("multiple_roots"):
@@ -296,4 +322,5 @@ __all__ = [
     "TickerReport", "build_report", "build_entry", "snapshot_id",
     "SOLVED", "NO_SOLUTION", "DATA_ERROR", "MODEL_NOT_APPLICABLE",
     "NON_CONVERGENT", "MULTIPLE_ROOTS", "OUT_OF_BAND", "DATA_QUALITY_WARNING",
+    "APPROXIMATE", "SHARE_BASIS_BLOCKED",
 ]

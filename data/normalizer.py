@@ -7,7 +7,7 @@ data/normalizer.py - Financial Data Normalization
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from config import get_logger
 from data.bank_registry import BANK_HOLDING_COMPANIES
@@ -552,21 +552,46 @@ class FinancialNormalizer:
 
     @staticmethod
     def _validate_currency_consistency(data: FinancialData) -> FinancialData:
-        currencies = set()
-        for s in data.annual_income:
-            if s.currency:
-                currencies.add(s.currency)
-        for s in data.quarterly_income:
-            if s.currency:
-                currencies.add(s.currency)
-        if data.ttm and data.ttm.currency:
-            currencies.add(data.ttm.currency)
-        if data.market.currency:
-            currencies.add(data.market.currency)
+        """Record every currency the dataset mixes, across all statement types.
+
+        A reverse DCF divides a market price by a projected cash flow. If the
+        price is quoted in one currency and the financial statements in another,
+        the implied growth it reports is a ratio of two different units - it is
+        meaningless, not merely imprecise. The currency of *every* statement that
+        feeds the model must therefore be compared, not just the income
+        statements (T16-03): a balance-sheet or cash-flow statement in another
+        currency corrupts net debt / FCF just as surely.
+
+        The verdict is recorded in two places so neither the solver nor the report
+        layer can lose it: ``quality.mixed_currencies`` (bool, existing) and
+        ``quality.currency_mismatch`` (the set of currencies, for the reason).
+        """
+        currencies: set[str] = set()
+
+        def _add(value: Any) -> None:
+            if isinstance(value, str) and value.strip():
+                currencies.add(value.strip().upper())
+
+        for s in (*data.annual_income, *data.quarterly_income):
+            _add(getattr(s, "currency", None))
+        if data.ttm:
+            _add(getattr(data.ttm, "currency", None))
+        for rows in (
+            data.annual_balance_sheet,
+            data.quarterly_balance_sheet,
+            data.annual_cashflow,
+            data.quarterly_cashflow,
+        ):
+            for row in rows or []:
+                if isinstance(row, dict):
+                    _add(row.get("currency"))
+        _add(getattr(data.market, "currency", None))
+
         if len(currencies) > 1:
             data.quality.mixed_currencies = True
+            data.quality.currency_mismatch = sorted(currencies)
             data.quality.data_quality_score = max(0, data.quality.data_quality_score - 30)
-            data.notes.append(f"WARNING: Mixed currencies detected: {currencies}")
+            data.notes.append(f"WARNING: Mixed currencies detected: {sorted(currencies)}")
         return data
 
 
