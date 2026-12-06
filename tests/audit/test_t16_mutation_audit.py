@@ -50,15 +50,8 @@ MUTS = [
         "A1-report-allowlist",
         "report must require WITHIN_BASE_BAND, not merely 'not denied'",
         "benchmark/report.py",
-        "        if verdict in (\n"
-        "            GrowthBandVerdict.OUTSIDE_BASE_BAND.value,\n"
-        "            GrowthBandVerdict.EXTREME_GROWTH.value,\n"
-        "        ):\n"
-        '            return OUT_OF_BAND, "solved, but implied growth is economically implausible"',
-        "        if verdict not in (\n"
-        "            GrowthBandVerdict.WITHIN_BASE_BAND.value,\n"
-        "        ):\n"
-        '            return OUT_OF_BAND, "solved, but implied growth is economically implausible"',
+        "        if verdict != GrowthBandVerdict.WITHIN_BASE_BAND.value:",
+        "        if False:  # mutant: restore default-allow",
         (AUD,),
     ),
     Mut(

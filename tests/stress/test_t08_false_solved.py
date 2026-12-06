@@ -44,6 +44,7 @@ def _facts(**over):
             "multiple_roots": False,
         },
         "rd_growth_band_verdict": GrowthBandVerdict.WITHIN_BASE_BAND.value,
+        "rd_implied_revenue_cagr": 0.08,
     }
     f.update(over)
     return f

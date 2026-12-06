@@ -70,6 +70,9 @@ def universe():
             "rd_status": r.status.value,
             "rd_solver_meta": bd.get("solver_meta") or {},
             "rd_growth_band_verdict": bd.get("growth_band_verdict"),
+            # T17/T16-01: the report now refuses SOLVED without a finite implied
+            # CAGR, so the fixture must supply the value the real collector does.
+            "rd_implied_revenue_cagr": bd.get("implied_revenue_cagr"),
         }
         final, _reason = _final_status(facts, None)
         out[t] = (r.status.value, bd.get("growth_band_verdict"), final)

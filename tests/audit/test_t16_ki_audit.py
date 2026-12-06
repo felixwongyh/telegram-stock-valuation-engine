@@ -76,7 +76,6 @@ def test_ki02_band_boundary_is_inclusive():
     GrowthBandVerdict.NEGATIVE_BASE_FCF_NO_VALID_ROOT.value,
     GrowthBandVerdict.NO_ROOT_IN_EXPANDED_RANGE.value,
 ])
-@pytest.mark.xfail(strict=True, reason="T16-01: report default-allow reaches SOLVED")
 def test_ki02_unhandled_verdicts_must_not_be_plain_solved(verdict):
     """A verdict the report does not recognise must fail closed.
 
@@ -90,7 +89,6 @@ def test_ki02_unhandled_verdicts_must_not_be_plain_solved(verdict):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="T16-01: report default-allow reaches SOLVED")
 def test_ki02_missing_verdict_must_not_be_plain_solved():
     """No verdict at all is not evidence of being inside the band."""
     assert _status(rd_growth_band_verdict=None) != "SOLVED"

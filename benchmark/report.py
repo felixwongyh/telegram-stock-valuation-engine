@@ -193,6 +193,30 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
             return OUT_OF_BAND, "solved, but implied growth is economically implausible"
         if verdict == GrowthBandVerdict.DATA_QUALITY_WARNING.value:
             return DATA_QUALITY_WARNING, "solved, but the cash-flow base is unreliable"
+        # T16-01: fail closed. Only the single verdict that *affirmatively*
+        # states "unique root inside the plausible band" may be reported SOLVED.
+        # Everything else - the two no-root verdicts, an unknown string, a
+        # missing verdict - must not inherit SOLVED by falling off the end of
+        # this function. The old ``return SOLVED`` default made every future
+        # verdict a silent false solve.
+        if verdict != GrowthBandVerdict.WITHIN_BASE_BAND.value:
+            return DATA_ERROR, (
+                f"solver reported Solved but growth-band verdict {verdict!r} is "
+                "not an affirmative in-band solve; refusing to report SOLVED"
+            )
+        # An implied growth rate is the whole output of a reverse DCF. If it is
+        # missing or non-finite there is no valuation to report, in-band verdict
+        # or not (T16-01: NaN/Inf/missing CAGR must never be SOLVED).
+        cagr = facts.get("rd_implied_revenue_cagr")
+        # Reject non-numeric types outright: a numeric *string* is invalid
+        # report-layer state, not a number, and must not be coerced into one.
+        cagr_finite = (
+            isinstance(cagr, (int, float))
+            and not isinstance(cagr, bool)
+            and math.isfinite(cagr)
+        )
+        if not cagr_finite:
+            return DATA_ERROR, f"implied revenue CAGR {cagr!r} is not a finite number"
         return SOLVED, "unique root inside the price residual bar"
 
     return mapped, f"solver reported {raw!r}"

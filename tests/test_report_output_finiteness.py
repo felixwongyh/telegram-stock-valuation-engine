@@ -126,9 +126,13 @@ def test_benchmark_report_never_reports_solved_without_convergence_record() -> N
 
 
 def test_benchmark_report_still_reports_a_clean_solve() -> None:
+    # The verdict must be the *value the solver actually stores*, not the short
+    # suffix: production never emits "WITHIN_BAND", so a test keyed on it was
+    # proving nothing about real output (T17/T16-01).
     status, reason = _report_status(
         rd_solver_meta={"converged": True, "relative_residual": 1e-9},
-        rd_growth_band_verdict="WITHIN_BAND",
+        rd_growth_band_verdict="SOLVED_WITHIN_BASE_BAND",
+        rd_implied_revenue_cagr=0.08,
     )
     assert status == "SOLVED"
     assert reason

@@ -133,13 +133,9 @@ REPORT_CASES = [
 
 
 # Cases where production is known to disagree -- confirmed defects, not test bugs.
-KNOWN_DEFECTS = {
-    "no root in expanded range",     # T16-01: default-allow in _final_status
-    "missing band verdict",          # T16-01
-    "unknown band verdict",          # T16-01
-    "nan cagr",                      # T16-01: report does not validate cagr finiteness
-    "inf cagr",                      # T16-01
-}
+# T16-01 fixed in T17: _final_status is now an allowlist, so these formerly
+# defective cases pass and are folded into the ordinary oracle assertion below.
+KNOWN_DEFECTS: set[str] = set()
 
 # Cases where production currently agrees with the oracle.
 PASSING_CASES = [c for c in REPORT_CASES if c.name not in KNOWN_DEFECTS]
@@ -153,14 +149,6 @@ def test_report_layer_verdict_matches_independent_oracle(case):
         f"[{case.name}] expected solved={case.expected_solved} "
         f"({case.category} failure) but production said {status}"
     )
-
-
-@pytest.mark.parametrize("case", [c for c in REPORT_CASES if c.name in KNOWN_DEFECTS],
-                         ids=[c.name for c in REPORT_CASES if c.name in KNOWN_DEFECTS])
-@pytest.mark.xfail(strict=True, reason="T16-01: report default-allow reaches SOLVED")
-def test_known_defect_report_layer_default_allow(case):
-    """Documents a confirmed defect. Strict xfail: when fixed, this fails loudly."""
-    assert (_actual(case.facts) == "SOLVED") == case.expected_solved
 
 
 # ------------------------------------------------------- pipeline cases
