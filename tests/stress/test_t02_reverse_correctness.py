@@ -240,3 +240,37 @@ def test_never_returns_nan_growth(monkeypatch, aapl_data, aapl_profile):
         )
         if rev is not None:
             assert math.isfinite(rev)
+
+
+# --------------------------------------------------------------------------
+# 7. Final output finiteness gate (_non_finite_outputs)
+# --------------------------------------------------------------------------
+def test_non_finite_outputs_flags_non_finite_target():
+    from models.reverse_dcf import _non_finite_outputs
+
+    assert _non_finite_outputs(0.1, {}, float("nan"))
+    assert _non_finite_outputs(0.1, {}, float("inf"))
+    assert _non_finite_outputs(0.1, {}, None)
+
+
+def test_non_finite_outputs_flags_non_finite_growth():
+    from models.reverse_dcf import _non_finite_outputs
+
+    assert _non_finite_outputs(float("nan"), {}, 100.0)
+    assert _non_finite_outputs(None, {}, 100.0)
+
+
+def test_non_finite_outputs_flags_non_finite_breakdown_value():
+    from models.reverse_dcf import _non_finite_outputs
+
+    for key in (
+        "implied_revenue_cagr", "target_enterprise_value",
+        "implied_wacc", "ev_peak", "ev_peak_growth",
+    ):
+        assert _non_finite_outputs(0.1, {key: float("inf")}, 100.0), key
+
+
+def test_non_finite_outputs_clean_case_is_empty():
+    from models.reverse_dcf import _non_finite_outputs
+
+    assert _non_finite_outputs(0.1, {"implied_revenue_cagr": 0.1}, 100.0) == []

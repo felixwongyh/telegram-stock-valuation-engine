@@ -8,3 +8,4 @@ Every push to `origin/agent/reverse-dcf-stress-test`, oldest first.
 | 2 | 2026-12-03 | 376df80 | verified | T01 math correctness |
 | 3 | 2026-12-03 | 5da0dba | verified | T02 reverse correctness |
 | 4 | 2026-12-03 | 209d7cf | verified | T08 + KI-02 false-SOLVED fix |
+| 5 | 2026-12-03 | (this) | verified | T10 mutation + stress tree relocated to tests/stress |
