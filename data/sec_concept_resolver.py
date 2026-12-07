@@ -649,6 +649,62 @@ def _provenance_taxonomy_codes(prov: Any, taxonomy: str) -> List[ConceptReasonCo
 
 
 # ---------------------------------------------------------------------------
+# FIX-R1: immutable prefix-binding snapshot
+# ---------------------------------------------------------------------------
+#: Sentinel stored when ``prefix_bindings`` is malformed. A non-None value here
+#: means the bindings are invalid and must be refused (never partially trusted).
+_INVALID_BINDINGS = object()
+
+
+def _freeze_prefix_bindings(value: Any) -> Any:
+    """Snapshot ``prefix_bindings`` into a deep-frozen, immutable mapping.
+
+    * ``None`` stays ``None`` (no bindings supplied — the caller has none).
+    * A :class:`~collections.abc.Mapping` with all-string, non-blank keys/values
+      is copied into a read-only :class:`types.MappingProxyType` over a fresh
+      dict, so later mutation of the caller's dict cannot reach the identity.
+    * Anything else (non-mapping, non-string key/value, blank string) is replaced
+      by the :data:`_INVALID_BINDINGS` sentinel — stored, never raised — so the
+      failure surfaces as a stable reason code via :meth:`ConceptIdentity.issues`.
+
+    The returned proxy is a *new* object distinct from ``value``; ``__post_init__``
+    uses that identity to decide whether to store it.
+    """
+    if value is None:
+        return None
+    if isinstance(value, MappingProxyType):
+        # Already immutable; re-wrap into a fresh proxy to be safe and uniform.
+        value = dict(value)
+    if not isinstance(value, Mapping):
+        return _INVALID_BINDINGS
+    snapshot: Dict[str, str] = {}
+    for k, v in value.items():
+        if not _is_str(k) or not _is_str(v):
+            return _INVALID_BINDINGS
+        if _blank(k) or _blank(v):
+            return _INVALID_BINDINGS
+        snapshot[k] = v
+    return MappingProxyType(snapshot)
+
+
+def _identity_field_tuple(identity: "ConceptIdentity") -> Tuple[Any, ...]:
+    """Hashable, mapping-normalised view of a :class:`ConceptIdentity`."""
+    bindings = identity.prefix_bindings
+    if isinstance(bindings, Mapping):
+        bindings = tuple(sorted((str(k), str(v)) for k, v in bindings.items()))
+    return (
+        identity.qname,
+        identity.namespace,
+        identity.taxonomy,
+        identity.is_extension,
+        identity.taxonomy_version,
+        identity.source_evidence_id,
+        identity.source_sha256,
+        bindings,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Concept identity — the raw concept as it appears in the filing
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
@@ -659,6 +715,12 @@ class ConceptIdentity:
     namespace URI. ``taxonomy`` is the taxonomy id. ``taxonomy_version`` is
     required for standard taxonomies (a version-specific definition cannot be
     authorised without it) and validated against the namespace where present.
+
+    FIX-R1: ``prefix_bindings`` is snapshotted at construction into an immutable,
+    deep-frozen mapping. The caller's dict is never retained, so mutating it
+    afterwards cannot change the identity or any decision built from it. A
+    malformed container / non-string key or value / blank value is not raised
+    eagerly; it is stored as an invalid marker that :meth:`issues` fails closed on.
     """
 
     qname: str
@@ -668,11 +730,36 @@ class ConceptIdentity:
     taxonomy_version: Optional[str] = None
     source_evidence_id: Optional[str] = None
     source_sha256: Optional[str] = None
-    #: FIX-M: explicit prefix→namespace-URI bindings for prefix QNames.
+    #: FIX-M/FIX-O/FIX-R1: explicit prefix→namespace-URI bindings for prefix
+    #: QNames, snapshotted to an immutable mapping at construction.
     prefix_bindings: Optional[Mapping[str, str]] = None
+
+    def __post_init__(self) -> None:
+        # FIX-R1: snapshot + deep-freeze the caller's bindings. We never keep the
+        # caller's dict reference. Malformed input is stored as a sentinel (not
+        # raised) so `issues()` can report it as a stable reason code.
+        frozen = _freeze_prefix_bindings(self.prefix_bindings)
+        if frozen is not self.prefix_bindings:
+            object.__setattr__(self, "prefix_bindings", frozen)
+
+    def __eq__(self, other: object) -> bool:
+        # FIX-R1: an immutable mapping compares unequal to a plain dict, so compare
+        # field-by-field with mappings normalised to plain dicts. A frozen identity
+        # must still equal an equal-content dict-backed one.
+        if not isinstance(other, ConceptIdentity):
+            return NotImplemented
+        return _identity_field_tuple(self) == _identity_field_tuple(other)
+
+    def __hash__(self) -> int:
+        return hash(_identity_field_tuple(self))
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
+        # FIX-R1: a malformed bindings container / non-string / blank binding is
+        # refused up front with a stable code — never trusted partially, never
+        # raised.
+        if self.prefix_bindings is _INVALID_BINDINGS:
+            out.append(ConceptReasonCode.PREFIX_BINDING_INVALID)
         if not _is_str(self.qname):
             out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
         else:
@@ -733,26 +820,87 @@ class ConceptIdentity:
         return _qname_form(self.qname)
 
     def qname_binding_evidence(self) -> Dict[str, Any]:
-        """FIX-M: auditable QName↔namespace binding evidence."""
+        """FIX-M / FIX-R2: auditable QName↔namespace binding evidence.
+
+        Records, per QName form, the namespace URI the resolver *actually* used to
+        prove the binding and where that proof came from — derived only from the
+        stored (immutable) identity, never re-read from mutable caller data.
+
+        * **expanded** — the URI embedded in the QName; ``binding_source =
+          "expanded_qname"``; the embedded URI is authoritative and never replaced.
+        * **standard prefix** — the authoritative registry namespace URI;
+          ``binding_source = "standard_registry"``. A caller-supplied binding that
+          *agrees* is recorded separately as ``explicit_corroboration`` (the
+          registry remains authoritative). A conflicting binding is surfaced with
+          both the expected registry namespace and the conflicting explicit one.
+        * **extension prefix** — the explicitly supplied binding;
+          ``binding_source = "explicit_prefix_binding"``. When it is missing,
+          ``binding_source = None`` and no namespace is manufactured.
+        """
         form = _qname_form(self.qname)
         evidence: Dict[str, Any] = {
             "qname": self.qname,
             "qname_form": form,
             "namespace": self.namespace,
+            "prefix": self.prefix,
+            "local_name": self.local_name,
         }
         if form == "expanded":
-            evidence["qname_namespace_uri"] = _expanded_qname_namespace(self.qname)
+            embedded = _expanded_qname_namespace(self.qname)
+            evidence["qname_namespace_uri"] = embedded
+            evidence["effective_namespace"] = embedded
+            evidence["binding_source"] = "expanded_qname"
             evidence["prefix_binding"] = None
-        elif form == "prefix":
+            return evidence
+
+        if form == "prefix":
             prefix = self.prefix
-            bound = None
+            supplied = None
             if isinstance(self.prefix_bindings, Mapping):
-                bound = self.prefix_bindings.get(prefix)
+                supplied = self.prefix_bindings.get(prefix)
             evidence["qname_namespace_uri"] = None
-            evidence["prefix_binding"] = {"prefix": prefix, "namespace": bound}
+            evidence["prefix_binding"] = {"prefix": prefix, "namespace": supplied}
+
+            standard = (self.taxonomy in _STANDARD_TAXONOMIES
+                        and _is_standard_namespace(self.namespace, self.taxonomy))
+            if standard:
+                # Registry is authoritative; record the actual registry namespace.
+                evidence["effective_namespace"] = self.namespace
+                evidence["registry_namespace"] = self.namespace
+                evidence["binding_source"] = "standard_registry"
+                if supplied is not None:
+                    if supplied == self.namespace:
+                        evidence["explicit_corroboration"] = supplied
+                    else:
+                        evidence["explicit_conflict"] = {
+                            "expected_registry_namespace": self.namespace,
+                            "conflicting_explicit_namespace": supplied,
+                        }
+            else:
+                # Extension / unknown: only an explicit binding can prove it.
+                evidence["effective_namespace"] = supplied
+                evidence["registry_namespace"] = None
+                evidence["binding_source"] = (
+                    "explicit_prefix_binding" if supplied is not None else None)
+            return evidence
+
+        # Malformed QName: nothing can be proven.
+        evidence["qname_namespace_uri"] = None
+        evidence["effective_namespace"] = None
+        evidence["binding_source"] = None
+        evidence["prefix_binding"] = None
         return evidence
 
     def as_dict(self) -> Dict[str, Any]:
+        # FIX-R1: always a fresh, independent, JSON-safe copy. Mutating the return
+        # value never affects this identity (and the frozen proxy is copied).
+        bindings = self.prefix_bindings
+        if isinstance(bindings, Mapping):
+            bindings = dict(bindings)
+        elif bindings is _INVALID_BINDINGS:
+            bindings = "invalid"
+        else:
+            bindings = None
         return {
             "qname": self.qname,
             "qname_form": _qname_form(self.qname),
@@ -760,9 +908,7 @@ class ConceptIdentity:
             "taxonomy": self.taxonomy,
             "is_extension": self.is_extension,
             "taxonomy_version": self.taxonomy_version,
-            "prefix_bindings": (
-                dict(self.prefix_bindings)
-                if isinstance(self.prefix_bindings, Mapping) else None),
+            "prefix_bindings": bindings,
             "source_evidence_id": self.source_evidence_id,
             "source_sha256": self.source_sha256,
         }
