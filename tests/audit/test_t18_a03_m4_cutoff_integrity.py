@@ -9,6 +9,7 @@ Every assertion targets a *specific* status or reason code; nothing is weakened.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from unittest.mock import patch
@@ -1383,6 +1384,18 @@ def test_o_unresolved_filing_floor_preserves_authorization():
     _authz_complete(v)
 
 
+def test_o_floor_unresolvable_preserves_authorization():
+    # An otherwise valid filing date whose conservative floor cannot be
+    # established (availability_for() -> None) reaches the real
+    # floor_utc-is-None branch, NOT the earlier filed-is-invalid branch.
+    d = real_decision("exact")
+    with patch.object(ff, "availability_for", return_value=None):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=d)
+    assert codes(v) == {"AVAILABILITY_UNRESOLVABLE"}
+    assert "conservative availability floor could not be established" in v.detail
+    _authz_complete(v)
+
+
 def test_o_availability_before_filing_floor_preserves_authorization():
     d = real_decision("exact")
     v = resolve_cutoff_eligibility(obs(FLOOR - timedelta(seconds=1)), CUT, mapping_decision=d)
@@ -1450,21 +1463,52 @@ def test_o_no_mapping_control_does_not_fabricate_evidence():
 
 
 def test_o_fingerprint_changes_with_authorization_evidence():
-    # Same observation + reason code, differing ONLY in authorization evidence:
-    # the verdict fingerprint must differ (the payload commits to the evidence).
-    from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
-    genuine = real_decision("exact")
-    manual = MappingDecision(
-        source=ConceptIdentity(qname="us-gaap:Revenues", namespace="http://fasb.org/us-gaap/2023",
-                               taxonomy="us-gaap", taxonomy_version="2023",
-                               source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
-        status=MappingStatus.EXACT, target_qname="us-gaap:Revenues")
-    # Genuine authorizes -> downstream value refusal with auth=True.
-    v_auth = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
-                                        mapping_decision=genuine)
-    # Status-only fails authorization -> refused earlier with auth=False.
-    v_unauth = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
-                                          mapping_decision=manual)
-    assert v_auth.mapping_authorized is True
-    assert v_unauth.mapping_authorized is False
-    assert v_auth.fingerprint() != v_unauth.fingerprint()
+    # Isolate authorization evidence: take ONE genuine verdict from the public
+    # resolver, then build a second verdict identical in EVERY field except the
+    # authorization evidence. Only a payload that commits to the authorization
+    # fields can distinguish them.
+    from dataclasses import replace
+
+    base = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                      mapping_decision=real_decision("exact"))
+    assert base.status is CutoffStatus.REFUSED
+    assert base.mapping_authorized is True
+    assert base.mapping_authorization_detail == ""
+
+    # Flip ONLY the authorization evidence; every other field is copied verbatim.
+    changed = replace(base, mapping_authorized=False,
+                      mapping_authorization_detail="flipped for the isolation test")
+    assert changed.mapping_authorized is False
+    assert changed.mapping_authorization_detail == "flipped for the isolation test"
+
+    # 1) All non-authorization fields are identical.
+    skip = {"mapping_authorized", "mapping_authorization_detail"}
+    for f in dataclasses.fields(base):
+        if f.name in skip:
+            continue
+        assert getattr(base, f.name) == getattr(changed, f.name), f.name
+    # And the non-authorization payload is identical too.
+    p_base, p_changed = base.as_dict(), changed.as_dict()
+    for key in set(p_base) - skip:
+        assert p_base[key] == p_changed[key], key
+
+    # 2) The authorization fields differ and as_dict() exposes the change.
+    assert p_base["mapping_authorized"] is True
+    assert p_changed["mapping_authorized"] is False
+    assert p_base["mapping_authorization_detail"] != p_changed["mapping_authorization_detail"]
+
+    # 3) The fingerprint commits to the authorization evidence.
+    assert base.fingerprint() != changed.fingerprint()
+
+    # Negative control: if the payload drops the authorization fields, the two
+    # verdicts become indistinguishable and this test's guarantee fails.
+    real_payload = m4.PitObservationVerdict._payload
+
+    def stripped(self):
+        p = dict(real_payload(self))
+        p.pop("mapping_authorized", None)
+        p.pop("mapping_authorization_detail", None)
+        return p
+
+    with patch.object(m4.PitObservationVerdict, "_payload", stripped):
+        assert base.fingerprint() == changed.fingerprint()
