@@ -191,3 +191,96 @@ def test_m8_fingerprint_coverage_guard_is_load_bearing():
         fa = resolve_cutoff_snapshot([obs(FLOOR)], CUT).fingerprint()
         fb = resolve_cutoff_snapshot([obs(FLOOR)], CUT + timedelta(days=1)).fingerprint()
     assert fa == fb  # defect becomes observable (cutoff no longer covered)
+
+
+# ===========================================================================
+# T18-A03-M4-FIX1 — M3 identity binding + strict runtime types (patch-based)
+# ===========================================================================
+from data.filing_facts import FilingFactIssue, FilingFactReasonCode  # noqa: E402
+from data.sec_concept_resolver import (  # noqa: E402
+    ConceptIdentity,
+    MappingDecision,
+    MappingStatus,
+)
+
+
+def _md(status="exact", *, concept="Revenues", taxonomy="us-gaap"):
+    ident = ConceptIdentity(qname=f"{taxonomy}:{concept}",
+                            namespace="http://fasb.org/us-gaap/2023", taxonomy=taxonomy,
+                            taxonomy_version="2023", source_evidence_id="e", source_sha256=SHA)
+    return MappingDecision(source=ident, status=MappingStatus(status))
+
+
+def _m2(eligible, codes=()):
+    issues = tuple(FilingFactIssue(FilingFactReasonCode(c)) for c in codes)
+    return ff.EligibilityResult(eligible=eligible, issues=issues, availability=FLOOR)
+
+
+# --- 9. M3 source-identity binding must be enforced -----------------------
+def test_m9_identity_binding_guard_is_load_bearing():
+    # A Revenues mapping must not authorize a Liabilities observation.
+    wrong = obs(FLOOR, value=1.0, accn=ACCN)
+    wrong = FilingFactObservation(provenance=SecProvenance(
+        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
+        period_end=date(2023, 12, 31), concept="Liabilities", unit="USD",
+        source_evidence_id="e", source_sha256=SHA), value=1.0, availability=FLOOR)
+    assert resolve_cutoff_eligibility(
+        wrong, CUT, mapping_decision=_md("exact", concept="Revenues")).status is CutoffStatus.REFUSED
+    # MUTATE: remove the identity binding -> the wrong-concept mapping authorizes.
+    with patch.object(m4, "_bind_mapping_identity",
+                      lambda md, prov, ev: (True, m4.PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, "", {**ev, "identity_bound": True})):
+        v = resolve_cutoff_eligibility(wrong, CUT, mapping_decision=_md("exact", concept="Revenues"))
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 10. strict bool validation, not truthiness coercion ------------------
+def test_m10_strict_bool_guard_is_load_bearing():
+    # eligible="false" (a truthy string) must be refused, never accepted.
+    assert resolve_cutoff_eligibility(
+        obs(FLOOR), CUT, m2_eligibility=_m2("false")).status is CutoffStatus.REFUSED
+    # MUTATE: replace strict bool typing with truthiness -> "false" becomes eligible.
+    with patch.object(m4, "_is_strict_bool", lambda x: bool(x) is not None):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=_m2("false"))
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 11. taxonomy identity binding must be enforced -----------------------
+def test_m11_taxonomy_binding_guard_is_load_bearing():
+    o = FilingFactObservation(provenance=SecProvenance(
+        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
+        period_end=date(2023, 12, 31), concept="Revenues", unit="USD",
+        source_evidence_id="e", source_sha256=SHA, taxonomy="dei"),
+        value=1.0, availability=FLOOR)
+    assert resolve_cutoff_eligibility(
+        o, CUT, mapping_decision=_md("accepted", taxonomy="us-gaap")).status is CutoffStatus.REFUSED
+    # MUTATE: bypass taxonomy binding (blank provenance taxonomy in the binding
+    # view) -> the mismatched taxonomy no longer refuses.
+    real = m4._bind_mapping_identity
+
+    def no_tax(md, prov, ev):
+        class _P:
+            concept = prov.concept
+            taxonomy = None
+        return real(md, _P(), ev)
+
+    with patch.object(m4, "_bind_mapping_identity", no_tax):
+        v = resolve_cutoff_eligibility(o, CUT, mapping_decision=_md("accepted", taxonomy="us-gaap"))
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 12. malformed M2 reason-code output must be refused ------------------
+def test_m12_malformed_m2_codes_guard_is_load_bearing():
+    # A genuine EligibilityResult (exact type) whose codes() returns a value that
+    # is not a member of FilingFactReasonCode must be refused. The issue carries a
+    # code object whose .value is not a real reason-code string (so codes() yields
+    # "NOT_A_REAL_CODE" without raising).
+    fake_code = type("FakeCode", (), {"value": "NOT_A_REAL_CODE"})()
+    bad = ff.EligibilityResult(
+        eligible=True,
+        issues=(FilingFactIssue(fake_code),),
+        availability=FLOOR)
+    assert resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad).status is CutoffStatus.REFUSED
+    # MUTATE: neutralise the code-value validation -> the malformed code passes.
+    with patch.object(m4, "_is_valid_m2_code", lambda x: True):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad)
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
