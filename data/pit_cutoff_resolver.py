@@ -101,9 +101,12 @@ class PitCutoffReasonCode(str, Enum):
     OBSERVATION_INVALID = "OBSERVATION_INVALID"
     POLICY_INVALID = "POLICY_INVALID"
     M2_REFUSED = "M2_REFUSED"
+    M2_INVALID = "M2_INVALID"
     CONCEPT_MAPPING_INVALID = "CONCEPT_MAPPING_INVALID"
     CONCEPT_MAPPING_NOT_ACCEPTED = "CONCEPT_MAPPING_NOT_ACCEPTED"
     CONCEPT_MAPPING_MISSING = "CONCEPT_MAPPING_MISSING"
+    CONCEPT_MAPPING_IDENTITY_MISMATCH = "CONCEPT_MAPPING_IDENTITY_MISMATCH"
+    CONCEPT_MAPPING_IDENTITY_UNPROVABLE = "CONCEPT_MAPPING_IDENTITY_UNPROVABLE"
     AMENDMENT_UNCERTAIN = "AMENDMENT_UNCERTAIN"
 
 
@@ -274,6 +277,16 @@ class PitObservationVerdict:
     m2_codes: Tuple[str, ...] = ()
     concept_mapping_status: Optional[str] = None
 
+    # F1: full M3 source identity + the result of the identity-binding check.
+    mapping_source_qname: Optional[str] = None
+    mapping_source_local_name: Optional[str] = None
+    mapping_source_taxonomy: Optional[str] = None
+    mapping_source_namespace: Optional[str] = None
+    mapping_source_taxonomy_version: Optional[str] = None
+    mapping_source_evidence_id: Optional[str] = None
+    mapping_source_sha256: Optional[str] = None
+    mapping_identity_bound: Optional[bool] = None
+
     checks: Tuple[Tuple[str, str], ...] = ()
     detail: str = ""
 
@@ -298,6 +311,16 @@ class PitObservationVerdict:
             "m2_eligible": self.m2_eligible,
             "m2_codes": sorted(self.m2_codes),
             "concept_mapping_status": self.concept_mapping_status,
+            "mapping_identity": {
+                "source_qname": self.mapping_source_qname,
+                "source_local_name": self.mapping_source_local_name,
+                "source_taxonomy": self.mapping_source_taxonomy,
+                "source_namespace": self.mapping_source_namespace,
+                "source_taxonomy_version": self.mapping_source_taxonomy_version,
+                "source_evidence_id": self.mapping_source_evidence_id,
+                "source_sha256": self.mapping_source_sha256,
+                "identity_bound": self.mapping_identity_bound,
+            },
             "checks": [list(p) for p in sorted(self.checks)],
             "detail": self.detail,
         }
@@ -408,6 +431,7 @@ def _refuse_verdict(
     m2_eligible: Optional[bool] = None,
     m2_codes: Tuple[str, ...] = (),
     concept_mapping_status: Optional[str] = None,
+    mapping_identity: Optional[Dict[str, Any]] = None,
 ) -> PitObservationVerdict:
     """Build a REFUSED verdict, copying whatever identity is safely available."""
     concept = unit = accn = form = amendment_role = None
@@ -428,6 +452,7 @@ def _refuse_verdict(
         availability_utc = _to_utc(observation.availability)
         if _is_finite_number(observation.value):
             value = round(float(observation.value), 10)
+    mi = mapping_identity or {}
     return PitObservationVerdict(
         status=CutoffStatus.REFUSED,
         reason_codes=_sorted_codes(codes),
@@ -437,6 +462,14 @@ def _refuse_verdict(
         cutoff_utc=cutoff_utc,
         m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
         concept_mapping_status=concept_mapping_status,
+        mapping_source_qname=mi.get("source_qname"),
+        mapping_source_local_name=mi.get("source_local_name"),
+        mapping_source_taxonomy=mi.get("source_taxonomy"),
+        mapping_source_namespace=mi.get("source_namespace"),
+        mapping_source_taxonomy_version=mi.get("source_taxonomy_version"),
+        mapping_source_evidence_id=mi.get("source_evidence_id"),
+        mapping_source_sha256=mi.get("source_sha256"),
+        mapping_identity_bound=mi.get("identity_bound"),
         checks=tuple(sorted((checks or {}).items())),
         detail=detail,
     )
@@ -456,6 +489,225 @@ def _is_genuine_m2_eligibility(obj: Any) -> bool:
 def _is_genuine_mapping_decision(obj: Any) -> bool:
     from data import sec_concept_resolver as _scr
     return isinstance(obj, _scr.MappingDecision)
+
+
+#: Exact-typed hook so the M2 `eligible` type check is a single, mutable seam.
+def _is_strict_bool(x: Any) -> bool:
+    """A genuine ``bool`` and nothing else (no ``1``/``"false"``/``None``)."""
+    return type(x) is bool
+
+
+#: Exact-typed hook so the M3 status-type check is a single, mutable seam.
+def _is_strict_status(x: Any) -> bool:
+    """A genuine M3 ``MappingStatus`` enum member (not a bare/foreign str)."""
+    from data import sec_concept_resolver as _scr
+    return type(x) is _scr.MappingStatus
+
+
+#: Exact-typed hook for the M3 source identity snapshot.
+def _is_strict_identity(x: Any) -> bool:
+    from data import sec_concept_resolver as _scr
+    return type(x) is _scr.ConceptIdentity
+
+
+#: Exact-typed hook so the M2 reason-code value check is a single, mutable seam.
+def _is_valid_m2_code(x: Any) -> bool:
+    """True only for a string that is a member value of M2 ``FilingFactReasonCode``."""
+    if not isinstance(x, str):
+        return False
+    try:
+        _ff.FilingFactReasonCode(x)
+    except ValueError:
+        return False
+    return True
+
+
+def _strict_m2_verdict(obj: Any) -> Tuple[bool, Optional[bool], Tuple[str, ...], str]:
+    """Read an M2 ``EligibilityResult`` strictly.
+
+    Returns ``(ok, eligible, codes, detail)``. ``ok`` is False for a wrong runtime
+    type, an unexpected subclass, a non-``bool`` ``eligible``, a malformed
+    ``codes()`` result (not a tuple/list of valid reason-code strings), or any
+    exception. ``eligible`` is only ever the exact ``bool`` the result carried —
+    it is never derived by ``bool()``/truthiness.
+    """
+    if not _is_genuine_m2_eligibility(obj):
+        return False, None, (), "m2_eligibility is not a genuine M2 EligibilityResult"
+    # No unexpected subclass: a subclass could override `eligible`/`codes`.
+    if type(obj) is not _ff.EligibilityResult:
+        return False, None, (), "m2_eligibility is an unexpected EligibilityResult subclass"
+    try:
+        raw_eligible = obj.eligible
+        raw_codes = obj.codes()
+    except Exception:  # noqa: BLE001 - hostile override must not crash us
+        return False, None, (), "m2_eligibility raised while reading its verdict"
+    if not _is_strict_bool(raw_eligible):
+        return False, None, (), (
+            f"m2_eligibility.eligible={raw_eligible!r} is not an actual bool")
+    if not isinstance(raw_codes, (tuple, list)):
+        return False, None, (), "m2_eligibility.codes() did not return a tuple/list"
+    out: List[str] = []
+    for c in raw_codes:
+        if not _is_valid_m2_code(c):
+            return False, None, (), f"m2_eligibility.codes() contained an invalid code {c!r}"
+        out.append(c)
+    return True, raw_eligible, tuple(sorted(set(out))), ""
+
+
+def _strict_m3_status(obj: Any) -> Tuple[bool, Optional[str], str]:
+    """Read an M3 ``MappingDecision`` status strictly.
+
+    Returns ``(ok, status_value, detail)``. ``ok`` is False for a wrong runtime
+    type, an unexpected subclass, a non-``MappingStatus`` status, or an exception.
+    ``status_value`` is the enum member's ``.value`` only — never produced by
+    ``bool()`` or by trusting an ``accepted`` property that a subclass could
+    override.
+    """
+    if not _is_genuine_mapping_decision(obj):
+        return False, None, "mapping_decision is not a genuine M3 MappingDecision"
+    from data import sec_concept_resolver as _scr
+    if type(obj) is not _scr.MappingDecision:
+        return False, None, "mapping_decision is an unexpected MappingDecision subclass"
+    try:
+        status = obj.status
+    except Exception:  # noqa: BLE001
+        return False, None, "mapping_decision raised while reading its status"
+    if not _is_strict_status(status):
+        return False, None, f"mapping_decision.status={status!r} is not a MappingStatus"
+    return True, status.value, ""
+
+
+def _mapping_identity_evidence(mapping_decision: Any) -> Dict[str, Any]:
+    """Extract the M3 source identity into a JSON-safe evidence dict.
+
+    Best-effort: a malformed/hostile identity yields ``None`` fields (never
+    raises); binding is then refused separately by :func:`_bind_mapping_identity`.
+    """
+    ident = None
+    try:
+        ident = getattr(mapping_decision, "source", None)
+    except Exception:  # noqa: BLE001
+        ident = None
+    ev: Dict[str, Any] = {
+        "source_qname": None, "source_local_name": None, "source_taxonomy": None,
+        "source_namespace": None, "source_taxonomy_version": None,
+        "source_evidence_id": None, "source_sha256": None, "identity_bound": None,
+    }
+    if not _is_strict_identity(ident):
+        return ev
+    try:
+        ev["source_qname"] = ident.qname if isinstance(ident.qname, str) else None
+        ev["source_taxonomy"] = ident.taxonomy if isinstance(ident.taxonomy, str) else None
+        ev["source_namespace"] = ident.namespace if isinstance(ident.namespace, str) else None
+        ev["source_taxonomy_version"] = (ident.taxonomy_version
+                                         if isinstance(ident.taxonomy_version, str) else None)
+        ev["source_evidence_id"] = (ident.source_evidence_id
+                                    if isinstance(ident.source_evidence_id, str) else None)
+        ev["source_sha256"] = ident.source_sha256 if isinstance(ident.source_sha256, str) else None
+        local = ident.local_name
+        ev["source_local_name"] = local if isinstance(local, str) else None
+    except Exception:  # noqa: BLE001 - hostile identity must not crash evidence capture
+        pass
+    return ev
+
+
+def _concept_local_name(concept: Any) -> Optional[str]:
+    """Extract the bare local concept name from an M2 ``provenance.concept``.
+
+    M2 stores either a bare name (``Revenues``) or a QName (``us-gaap:Revenues``
+    or ``{ns}Revenues``). This applies the SAME QName split M3 uses
+    (``_split_qname``) so the two agree by construction; it never normalises case
+    or strips beyond the documented QName parsing.
+    """
+    if not isinstance(concept, str) or not concept.strip():
+        return None
+    s = concept.strip()
+    if s.startswith("{") or ":" in s:
+        from data import sec_concept_resolver as _scr
+        parts = _scr._split_qname(s)
+        return parts[1] if parts else None
+    return s
+
+
+def _bind_mapping_identity(
+    mapping_decision: Any,
+    prov: Any,
+    evidence: Dict[str, Any],
+) -> Tuple[bool, PitCutoffReasonCode, str, Dict[str, Any]]:
+    """Prove the M3 source identity authorizes THIS observation's provenance.
+
+    Justified canonicalization rule (exact, case-sensitive — no fuzzy matching,
+    no suffix coincidence, no broad normalisation):
+
+    * ``source.local_name`` must equal the local concept name of
+      ``prov.concept`` (``us-gaap:Revenues`` / ``Revenues`` → ``Revenues``).
+    * ``source.taxonomy`` must equal ``prov.taxonomy`` exactly when the
+      provenance carries one; a present-but-blank/non-string provenance taxonomy
+      is unprovable.
+    * the M3 ``ConceptIdentity.issues()`` gate must be empty (namespace↔taxonomy
+      identity consistent with the M3 contract); any issue is unprovable.
+    * a missing/non-genuine source identity, a missing source local name, or a
+      missing provenance concept is unprovable.
+
+    Returns ``(ok, code, detail, evidence)``. On success ``evidence`` carries
+    ``identity_bound=True``; on failure it carries ``identity_bound=False`` and
+    the full source identity for audit.
+    """
+    ev = dict(evidence)
+    ev["identity_bound"] = False
+
+    def _mismatch(detail: str):
+        return False, PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, detail, ev
+
+    def _unprovable(detail: str):
+        return False, PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_UNPROVABLE, detail, ev
+
+    ident = None
+    try:
+        ident = getattr(mapping_decision, "source", None)
+    except Exception:  # noqa: BLE001
+        ident = None
+    if not _is_strict_identity(ident):
+        return _unprovable("mapping source identity is missing or not a genuine ConceptIdentity")
+
+    try:
+        ident_issues = ident.issues()
+    except Exception:  # noqa: BLE001
+        return _unprovable("mapping source identity raised while validating")
+    if not isinstance(ident_issues, tuple):
+        return _unprovable("mapping source identity returned a malformed issue set")
+    if ident_issues:
+        codes = ",".join(sorted({getattr(i, "value", str(i)) for i in ident_issues}))
+        return _unprovable(f"mapping source identity is itself invalid: {codes}")
+
+    src_local = ev.get("source_local_name")
+    if not isinstance(src_local, str) or not src_local:
+        return _unprovable("mapping source identity has no provable local name")
+
+    prov_concept = getattr(prov, "concept", None)
+    prov_local = _concept_local_name(prov_concept)
+    if prov_local is None:
+        return _unprovable("observation provenance has no provable concept local name")
+
+    # Exact, case-sensitive local-name equality — no normalisation.
+    if src_local != prov_local:
+        return _mismatch(
+            f"mapping source local name {src_local!r} != observation concept {prov_local!r}")
+
+    prov_taxonomy = getattr(prov, "taxonomy", None)
+    src_taxonomy = ev.get("source_taxonomy")
+    if prov_taxonomy is not None:
+        if not isinstance(prov_taxonomy, str) or not prov_taxonomy.strip():
+            return _unprovable("observation provenance taxonomy is present but malformed")
+        if src_taxonomy is None:
+            return _unprovable("mapping source identity has no taxonomy to bind")
+        if src_taxonomy != prov_taxonomy.strip():
+            return _mismatch(
+                f"mapping source taxonomy {src_taxonomy!r} != observation taxonomy "
+                f"{prov_taxonomy.strip()!r}")
+
+    ev["identity_bound"] = True
+    return True, PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, "", ev
 
 
 def resolve_cutoff_eligibility(
@@ -512,27 +764,20 @@ def resolve_cutoff_eligibility(
 
     prov = observation.provenance
 
-    # --- M2 eligibility input (if supplied) -------------------------------
+    # --- M2 eligibility input (if supplied) — STRICT runtime types --------
+    # F2: never truthiness-coerce. `eligible` must be an actual bool; `codes()`
+    # must return the documented shape of valid reason-code strings; a hostile
+    # subclass or an exception refuses. bool()/str() are never used here.
     m2_eligible: Optional[bool] = None
     m2_codes: Tuple[str, ...] = ()
     if m2_eligibility is not None:
-        if not _is_genuine_m2_eligibility(m2_eligibility):
+        m2_ok, m2_eligible, m2_codes, m2_detail = _strict_m2_verdict(m2_eligibility)
+        if not m2_ok:
             checks["m2_eligibility"] = "invalid"
             return _refuse_verdict(
-                codes=[PitCutoffReasonCode.OBSERVATION_INVALID],
+                codes=[PitCutoffReasonCode.M2_INVALID],
                 cutoff_utc=cutoff_utc,
-                detail="m2_eligibility is not a genuine M2 EligibilityResult",
-                observation=observation, checks=checks,
-            )
-        try:
-            m2_eligible = bool(m2_eligibility.eligible)
-            m2_codes = tuple(str(c) for c in m2_eligibility.codes())
-        except Exception:  # noqa: BLE001
-            checks["m2_eligibility"] = "invalid"
-            return _refuse_verdict(
-                codes=[PitCutoffReasonCode.OBSERVATION_INVALID],
-                cutoff_utc=cutoff_utc,
-                detail="m2_eligibility raised while reading its verdict",
+                detail=m2_detail,
                 observation=observation, checks=checks,
             )
         checks["m2_eligibility"] = "ok" if m2_eligible else "refused"
@@ -545,32 +790,30 @@ def resolve_cutoff_eligibility(
                 m2_eligible=m2_eligible, m2_codes=m2_codes,
             )
 
-    # --- M3 concept mapping (optional / required) -------------------------
+    # --- M3 concept mapping (optional / required) — STRICT + BOUND --------
+    # F1: an ACCEPTED/EXACT decision must authorize THIS observation. A valid
+    # mapping for another concept/taxonomy must never authorize this one. F2:
+    # the status/accepted semantics are read strictly (no bool() coercion) and a
+    # hostile subclass/exception refuses.
     mapping_status: Optional[str] = None
+    mapping_identity: Optional[Dict[str, Any]] = None
     if mapping_decision is not None:
-        if not _is_genuine_mapping_decision(mapping_decision):
+        m3_ok, mapping_status, m3_detail = _strict_m3_status(mapping_decision)
+        mapping_identity = _mapping_identity_evidence(mapping_decision)
+        if not m3_ok:
             checks["concept_mapping"] = "invalid"
             return _refuse_verdict(
                 codes=[PitCutoffReasonCode.CONCEPT_MAPPING_INVALID],
                 cutoff_utc=cutoff_utc,
-                detail="mapping_decision is not a genuine M3 MappingDecision",
+                detail=m3_detail,
                 observation=observation, checks=checks,
                 m2_eligible=m2_eligible, m2_codes=m2_codes,
+                concept_mapping_status=mapping_status,
+                mapping_identity=mapping_identity,
             )
-        try:
-            mapping_status = mapping_decision.status.value
-            accepted = bool(mapping_decision.accepted)
-        except Exception:  # noqa: BLE001
-            checks["concept_mapping"] = "invalid"
-            return _refuse_verdict(
-                codes=[PitCutoffReasonCode.CONCEPT_MAPPING_INVALID],
-                cutoff_utc=cutoff_utc,
-                detail="mapping_decision raised while reading its status",
-                observation=observation, checks=checks,
-                m2_eligible=m2_eligible, m2_codes=m2_codes,
-            )
-        checks["concept_mapping"] = "accepted" if accepted else "not_accepted"
-        if not accepted:
+        checks["concept_mapping"] = "accepted"
+        if mapping_status not in ("exact", "accepted"):
+            checks["concept_mapping"] = "not_accepted"
             return _refuse_verdict(
                 codes=[PitCutoffReasonCode.CONCEPT_MAPPING_NOT_ACCEPTED],
                 cutoff_utc=cutoff_utc,
@@ -578,7 +821,23 @@ def resolve_cutoff_eligibility(
                 observation=observation, checks=checks,
                 m2_eligible=m2_eligible, m2_codes=m2_codes,
                 concept_mapping_status=mapping_status,
+                mapping_identity=mapping_identity,
             )
+        # F1: bind the (accepted) source identity to THIS observation's provenance.
+        bind_ok, bind_code, bind_detail, mapping_identity = _bind_mapping_identity(
+            mapping_decision, prov, mapping_identity)
+        if not bind_ok:
+            checks["mapping_identity"] = "unbound"
+            return _refuse_verdict(
+                codes=[bind_code],
+                cutoff_utc=cutoff_utc,
+                detail=bind_detail,
+                observation=observation, checks=checks,
+                m2_eligible=m2_eligible, m2_codes=m2_codes,
+                concept_mapping_status=mapping_status,
+                mapping_identity=mapping_identity,
+            )
+        checks["mapping_identity"] = "bound"
     elif require_concept_mapping:
         checks["concept_mapping"] = "missing"
         return _refuse_verdict(
@@ -726,6 +985,7 @@ def resolve_cutoff_eligibility(
     checks["amendment_role"] = "ok"
 
     # --- THE cutoff comparison (inclusive) --------------------------------
+    mi = mapping_identity or {}
     if not _time_qualified(availability_utc, cutoff_utc):
         checks["cutoff_boundary"] = "after_cutoff"
         return PitObservationVerdict(
@@ -739,6 +999,14 @@ def resolve_cutoff_eligibility(
             cutoff_utc=cutoff_utc,
             m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
             concept_mapping_status=mapping_status,
+            mapping_source_qname=mi.get("source_qname"),
+            mapping_source_local_name=mi.get("source_local_name"),
+            mapping_source_taxonomy=mi.get("source_taxonomy"),
+            mapping_source_namespace=mi.get("source_namespace"),
+            mapping_source_taxonomy_version=mi.get("source_taxonomy_version"),
+            mapping_source_evidence_id=mi.get("source_evidence_id"),
+            mapping_source_sha256=mi.get("source_sha256"),
+            mapping_identity_bound=mi.get("identity_bound"),
             checks=tuple(sorted(checks.items())),
             detail="availability is after the cutoff; not yet public",
         )
@@ -755,6 +1023,14 @@ def resolve_cutoff_eligibility(
         cutoff_utc=cutoff_utc,
         m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
         concept_mapping_status=mapping_status,
+        mapping_source_qname=mi.get("source_qname"),
+        mapping_source_local_name=mi.get("source_local_name"),
+        mapping_source_taxonomy=mi.get("source_taxonomy"),
+        mapping_source_namespace=mi.get("source_namespace"),
+        mapping_source_taxonomy_version=mi.get("source_taxonomy_version"),
+        mapping_source_evidence_id=mi.get("source_evidence_id"),
+        mapping_source_sha256=mi.get("source_sha256"),
+        mapping_identity_bound=mi.get("identity_bound"),
         checks=tuple(sorted(checks.items())),
         detail="available on or before the cutoff",
     )
