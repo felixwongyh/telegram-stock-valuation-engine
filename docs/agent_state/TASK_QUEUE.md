@@ -45,7 +45,8 @@ production code may not be its own oracle.
 | T18-A03-M1-FIX7 | Record FIX6 as current remote HEAD (docs only) | DONE | FIX4 `b31b6ae…`/FIX5 `d9f25ec…` historical; FIX6 `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` = current remote HEAD; FIX7 commit `8c2e7d06dac08c19014c00c234ed534306f6fea2` (tip = `git ls-remote`); main `730702d`; awaiting review |
 | T18-A03-M2 | Filing-dated fact extraction (fail-closed; provenance, amendment, conflict) | DONE | data/filing_facts.py; 90 adversarial + 14 mutation (14/14); 17 guards source-mutation-verified; docs/audit/T18_A03_M2_FILING_FACTS.md; feature commit `1587f91` |
 | T18-A03-M2-FIX1 | Availability integrity (forged availability + unsafe tz fallback) | DONE | new codes AVAILABILITY_MISSING/BEFORE_FILING/POLICY_INVALID/UNRESOLVABLE; 23 adversarial + 4 mutation (all 4 source-mutation-verified); awaiting review |
-| T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | TODO | M3 blocked on M2-FIX1 review |
+| T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | IN_PROGRESS | M3 DONE (awaiting review); M4–M5 blocked on M3 review |
+| T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | DONE | data/sec_concept_resolver.py; 48 adversarial + 9 mutation (all 9 source-mutation-verified); 22 reason codes; docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md; awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

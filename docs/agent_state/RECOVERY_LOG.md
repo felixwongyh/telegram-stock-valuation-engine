@@ -524,3 +524,25 @@ results not rewritten.
 - **Commits:** `723833c` (production fix), `7ed23ea` (tests), docs commit; tip via
   `git ls-remote`.
 - **Status:** awaiting independent review before T18-A03-M3.
+
+## Session 18 — T18-A03-M3 SEC concept resolver (2026-12-03)
+
+- **Task:** T18-A03-M3 — decide concept identity from evidence, fail-closed.
+- **Module:** `data/sec_concept_resolver.py` (new; stdlib only; no production
+  import). `resolve_concept` accepts a mapping only with a versioned rule
+  licensing exactly one target and full structural agreement; refuses otherwise
+  with one of 22 reason codes. Extension concepts never auto-promote; ambiguity
+  is `AMBIGUOUS`; conflicting evidence refused. `canonical_hash` is deterministic
+  and order-independent (verified across `PYTHONHASHSEED`).
+- **M2 bridge:** `concept_identity_from_observation()` refuses any fact M2
+  rejects (e.g. `AVAILABILITY_MISSING`), keeping M2's gate authoritative.
+- **Tests:** 48 adversarial/positive/determinism + 9 mutation (9/9); all 9 guards
+  source-mutation-verified load-bearing (editing the module makes tests fail; file
+  restored byte-identically, `diff -q` clean).
+- **Full suite:** 3153 passed, 25 skipped, 1 error (pre-existing
+  `scripts/test_phase1_refactoring.py::test_share_count` — unrelated).
+- **Safety:** only resolver + M3 tests + docs changed; no production import; no
+  SOLVED change; `main` untouched at `730702d`.
+- **Commits:** `c5c07af` (module), `254d8e8` (tests), docs commit; tip via
+  `git ls-remote`.
+- **Status:** awaiting independent review before T18-A03-M4.

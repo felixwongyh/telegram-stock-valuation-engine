@@ -36,3 +36,30 @@ until reviewed.
 `reports/stress_tests/` (or `docs/audit/`); every mutated guard is caught by a
 test (verified by source mutation for all 13 guards); false-SOLVED count is 0
 (M2 touches no SOLVED logic).
+
+---
+
+## Update — Session 18 (T18-A03-M3 complete, awaiting review)
+
+**TASK:** T18-A03-M3 SEC concept resolver — **DONE**, awaiting independent review.
+
+- Module `data/sec_concept_resolver.py` (stdlib only; imported by no production
+  module). Fail-closed concept identity: versioned rule + structural proof
+  (period type, unit, dimensions, balance, data type, taxonomy version,
+  namespace); name/label similarity never maps; extensions never auto-promote;
+  ambiguity never first-picked; conflicting evidence refused; 22 reason codes.
+  M2 bridge `concept_identity_from_observation` refuses any M2-rejected fact.
+- Tests: 48 adversarial/positive/determinism + 9 mutation (9/9); all 9 guards
+  source-mutation-verified load-bearing. M3 total 57.
+- Full suite: 3153 passed, 25 skipped, 1 pre-existing unrelated script error.
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`; module commit
+`c5c07af`, tests commit `254d8e8`, plus this docs commit (tip via
+`git ls-remote`). No PR, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md`, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_concept_resolver*.py`). On approval, begin T18-A03-M4
+(PIT cutoff resolver) only. Do NOT start M4–M5 in the same batch; stop after M3
+until reviewed.

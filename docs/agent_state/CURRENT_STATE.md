@@ -198,3 +198,36 @@ production code.
   passed, 25 skipped, plus the pre-existing unrelated
   `scripts/test_phase1_refactoring.py` setup error (`fixture 'ticker' not found`)
   reported separately, not counted as 0 errors.
+
+---
+
+## Session 18 — T18-A03-M3 SEC concept resolver (2026-12-03)
+
+Micro-task 3 of 5. **No** PIT eligibility decision, no snapshot, no backtest, no
+production valuation integration, no SOLVED change; module imported by no
+production code; standard library only.
+
+- **`data/sec_concept_resolver.py`** (new): decides whether a raw XBRL concept
+  (as preserved by M2) means the same economic quantity as a known concept, and
+  proves it from evidence. `ConceptIdentity`, `ConceptDefinition`,
+  `MappingRule`, `MappingEvidence`, `MappingDecision` carry full provenance;
+  `resolve_concept` is a pure, deterministic function. A mapping is `EXACT`/
+  `ACCEPTED` only with a versioned rule licensing exactly one target and
+  structural agreement (period type, unit, dimensions, balance, data type,
+  taxonomy version, namespace). Name/label similarity never establishes a
+  mapping; extension concepts never auto-promote; ambiguity is `AMBIGUOUS` (never
+  first-picked); conflicting evidence is refused; missing/malformed evidence
+  fails closed with one of 22 reason codes.
+- **M2 bridge:** `concept_identity_from_observation()` is the only sanctioned
+  path from a filing fact to a mapping input and refuses any fact M2 rejects, so
+  M2's fail-closed availability/provenance gate stays authoritative.
+- **Determinism:** verified across `PYTHONHASHSEED` values; `canonical_hash`
+  independent of candidate order.
+- Tests: 48 adversarial/positive/determinism + 9 mutation (9/9); all 9 guards
+  source-mutation-verified load-bearing (file restored byte-identically).
+- Full suite: **3153 passed, 25 skipped, 1 error** (pre-existing unrelated
+  `scripts/test_phase1_refactoring.py::test_share_count`, `fixture 'ticker' not
+  found`). Baseline was 3096; +57 = the M3 tests.
+- Docs: `docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md`.
+- Safety: only the resolver, its tests and docs changed; `main` untouched at
+  `730702d772c56c3ec1150dce4a79f58e9afcb76d`; no PR/force/reset.

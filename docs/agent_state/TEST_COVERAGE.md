@@ -42,3 +42,11 @@ actually run and produced a report under `reports/stress_tests/`.
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 | T18-A03-M2 | Filing-dated fact extraction (fail-closed) | PASS (67 adversarial + 10 mutation 10/10) | T18_A03_M2_FILING_FACTS |
 | T18-A03-M2-FIX1 | Availability integrity (forged availability, unsafe tz fallback) | PASS (23 adversarial + 4 mutation, 4/4 source-mutation-verified) | T18_A03_M2_FILING_FACTS §11 |
+| T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | PASS (48 adversarial/positive/determinism + 9 mutation 9/9, all source-mutation-verified) | T18_A03_M3_CONCEPT_RESOLVER |
+
+## M3 SHA record (verbatim)
+
+- Module commit = `c5c07afc48f7a6c21c9d3fd662e82455c024b24c` (data/sec_concept_resolver.py)
+- Tests commit = `254d8e82cda728382377cb5ebb2c955ca867507d` (adversarial + mutation tests)
+- Docs commit = this documentation commit (actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
+- Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
