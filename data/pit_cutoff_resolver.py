@@ -288,6 +288,11 @@ class PitObservationVerdict:
     mapping_source_sha256: Optional[str] = None
     mapping_identity_bound: Optional[bool] = None
 
+    # FIX3 F1: the M3 authorization-evidence result and its explanation, so a
+    # mapping that authorized (or failed to) is auditable and fingerprinted.
+    mapping_authorized: Optional[bool] = None
+    mapping_authorization_detail: str = ""
+
     checks: Tuple[Tuple[str, str], ...] = ()
     detail: str = ""
 
@@ -312,6 +317,8 @@ class PitObservationVerdict:
             "m2_eligible": self.m2_eligible,
             "m2_codes": sorted(self.m2_codes),
             "concept_mapping_status": self.concept_mapping_status,
+            "mapping_authorized": self.mapping_authorized,
+            "mapping_authorization_detail": self.mapping_authorization_detail,
             "mapping_identity": {
                 "source_qname": self.mapping_source_qname,
                 "source_local_name": self.mapping_source_local_name,
@@ -433,6 +440,8 @@ def _refuse_verdict(
     m2_codes: Tuple[str, ...] = (),
     concept_mapping_status: Optional[str] = None,
     mapping_identity: Optional[Dict[str, Any]] = None,
+    mapping_authorized: Optional[bool] = None,
+    mapping_authorization_detail: str = "",
 ) -> PitObservationVerdict:
     """Build a REFUSED verdict, copying whatever identity is safely available."""
     concept = unit = accn = form = amendment_role = None
@@ -454,6 +463,12 @@ def _refuse_verdict(
         if _is_finite_number(observation.value):
             value = round(float(observation.value), 10)
     mi = mapping_identity or {}
+    # FIX3 F1: carry the authorization result/evidence from the mapping identity
+    # dict unless an explicit override was supplied.
+    if mapping_authorized is None and "mapping_authorized" in mi:
+        mapping_authorized = mi.get("mapping_authorized")
+    if not mapping_authorization_detail and mi.get("mapping_authorization_detail"):
+        mapping_authorization_detail = mi["mapping_authorization_detail"]
     return PitObservationVerdict(
         status=CutoffStatus.REFUSED,
         reason_codes=_sorted_codes(codes),
@@ -471,6 +486,8 @@ def _refuse_verdict(
         mapping_source_evidence_id=mi.get("source_evidence_id"),
         mapping_source_sha256=mi.get("source_sha256"),
         mapping_identity_bound=mi.get("identity_bound"),
+        mapping_authorized=mapping_authorized,
+        mapping_authorization_detail=mapping_authorization_detail,
         checks=tuple(sorted((checks or {}).items())),
         detail=detail,
     )
@@ -973,9 +990,19 @@ def resolve_cutoff_eligibility(
             )
         # F1 (FIX2): an EXACT/ACCEPTED enum is not proof. The decision's complete
         # evidence must re-resolve through M3 to an authorized mapping.
-        auth_ok, auth_detail = _authorize_mapping_evidence(mapping_decision, mapping_status)
+        # FIX3 F1: fail closed if the authorizer raises — a guard that can throw
+        # must never crash the resolver or silently continue past authorization.
+        try:
+            auth_ok, auth_detail = _authorize_mapping_evidence(mapping_decision, mapping_status)
+        except Exception as exc:  # noqa: BLE001 - untrustworthy evidence is refused
+            auth_ok, auth_detail = False, f"authorization evidence validation raised: {exc!r}"
+        # FIX3 F1: preserve the authorization result + evidence so it reaches every
+        # verdict (and the fingerprint payload) rather than being discarded.
+        mapping_identity["mapping_authorized"] = bool(auth_ok)
+        mapping_identity["mapping_authorization_detail"] = "" if auth_ok else auth_detail
         if not auth_ok:
             checks["concept_mapping"] = "unauthorized"
+            checks["mapping_authorization"] = "unauthorized"
             return _refuse_verdict(
                 codes=[PitCutoffReasonCode.CONCEPT_MAPPING_UNAUTHORIZED],
                 cutoff_utc=cutoff_utc,
@@ -985,6 +1012,7 @@ def resolve_cutoff_eligibility(
                 concept_mapping_status=mapping_status,
                 mapping_identity=mapping_identity,
             )
+        checks["mapping_authorization"] = "authorized"
         # F1: bind the (accepted) source identity to THIS observation's provenance.
         bind_ok, bind_code, bind_detail, mapping_identity = _bind_mapping_identity(
             mapping_decision, prov, mapping_identity)
@@ -1169,6 +1197,8 @@ def resolve_cutoff_eligibility(
             mapping_source_evidence_id=mi.get("source_evidence_id"),
             mapping_source_sha256=mi.get("source_sha256"),
             mapping_identity_bound=mi.get("identity_bound"),
+            mapping_authorized=mi.get("mapping_authorized"),
+            mapping_authorization_detail=mi.get("mapping_authorization_detail", ""),
             checks=tuple(sorted(checks.items())),
             detail="availability is after the cutoff; not yet public",
         )
@@ -1193,6 +1223,8 @@ def resolve_cutoff_eligibility(
         mapping_source_evidence_id=mi.get("source_evidence_id"),
         mapping_source_sha256=mi.get("source_sha256"),
         mapping_identity_bound=mi.get("identity_bound"),
+        mapping_authorized=mi.get("mapping_authorized"),
+        mapping_authorization_detail=mi.get("mapping_authorization_detail", ""),
         checks=tuple(sorted(checks.items())),
         detail="available on or before the cutoff",
     )
