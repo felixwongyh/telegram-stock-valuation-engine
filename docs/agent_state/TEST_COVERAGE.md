@@ -41,3 +41,4 @@ actually run and produced a report under `reports/stress_tests/`.
 - FIX7 commit = `8c2e7d06dac08c19014c00c234ed534306f6fea2` (this documentation commit; actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 | T18-A03-M2 | Filing-dated fact extraction (fail-closed) | PASS (67 adversarial + 10 mutation 10/10) | T18_A03_M2_FILING_FACTS |
+| T18-A03-M2-FIX1 | Availability integrity (forged availability, unsafe tz fallback) | PASS (23 adversarial + 4 mutation, 4/4 source-mutation-verified) | T18_A03_M2_FILING_FACTS §11 |

@@ -497,3 +497,30 @@ results not rewritten.
 - **Branch/HEAD:** work branch `agent/reverse-dcf-stress-test`; M2 feature commit
   `1587f9102d957d4fd9d6d94d303d221b72d8dc5b`; main untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 - **Status:** awaiting independent review before T18-A03-M3 (concept resolver).
+
+## Session 17 — T18-A03-M2-FIX1 availability integrity (2026-12-03)
+
+- **Task:** T18-A03-M2-FIX1 — remediate two blocking findings from the M2 review.
+- **Finding A (forged/inconsistent availability):** `FilingFactObservation.issues()`
+  now validates availability against `provenance.filed` via a single guard
+  `_availability_issue` (shared by `.ok`, `.validate()`, `check_eligibility`,
+  extraction). New codes: `AVAILABILITY_MISSING`, `AVAILABILITY_BEFORE_FILING`,
+  `AVAILABILITY_POLICY_INVALID`, `AVAILABILITY_UNRESOLVABLE`. Missing availability
+  is refused; an availability earlier than the conservative filing-derived floor is
+  refused; a later one is accepted; malformed `availability_policy` runtime types
+  are refused without raising.
+- **Finding B (unsafe tz fallback):** `availability_for()` no longer returns
+  next-day 00:00 UTC when `America/New_York` is unavailable; it returns `None` and
+  `extract_facts()` refuses with `AVAILABILITY_UNRESOLVABLE`. DST behaviour
+  unchanged.
+- **Tests:** 23 new adversarial (90 total) + 4 new mutation (14 total); all 4 FIX1
+  guards source-mutation-verified (editing `data/filing_facts.py` makes tests fail;
+  file restored byte-identically).
+- **Full suite:** 3096 passed, 25 skipped, 1 error (pre-existing
+  `scripts/test_phase1_refactoring.py::test_share_count`, `fixture 'ticker' not
+  found` — unrelated).
+- **Safety:** only `data/filing_facts.py` + M2 tests/docs changed; no production
+  import; no SOLVED change; `main` untouched at `730702d`.
+- **Commits:** `723833c` (production fix), `7ed23ea` (tests), docs commit; tip via
+  `git ls-remote`.
+- **Status:** awaiting independent review before T18-A03-M3.

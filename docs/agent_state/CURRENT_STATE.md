@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 16, T18-A03-M2 filing-dated fact extraction)
+**Last updated:** 2026-12-03 (Session 17, T18-A03-M2-FIX1 availability integrity)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Main (untouched):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -12,6 +12,7 @@ Chronology (historical vs current):
 - **Historical — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; remote branch HEAD immediately after FIX6 = same SHA (**not** the current tip).
 - **Historical — FIX7 completion:** FIX7 documentation commit `8c2e7d06dac08c19014c00c234ed534306f6fea2`; tip-record commit `551ecaec60d12850ddc184ff1fc7dd49aab0ca94` (**not** the current tip).
 - **Current — M2 completion:** M2 feature commit `1587f9102d957d4fd9d6d94d303d221b72d8dc5b` (code + tests + docs). The M2 tip-record commit is *this* documentation commit and cannot embed its own SHA; the **actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`** (verified after push).
+- **Current — M2-FIX1 completion:** FIX1 commits `723833c` (production fix) + `7ed23ea` (tests) + this docs commit. Addresses both M2 review findings (forged availability, unsafe tz fallback). Actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`.
 
 Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
@@ -19,7 +20,7 @@ Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature 
 
 ## Current task
 
-T18-A03-M2 — filing-dated fact extraction (fail-closed). **Complete, awaiting
+T18-A03-M2-FIX1 — availability integrity remediation. **Complete, awaiting
 independent review.**
 
 ## M2 deliverable
@@ -27,9 +28,21 @@ independent review.**
 - `data/filing_facts.py` — SEC `companyfacts` → provenance-bearing,
   filing-dated observations. Period end / filing date / availability kept
   strictly apart; amendments are separate events; conflicts refused.
-- `tests/audit/test_t18_a03_m2_filing_facts.py` (67) +
-  `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` (10) = 77 tests.
-- `docs/audit/T18_A03_M2_FILING_FACTS.md` — data model, reason codes, results.
+- `tests/audit/test_t18_a03_m2_filing_facts.py` (90) +
+  `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` (14) = 104 tests.
+- `docs/audit/T18_A03_M2_FILING_FACTS.md` — data model, reason codes, results,
+  FIX1 section.
+
+### FIX1 (availability integrity)
+
+- Finding A: availability is now validated against `provenance.filed` (single
+  guard `_availability_issue`), not merely its timezone. Forged early availability
+  refused (`AVAILABILITY_BEFORE_FILING`); missing refused
+  (`AVAILABILITY_MISSING`); malformed `availability_policy` runtime type refused
+  (`AVAILABILITY_POLICY_INVALID`). `check_eligibility` inherits the guard.
+- Finding B: `availability_for` no longer falls back to next-day UTC midnight when
+  the tz db is missing; it returns `None` and extraction refuses
+  (`AVAILABILITY_UNRESOLVABLE`).
 
 M2 is imported by no production valuation module and touches no SOLVED logic.
 

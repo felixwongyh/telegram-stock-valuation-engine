@@ -22,7 +22,13 @@ Tests: `tests/audit/test_t18_a03_m2_filing_facts.py` (adversarial),
    `FILING_DATE_BEFORE_PERIOD_END`.
 2. **A fact cannot be used before its filing became public.**
    `check_eligibility` refuses a fact whose availability is after the information
-   cutoff (`FUTURE_INFORMATION`), and refuses a missing/naive cutoff.
+   cutoff (`FUTURE_INFORMATION`), and refuses a missing/naive cutoff. Availability
+   is **validated against the filing evidence**, not merely its timezone: a
+   caller-supplied instant earlier than the conservative filing-derived floor is
+   refused (`AVAILABILITY_BEFORE_FILING`), missing availability is refused
+   (`AVAILABILITY_MISSING`), and when the floor cannot be established (e.g. the
+   timezone database is unavailable) the fact is refused
+   (`AVAILABILITY_UNRESOLVABLE`) rather than guessed (FIX1).
 3. **Amendments are separate filing events.** An amending form (`*/A`) is a new
    observation with its own accession and availability. The original is
    preserved. An amendment is not propagated to a concept it does not restate.
@@ -86,6 +92,10 @@ verbatim; a naive one yields no availability (refused).
 | `NAIVE_TIMESTAMP` | availability / cutoff not timezone-aware |
 | `UNKNOWN_PUBLICATION_TIME` | availability or cutoff unknown |
 | `FUTURE_INFORMATION` | availability after the information cutoff |
+| `AVAILABILITY_MISSING` | availability absent — fact cannot be proven public (FIX1) |
+| `AVAILABILITY_BEFORE_FILING` | availability earlier than the filing-derived floor — forged/inconsistent (FIX1) |
+| `AVAILABILITY_POLICY_INVALID` | `availability_policy` is not a recognised policy at runtime (FIX1) |
+| `AVAILABILITY_UNRESOLVABLE` | conservative availability could not be established, e.g. tz db missing (FIX1) |
 | `AMENDMENT_SCOPE_UNKNOWN` | form cannot be classified original/amendment |
 | `DUPLICATE_ACCESSION_CONFLICT` | same accession reports differing values |
 | `CONFLICTING_FILINGS` | different filings report differing values |
@@ -121,9 +131,11 @@ No path prefers a later filing over an earlier one; that would be look-ahead.
 
 ## 6. Test results
 
-- Adversarial: `tests/audit/test_t18_a03_m2_filing_facts.py` — **67 passed**.
-- Mutation: `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` — **10 passed**.
-- Combined M2: **77 passed**.
+- Adversarial: `tests/audit/test_t18_a03_m2_filing_facts.py` — **90 passed**
+  (67 original + 23 FIX1).
+- Mutation: `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` — **14 passed**
+  (10 original + 4 FIX1).
+- Combined M2: **104 passed**.
 
 ### Guard load-bearing verification (source mutation)
 
@@ -145,6 +157,16 @@ removal produced a failure (so no guard is dead):
 | availability derived from `filed` (not `period_end`) | 1 failed |
 | invalid filing-date parse refusal | 1 failed |
 | multiple-observations guard | 1 failed |
+
+FIX1 availability-integrity guards (each disabled at the source; relevant tests
+fail):
+
+| Guard disabled | Result |
+|---|---|
+| availability `>=` filing-derived floor (forged early) | tests fail |
+| availability present (missing refused) | tests fail |
+| `availability_policy` runtime type valid | tests fail |
+| tz-unavailable → refuse (no UTC-midnight fallback) | tests fail |
 
 The non-finite value check was originally duplicated in the extractor and the
 observation; that produced an *equivalent mutant* (removing one left the other
@@ -171,14 +193,17 @@ naive cutoff and naive availability refused; availability DST correctness.
 `python -m pytest -q` (all deps installed: numpy 2.5.5, pandas 3.1.1,
 scipy 1.18.1, yfinance 1.8.0, pytest 9.2.0, httpx 0.28.1):
 
-**3069 passed, 25 skipped, 1 error** in ~83s.
+**3096 passed, 25 skipped, 1 error** in ~81s (post-FIX1).
 
 - The single **error** is pre-existing and unrelated to M2:
-  `scripts/test_phase1_refactoring.py::test_share_count` (a parametrized script
-  test). It errors identically with the M2 files removed, so it is not caused by
-  M2.
-- M2 contributes 77 passing tests (67 adversarial + 10 mutation) to the total.
+  `scripts/test_phase1_refactoring.py::test_share_count` — pytest reports
+  `fixture 'ticker' not found` (a standalone script test using an undefined
+  fixture). It errors identically without the M2 files, so it is not caused by M2
+  or FIX1.
+- M2 contributes 104 passing tests (90 adversarial + 14 mutation) to the total.
 - No M2 test errors or fails.
+- (`requests` must be installed for `tests/test_freeze_miss_refusal.py`; that is an
+  environment dependency, not a code change.)
 
 ## 9. Known limitations
 
@@ -209,3 +234,68 @@ scipy 1.18.1, yfinance 1.8.0, pytest 9.2.0, httpx 0.28.1):
   without the valuation dependency stack.
 - If a guard must change, re-run the source-mutation check (disable the guard,
   confirm a test fails) before accepting the change.
+
+## 11. FIX1 — availability integrity remediation
+
+Independent review of M2 raised two blocking findings, both about availability
+being trusted without cross-checking the filing evidence.
+
+### Finding A — forged / inconsistent availability (fixed)
+
+Defect: `FilingFactObservation.issues()` only checked that `availability` was
+timezone-aware; it did not check that it was consistent with `provenance.filed`.
+`check_eligibility()` trusted the supplied availability. A manually constructed
+observation could therefore claim a 2024 filing date with a 2023 availability and
+pass an earlier cutoff.
+
+Fix: a single authoritative guard `_availability_issue(observation)` now runs
+inside `issues()` (so `.ok`, `.validate()`, `check_eligibility()` and extraction
+all inherit it). It enforces, in order:
+
+1. `availability_policy` is a recognised policy at runtime — unknown strings,
+   `None` and arbitrary objects are refused with `AVAILABILITY_POLICY_INVALID`
+   (never an uncaught exception). A plain string equal to a member value is
+   coerced; dataclasses do not enforce types.
+2. `availability` is present — else `AVAILABILITY_MISSING` (never a valid
+   observation with `availability=None`).
+3. `availability` is timezone-aware — else `NAIVE_TIMESTAMP`.
+4. `availability >= availability_for(filed, policy=policy)` — else
+   `AVAILABILITY_BEFORE_FILING`. The conservative floor is a *minimum*: a later,
+   more precise availability is accepted; an earlier one is refused.
+
+When the floor itself cannot be computed the observation is refused with
+`AVAILABILITY_UNRESOLVABLE`, never accepted. `check_eligibility()` no longer
+re-derives availability checks; it relies on this single validator and adds only
+the cutoff comparison, so the two cannot drift.
+
+### Finding B — unsafe timezone fallback (fixed)
+
+Defect: `availability_for()` fell back to next-day 00:00 UTC when
+`America/New_York` could not be loaded. That instant can be 4–5 hours earlier than
+end-of-filing-day in US Eastern, violating the conservative guarantee.
+
+Fix: the fallback is removed. When the tz rules cannot be established,
+`availability_for()` returns `None` (unresolvable); `extract_facts()` refuses the
+fact with `AVAILABILITY_UNRESOLVABLE`. No UTC, fixed-offset, EST or EDT
+substitution is made. Normal DST-aware behaviour is unchanged (verified: EDT vs
+EST end-of-day mapping).
+
+### FIX1 tests
+
+- Adversarial (23): forged early rejected; equal-to-floor accepted; later
+  accepted; one-second-before-floor rejected; missing rejected by observation and
+  eligibility; naive rejected; malformed policy runtime types
+  (`None`/`str`/`int`/`float`/`object`/`list`) rejected cleanly and serialisation
+  never raises; forged early cannot pass an earlier cutoff; tz-unavailable →
+  `None` (never UTC midnight), extraction refuses, observation not ok, eligibility
+  refuses; DST behaviour preserved.
+- Mutation (4): each disables the actual guard (A1 floor, A2 present, A3 policy
+  type, B1 tz fallback) and shows the defect becomes observable.
+- Source-level verification: each of the 4 guards was disabled by editing
+  `data/filing_facts.py` directly and the relevant tests fail; the file was then
+  restored byte-identically.
+
+### FIX1 scope
+
+Touches only `data/filing_facts.py`, the M2 tests, and M2 documentation. No M3–M5,
+no production valuation integration, no SOLVED changes, `main` unchanged.
