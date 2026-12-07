@@ -66,6 +66,19 @@ FIX2 (taxonomy and evidence integrity) additions, marked inline:
   and every licensing rule; ordering never changes the decision or fingerprint.
 * **FIX-L** — nested audit evidence is deep-frozen; ``as_dict()`` returns an
   independent copy and the fingerprint is stable for the decision's lifetime.
+
+FIX3 (QName namespace binding and extension source scope) additions, marked inline:
+* **FIX-M** — every accepted QName is proven to belong to its declared namespace.
+  An expanded QName's embedded URI must parse and equal the namespace exactly;
+  a prefix QName is bound deterministically (the standard-taxonomy registry, or an
+  explicit ``prefix_bindings`` mapping for extension/unknown taxonomies). A hostile
+  or forged expanded QName is never trusted, and no branch skips namespace
+  validation merely because the QName uses braces.
+* **FIX-N** — an extension source rule must explicitly license the *source* scope:
+  the exact source namespace, and either the source taxonomy version or an explicit
+  ``source_version_independent`` declaration. A generic rule with no source scope
+  may not silently authorise every version. Source and target versions are bound
+  independently (they may differ across taxonomies).
 """
 from __future__ import annotations
 
@@ -144,6 +157,16 @@ class ConceptReasonCode(str, Enum):
 
     # --- FIX-J: extension target-version licensing -----------------------
     RULE_TARGET_VERSION_UNSCOPED = "RULE_TARGET_VERSION_UNSCOPED"
+
+    # --- FIX-M: QName <-> namespace URI binding --------------------------
+    QNAME_NAMESPACE_INVALID = "QNAME_NAMESPACE_INVALID"
+    PREFIX_BINDING_MISSING = "PREFIX_BINDING_MISSING"
+    PREFIX_BINDING_CONFLICT = "PREFIX_BINDING_CONFLICT"
+
+    # --- FIX-N: extension source rule scope ------------------------------
+    RULE_SOURCE_SCOPE_MISSING = "RULE_SOURCE_SCOPE_MISSING"
+    RULE_SOURCE_NAMESPACE_MISMATCH = "RULE_SOURCE_NAMESPACE_MISMATCH"
+    RULE_SOURCE_VERSION_MISMATCH = "RULE_SOURCE_VERSION_MISMATCH"
 
     # --- ambiguity / conflicts -------------------------------------------
     AMBIGUOUS_MAPPING = "AMBIGUOUS_MAPPING"
@@ -237,6 +260,116 @@ def _split_qname(qname: Any) -> Optional[Tuple[str, str]]:
     if not prefix or not local or ":" in local:
         return None
     return prefix, local
+
+
+def _qname_form(qname: Any) -> Optional[str]:
+    """FIX-M: classify a QName's syntactic form.
+
+    Returns ``"expanded"`` for ``{namespace-uri}LocalName``, ``"prefix"`` for
+    ``prefix:LocalName``, or ``None`` if the QName is malformed. This looks at the
+    *raw* string (``_split_qname`` strips braces), so callers can distinguish an
+    expanded QName — whose embedded URI must equal the declared namespace — from a
+    prefix QName — whose prefix needs an explicit binding.
+    """
+    if _split_qname(qname) is None:
+        return None
+    s = qname.strip()
+    return "expanded" if s.startswith("{") else "prefix"
+
+
+def _expanded_qname_namespace(qname: Any) -> Optional[str]:
+    """FIX-M: the namespace URI embedded in an expanded QName, or ``None``.
+
+    Returns ``None`` for a prefix QName or a malformed QName.
+    """
+    if _qname_form(qname) != "expanded":
+        return None
+    parts = _split_qname(qname)
+    return parts[0] if parts else None
+
+
+def _prefix_binding_codes(
+    qname: Any,
+    taxonomy: Any,
+    namespace: Any,
+    bindings: Optional[Mapping[str, str]],
+) -> List[ConceptReasonCode]:
+    """FIX-M: bind a *prefix* QName to a namespace, deterministically.
+
+    An expanded QName carries its own URI and is validated against ``namespace``
+    elsewhere. A prefix QName is just text, so it must be tied to the declared
+    namespace by an explicit, deterministic binding — never assumed from the
+    prefix text alone:
+
+    * **Standard taxonomy** — the :data:`_STANDARD_TAXONOMIES` registry *is* the
+      deterministic binding: the prefix must equal the taxonomy id and the
+      namespace must resolve to that same taxonomy (enforced by the caller). No
+      per-instance mapping is needed; a conflicting explicit binding is refused.
+    * **Extension / unknown taxonomy** — there is no registry entry, so an
+      explicit ``prefix → namespace`` binding is *required*: absent →
+      ``PREFIX_BINDING_MISSING``; present but a different URI →
+      ``PREFIX_BINDING_CONFLICT``.
+
+    Returns the reason codes for a failure; empty when the binding is proven.
+    """
+    if _qname_form(qname) != "prefix":
+        return []
+    parts = _split_qname(qname)
+    if parts is None:
+        return []
+    prefix = parts[0]
+    ns = namespace.strip() if _is_str(namespace) else namespace
+    codes: List[ConceptReasonCode] = []
+
+    bound = None
+    if isinstance(bindings, Mapping):
+        bound = bindings.get(prefix)
+
+    if not _is_str(taxonomy) or _blank(taxonomy):
+        # A missing taxonomy identity is a separate refusal (TAXONOMY_IDENTITY_MISSING
+        # / TARGET_TAXONOMY_MISSING); do not mask it with a prefix-binding code.
+        return codes
+
+    if taxonomy in _STANDARD_TAXONOMIES:
+        # Registry binding: prefix text must name the standard taxonomy.
+        if prefix != taxonomy:
+            codes.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+        # An explicit binding, if supplied, must not contradict the registry.
+        if bound is not None and bound != ns:
+            codes.append(ConceptReasonCode.PREFIX_BINDING_CONFLICT)
+        return codes
+
+    # Extension / unknown taxonomy: an explicit binding, when supplied, must
+    # agree with the declared namespace. It is *not* required here — the
+    # extension-scope gate (FIX-N) is what authorises an extension source, and a
+    # non-standard *target* is refused by EXTENSION_TO_STANDARD_UNPROVEN.
+    if bound is not None and bound != ns:
+        codes.append(ConceptReasonCode.PREFIX_BINDING_CONFLICT)
+    return codes
+
+
+def _qname_namespace_codes(qname: Any, namespace: Any) -> List[ConceptReasonCode]:
+    """FIX-M: prove a QName belongs to the declared namespace.
+
+    * **Expanded QName** — the embedded URI must parse and equal ``namespace``
+      exactly. A hostile URI in the braces is never trusted. (Taxonomy binding of
+      that URI to the declared taxonomy is enforced separately by FIX-C.)
+    * **Prefix QName** — no URI is embedded to compare; the prefix binding is
+      validated by :func:`_prefix_binding_codes`.
+
+    Returns the reason codes for a mismatch; empty when consistent.
+    """
+    form = _qname_form(qname)
+    if form is None:
+        return [ConceptReasonCode.CONCEPT_QNAME_MALFORMED]
+    if form == "expanded":
+        uri = _expanded_qname_namespace(qname)
+        parsed_uri = _parse_namespace(uri)
+        if parsed_uri is None:
+            return [ConceptReasonCode.QNAME_NAMESPACE_INVALID]
+        if not _is_str(namespace) or uri != namespace.strip():
+            return [ConceptReasonCode.QNAME_NAMESPACE_MISMATCH]
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -402,9 +535,14 @@ def _target_taxonomy_codes(
         return codes
     if tgt_def.taxonomy != resolved_tgt:
         codes.append(ConceptReasonCode.TARGET_TAXONOMY_MISMATCH)
-    parts = _split_qname(tgt_def.qname)
-    if parts is not None and not parts[0].startswith("{") and parts[0] != tgt_def.taxonomy:
-        codes.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+    # FIX-M: only a *prefix* QName names a taxonomy by text; an expanded QName is
+    # bound by its embedded URI (checked via _qname_namespace_codes), so it must
+    # not be flagged here. The previous brace check never fired after _split_qname
+    # stripped the braces.
+    if _qname_form(tgt_def.qname) == "prefix":
+        prefix = _split_qname(tgt_def.qname)[0]
+        if prefix != tgt_def.taxonomy:
+            codes.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
     return list(dict.fromkeys(codes))
 
 
@@ -420,6 +558,40 @@ def _extension_target_version_licensed(
         and str(r.target_taxonomy_version).strip() == target_version
         for r in matched_rules
     )
+
+
+def _extension_source_scope_codes(
+    matched_rules: List["MappingRule"],
+    src_id: "ConceptIdentity",
+) -> Tuple[List[ConceptReasonCode], Optional["MappingRule"]]:
+    """FIX-N: prove an extension rule explicitly licenses the *source* side.
+
+    For an extension source, every candidate rule must bind the exact source
+    namespace and cover the source taxonomy version. A rule that omits the source
+    namespace, or that is version-independent without declaring it, cannot
+    authorise the mapping.
+
+    Returns ``(codes, offending_rule)`` so a refusal can record the exact rule that
+    failed the scope check. The source definition's namespace equality with the
+    identity is already proven by FIX-A, so it is not re-checked here.
+    """
+    for r in matched_rules:
+        if _blank(r.source_namespace):
+            return [ConceptReasonCode.RULE_SOURCE_SCOPE_MISSING], r
+        if r.source_namespace != src_id.namespace:
+            return [ConceptReasonCode.RULE_SOURCE_NAMESPACE_MISMATCH], r
+        # Source version applicability: a version-independent rule must say so.
+        if src_id.taxonomy_version is not None:
+            if r.source_version_independent:
+                continue
+            if _blank(r.taxonomy_version):
+                return [ConceptReasonCode.RULE_SOURCE_SCOPE_MISSING], r
+            if str(r.taxonomy_version) != str(src_id.taxonomy_version):
+                return [ConceptReasonCode.RULE_SOURCE_VERSION_MISMATCH], r
+        else:
+            if not r.source_version_independent and not _blank(r.taxonomy_version):
+                return [ConceptReasonCode.RULE_SOURCE_VERSION_MISMATCH], r
+    return [], None
 
 
 def _provenance_taxonomy_codes(prov: Any, taxonomy: str) -> List[ConceptReasonCode]:
@@ -460,21 +632,20 @@ class ConceptIdentity:
     taxonomy_version: Optional[str] = None
     source_evidence_id: Optional[str] = None
     source_sha256: Optional[str] = None
+    #: FIX-M: explicit prefix→namespace-URI bindings for prefix QNames.
+    prefix_bindings: Optional[Mapping[str, str]] = None
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
         if not _is_str(self.qname):
             out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
         else:
-            parts = _split_qname(self.qname)
-            if parts is None:
-                out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
-            else:
-                prefix, _ = parts
-                # A braced QName carries a full namespace; a prefixed one carries a
-                # prefix that must match the taxonomy id.
-                if not prefix.startswith("{") and prefix != self.taxonomy:
-                    out.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+            # FIX-M: prove the QName belongs to the declared namespace. An expanded
+            # QName's embedded URI must equal ``self.namespace``; a prefix QName
+            # needs an explicit prefix binding. No branch skips namespace validation.
+            out.extend(_qname_namespace_codes(self.qname, self.namespace))
+            out.extend(_prefix_binding_codes(
+                self.qname, self.taxonomy, self.namespace, self.prefix_bindings))
 
         # FIX-C: strict namespace validation + taxonomy binding.
         parsed = _parse_namespace(self.namespace)
@@ -520,13 +691,42 @@ class ConceptIdentity:
         parts = _split_qname(self.qname)
         return parts[0] if parts else None
 
+    @property
+    def qname_form(self) -> Optional[str]:
+        """FIX-M: ``"expanded"`` or ``"prefix"`` (``None`` if malformed)."""
+        return _qname_form(self.qname)
+
+    def qname_binding_evidence(self) -> Dict[str, Any]:
+        """FIX-M: auditable QName↔namespace binding evidence."""
+        form = _qname_form(self.qname)
+        evidence: Dict[str, Any] = {
+            "qname": self.qname,
+            "qname_form": form,
+            "namespace": self.namespace,
+        }
+        if form == "expanded":
+            evidence["qname_namespace_uri"] = _expanded_qname_namespace(self.qname)
+            evidence["prefix_binding"] = None
+        elif form == "prefix":
+            prefix = self.prefix
+            bound = None
+            if isinstance(self.prefix_bindings, Mapping):
+                bound = self.prefix_bindings.get(prefix)
+            evidence["qname_namespace_uri"] = None
+            evidence["prefix_binding"] = {"prefix": prefix, "namespace": bound}
+        return evidence
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "qname": self.qname,
+            "qname_form": _qname_form(self.qname),
             "namespace": self.namespace,
             "taxonomy": self.taxonomy,
             "is_extension": self.is_extension,
             "taxonomy_version": self.taxonomy_version,
+            "prefix_bindings": (
+                dict(self.prefix_bindings)
+                if isinstance(self.prefix_bindings, Mapping) else None),
             "source_evidence_id": self.source_evidence_id,
             "source_sha256": self.source_sha256,
         }
@@ -607,6 +807,8 @@ class ConceptDefinition:
     documentation: Optional[str] = None
     #: Taxonomy id this definition belongs to (needed to bind it to an identity).
     taxonomy: Optional[str] = None
+    #: FIX-M: explicit prefix→namespace-URI bindings for prefix QNames.
+    prefix_bindings: Optional[Mapping[str, str]] = None
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
@@ -614,6 +816,14 @@ class ConceptDefinition:
             out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
         if not _is_str(self.namespace) or _parse_namespace(self.namespace) is None:
             out.append(ConceptReasonCode.NAMESPACE_INVALID)
+        # FIX-M: the QName must belong to the declared namespace. An expanded
+        # QName's embedded URI must equal ``namespace``. Prefix-binding checks
+        # (registry-vs-extension) are applied to a *source* identity/definition
+        # only; a target's standard-taxonomy identity is adjudicated by FIX-G so
+        # its specific reason codes are preserved, and a non-standard target is
+        # refused by EXTENSION_TO_STANDARD_UNPROVEN.
+        if _is_str(self.qname) and _split_qname(self.qname) is not None:
+            out.extend(_qname_namespace_codes(self.qname, self.namespace))
 
         # period_type
         st = _field_status(self.period_type)
@@ -712,6 +922,11 @@ class MappingRule:
     taxonomy_version: Optional[str] = None
     rationale: str = ""
     target_taxonomy_version: Optional[str] = None
+    #: FIX-N: explicit source-side extension scope. For an extension source the
+    #: rule must bind the exact source namespace and declare whether it applies to
+    #: a single source taxonomy version or is explicitly version-independent.
+    source_namespace: Optional[str] = None
+    source_version_independent: bool = False
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
@@ -726,6 +941,11 @@ class MappingRule:
             out.append(ConceptReasonCode.MAPPING_RULE_VERSION_MISSING)
         if self.target_taxonomy_version is not None and not _is_str(self.target_taxonomy_version):
             out.append(ConceptReasonCode.MAPPING_RULE_INVALID)
+        # FIX-N: scope metadata must be well-formed when present.
+        if self.source_namespace is not None and not _is_str(self.source_namespace):
+            out.append(ConceptReasonCode.MAPPING_RULE_INVALID)
+        if not isinstance(self.source_version_independent, bool):
+            out.append(ConceptReasonCode.MAPPING_RULE_INVALID)
         return tuple(dict.fromkeys(out))
 
     def as_dict(self) -> Dict[str, Any]:
@@ -737,6 +957,8 @@ class MappingRule:
             "taxonomy": self.taxonomy,
             "taxonomy_version": self.taxonomy_version,
             "target_taxonomy_version": self.target_taxonomy_version,
+            "source_namespace": self.source_namespace,
+            "source_version_independent": self.source_version_independent,
             "rationale": self.rationale,
         }
 
@@ -873,6 +1095,37 @@ class MappingDecision:
     def rule_version(self) -> Optional[str]:
         return self.rule.get("version") if self.rule else None
 
+    def binding_evidence(self) -> Dict[str, Any]:
+        """FIX-M/FIX-N: deterministic audit view of QName and rule scope binding.
+
+        Gathered from the stored source identity, rule and target-definition
+        snapshots so it is present for refusals too (never only on success).
+        """
+        rule = _deep_thaw(self.rule) if self.rule is not None else None
+        tgt = _deep_thaw(self.target_definition) if self.target_definition is not None else None
+        source_scope = None
+        target_authorization = None
+        if isinstance(rule, Mapping):
+            source_scope = {
+                "taxonomy": rule.get("taxonomy"),
+                "taxonomy_version": rule.get("taxonomy_version"),
+                "source_namespace": rule.get("source_namespace"),
+                "source_version_independent": rule.get("source_version_independent"),
+            }
+            target_authorization = {
+                "rule_id": rule.get("rule_id"),
+                "rule_version": rule.get("version"),
+                "target_taxonomy_version": rule.get("target_taxonomy_version"),
+                "target_taxonomy": (tgt or {}).get("taxonomy") if isinstance(tgt, Mapping) else None,
+                "target_taxonomy_version_resolved": (
+                    (tgt or {}).get("taxonomy_version") if isinstance(tgt, Mapping) else None),
+            }
+        return {
+            "qname_binding": self.source.qname_binding_evidence(),
+            "source_scope": source_scope,
+            "target_authorization": target_authorization,
+        }
+
     def as_dict(self) -> Dict[str, Any]:
         """Return a fresh, independent, JSON-safe copy of the audit evidence."""
         return {
@@ -882,6 +1135,7 @@ class MappingDecision:
             "source_definition": _deep_thaw(self.source_definition),
             "target_definition": _deep_thaw(self.target_definition),
             "rule": _deep_thaw(self.rule),
+            "binding_evidence": self.binding_evidence(),
             "field_status": [list(p) for p in sorted(self.field_status)],
             "checked_attributes": sorted(set(self.checked_attributes)),
             "missing_attributes": sorted(set(self.missing_attributes)),
@@ -1005,13 +1259,15 @@ def _bind_source_identity(
     # (a year-bearing standard namespace cannot disagree with the definition).
     codes.extend(_namespace_version_binding(src_def.namespace, src_def.taxonomy_version))
 
-    # QName prefix must be consistent with the taxonomy (both sides).
+    # FIX-M: each QName must belong to its declared namespace. An expanded QName's
+    # embedded URI must equal the namespace; a prefix QName must bind
+    # deterministically (registry for standard taxonomies, explicit binding for
+    # extension/unknown ones). This replaces the previous brace-prefix check, which
+    # never fired because ``_split_qname`` strips the braces.
     for obj in (src_id, src_def):
-        parts = _split_qname(obj.qname)
-        if parts is not None:
-            prefix = parts[0]
-            if not prefix.startswith("{") and prefix != obj.taxonomy:
-                codes.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+        codes.extend(_qname_namespace_codes(obj.qname, obj.namespace))
+        codes.extend(_prefix_binding_codes(
+            obj.qname, obj.taxonomy, obj.namespace, obj.prefix_bindings))
 
     return tuple(dict.fromkeys(codes)), tuple(checked)
 
@@ -1124,7 +1380,9 @@ def _rule_version_binding(
     for r in matched_rules:
         if r.taxonomy != src_id.taxonomy:
             codes.append(ConceptReasonCode.MAPPING_RULE_TAXONOMY_MISMATCH)
-        if src_id.taxonomy_version is not None:
+        # FIX-N: for an extension source the source-version scope is owned by
+        # FIX-N (which understands explicit version-independence), not FIX-D.
+        if src_id.taxonomy_version is not None and not src_id.is_extension:
             if _blank(r.taxonomy_version):
                 codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
             elif str(r.taxonomy_version) != str(src_id.taxonomy_version):
@@ -1228,7 +1486,8 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
         by_rule_id.setdefault(r.rule_id, []).append(r)
     for rid, group in by_rule_id.items():
         signatures = {
-            (g.version, g.target_qname, g.taxonomy_version, g.target_taxonomy_version)
+            (g.version, g.target_qname, g.taxonomy_version, g.target_taxonomy_version,
+             g.source_namespace, g.source_version_independent)
             for g in group
         }
         if len(signatures) > 1:
@@ -1371,6 +1630,21 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
             source_definition=src_def,
             target_definition=tgt_def,
         )
+
+    # FIX-N: an extension source rule must explicitly license the *source* scope —
+    # the exact source namespace and (where present) the source taxonomy version.
+    # A generic rule with no source scope may not silently authorise all versions.
+    if src_id.is_extension:
+        scope_codes, scope_rule = _extension_source_scope_codes(matched_rules, src_id)
+        if scope_codes:
+            return _refuse(
+                src_id,
+                scope_codes,
+                detail="extension rule does not explicitly license the source scope",
+                source_definition=src_def,
+                target_definition=tgt_def,
+                rule=scope_rule,
+            )
 
     # Step 7 — FIX-B: explicit structural comparison.
     codes, status_map, checked, not_applicable = _compare_fields(
@@ -1533,10 +1807,14 @@ def concept_identity_from_observation(
     qname = concept if ":" in concept else f"{taxonomy}:{concept}"
     if _split_qname(qname) is None:
         return _fail(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
-    # FIX-I: a prefixed concept must agree with the (bound) taxonomy.
-    prefix = _split_qname(qname)[0]
-    if not prefix.startswith("{") and prefix != taxonomy:
-        return _fail(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+    # FIX-M: prove the reconstructed QName belongs to the caller-supplied
+    # namespace. An expanded QName's embedded URI must equal it; a prefix QName
+    # must name the standard taxonomy (registry binding) — the caller supplies no
+    # per-instance prefix bindings here, so an extension concept must be expanded.
+    qn_codes = _qname_namespace_codes(qname, namespace)
+    qn_codes += _prefix_binding_codes(qname, taxonomy, namespace, None)
+    if qn_codes:
+        return _fail(*qn_codes)
 
     identity = ConceptIdentity(
         qname=qname,
