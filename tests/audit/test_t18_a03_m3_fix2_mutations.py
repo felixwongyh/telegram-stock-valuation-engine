@@ -65,7 +65,7 @@ def ext_rule(**kw) -> MappingRule:
     base = dict(rule_id="ext", version="1", source_qname="acme:TotalRevenue",
                 target_qname="us-gaap:Revenues", taxonomy="acme",
                 taxonomy_version=None, rationale="issuer maps per 10-K note",
-                target_taxonomy_version="2023")
+                target_taxonomy_version="2023", source_namespace=ACME_NS)
     base.update(kw)
     return MappingRule(**base)
 

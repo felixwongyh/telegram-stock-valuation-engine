@@ -90,6 +90,7 @@ def ext_rule(**kw) -> MappingRule:
         taxonomy_version=None,
         rationale="issuer maps per 10-K note",
         target_taxonomy_version="2023",
+        source_namespace=ACME_NS,
     )
     base.update(kw)
     return MappingRule(**base)

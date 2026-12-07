@@ -122,7 +122,8 @@ def test_extension_mapping_with_rationale_is_accepted():
     tgt_def = defn()  # us-gaap:Revenues, standard namespace
     r = rule(rule_id="ext-1", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme",
-             target_taxonomy_version="2023",
+             taxonomy_version=None, target_taxonomy_version="2023",
+             source_namespace=ACME_NS,
              rationale="issuer maps TotalRevenue to us-gaap:Revenues per 10-K note")
     d = decide(src, src_def, [tgt_def], [r])
     assert d.status is MappingStatus.ACCEPTED
@@ -206,7 +207,8 @@ def test_extension_rule_without_rationale_refused():
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     r = rule(rule_id="ext-2", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme",
-             target_taxonomy_version="2023", rationale="")
+             taxonomy_version=None, target_taxonomy_version="2023",
+             source_namespace=ACME_NS, rationale="")
     d = decide(src, src_def, [defn()], [r])
     assert d.status is MappingStatus.REFUSED
     assert "EXTENSION_TO_STANDARD_UNPROVEN" in codes(d)
