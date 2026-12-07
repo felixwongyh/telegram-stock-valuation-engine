@@ -388,6 +388,58 @@ def _namespace_version_binding(
     return list(dict.fromkeys(codes))
 
 
+def _target_taxonomy_codes(
+    tgt_def: ConceptDefinition, resolved_tgt: Optional[str]
+) -> List[ConceptReasonCode]:
+    """FIX-G: the target definition's taxonomy identity is mandatory.
+
+    It must be present and non-blank, agree with the resolved standard namespace,
+    and agree with the QName prefix. There is no conditional skip when it is None.
+    """
+    codes: List[ConceptReasonCode] = []
+    if not _is_str(tgt_def.taxonomy) or _blank(tgt_def.taxonomy):
+        codes.append(ConceptReasonCode.TARGET_TAXONOMY_MISSING)
+        return codes
+    if tgt_def.taxonomy != resolved_tgt:
+        codes.append(ConceptReasonCode.TARGET_TAXONOMY_MISMATCH)
+    parts = _split_qname(tgt_def.qname)
+    if parts is not None and not parts[0].startswith("{") and parts[0] != tgt_def.taxonomy:
+        codes.append(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
+    return list(dict.fromkeys(codes))
+
+
+def _extension_target_version_licensed(
+    matched_rules: List["MappingRule"], target_qname: str, tgt_def: "ConceptDefinition"
+) -> bool:
+    """FIX-J: True iff some rule for ``target_qname`` explicitly licenses the
+    target definition's taxonomy version via ``target_taxonomy_version``."""
+    target_version = str(tgt_def.taxonomy_version).strip()
+    return any(
+        r.target_qname == target_qname
+        and not _blank(r.target_taxonomy_version)
+        and str(r.target_taxonomy_version).strip() == target_version
+        for r in matched_rules
+    )
+
+
+def _provenance_taxonomy_codes(prov: Any, taxonomy: str) -> List[ConceptReasonCode]:
+    """FIX-I: bind M2 provenance taxonomy to the caller-supplied taxonomy.
+
+    A missing (``None``) provenance taxonomy is accepted because the caller
+    supplies it from the taxonomy layer and it is independently validated against
+    the namespace. A present-but-blank or non-string value, or a value that
+    disagrees with the caller's taxonomy, refuses — never coerced.
+    """
+    prov_taxonomy = getattr(prov, "taxonomy", None)
+    if prov_taxonomy is None:
+        return []
+    if not _is_str(prov_taxonomy) or _blank(prov_taxonomy):
+        return [ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH]
+    if prov_taxonomy.strip() != taxonomy:
+        return [ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH]
+    return []
+
+
 # ---------------------------------------------------------------------------
 # Concept identity — the raw concept as it appears in the filing
 # ---------------------------------------------------------------------------
@@ -1263,31 +1315,13 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
             target_definition=tgt_def,
         )
     # FIX-G: the target taxonomy identity is mandatory — it may not be omitted,
-    # blank, malformed, or disagree with the resolved namespace. There is no
-    # conditional skip when taxonomy is None.
-    if not _is_str(tgt_def.taxonomy) or _blank(tgt_def.taxonomy):
+    # blank, malformed, or disagree with the resolved namespace / QName prefix.
+    tgt_tax_codes = _target_taxonomy_codes(tgt_def, resolved_tgt)
+    if tgt_tax_codes:
         return _refuse(
             src_id,
-            [ConceptReasonCode.TARGET_TAXONOMY_MISSING],
-            detail="target definition has no taxonomy identity",
-            source_definition=src_def,
-            target_definition=tgt_def,
-        )
-    if tgt_def.taxonomy != resolved_tgt:
-        return _refuse(
-            src_id,
-            [ConceptReasonCode.TARGET_TAXONOMY_MISMATCH],
-            detail="target taxonomy disagrees with its namespace",
-            source_definition=src_def,
-            target_definition=tgt_def,
-        )
-    # FIX-G: the target QName prefix must agree with the target taxonomy.
-    tgt_parts = _split_qname(tgt_def.qname)
-    if tgt_parts is not None and not tgt_parts[0].startswith("{") and tgt_parts[0] != tgt_def.taxonomy:
-        return _refuse(
-            src_id,
-            [ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT],
-            detail="target QName prefix disagrees with the target taxonomy",
+            tgt_tax_codes,
+            detail="target taxonomy identity missing or inconsistent with its namespace",
             source_definition=src_def,
             target_definition=tgt_def,
         )
@@ -1328,20 +1362,15 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
     # licensed by the rule*. The rule's target_taxonomy_version must be present
     # and equal the target definition's version — a rule without a target-version
     # scope may not silently authorise an arbitrary target taxonomy version.
-    if src_id.is_extension:
-        target_rules = [r for r in matched_rules if r.target_qname == target_qname]
-        if not any(
-            not _blank(r.target_taxonomy_version)
-            and str(r.target_taxonomy_version).strip() == str(tgt_def.taxonomy_version).strip()
-            for r in target_rules
-        ):
-            return _refuse(
-                src_id,
-                [ConceptReasonCode.RULE_TARGET_VERSION_UNSCOPED],
-                detail="extension rule does not explicitly license the target taxonomy version",
-                source_definition=src_def,
-                target_definition=tgt_def,
-            )
+    if src_id.is_extension and not _extension_target_version_licensed(
+            matched_rules, target_qname, tgt_def):
+        return _refuse(
+            src_id,
+            [ConceptReasonCode.RULE_TARGET_VERSION_UNSCOPED],
+            detail="extension rule does not explicitly license the target taxonomy version",
+            source_definition=src_def,
+            target_definition=tgt_def,
+        )
 
     # Step 7 — FIX-B: explicit structural comparison.
     codes, status_map, checked, not_applicable = _compare_fields(
@@ -1495,19 +1524,11 @@ def concept_identity_from_observation(
     if not _is_str(concept) or _blank(concept) or " " in concept.strip():
         return _fail(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
 
-    # FIX-I: bind M2 provenance taxonomy to the caller-supplied taxonomy. M2
-    # provenance optionally carries the taxonomy; when present it must be a
-    # well-formed string that agrees exactly with the caller's taxonomy. Caller
-    # parameters can never override a conflicting M2 provenance value. A *missing*
-    # M2 taxonomy is accepted only because the caller supplies it from the
-    # taxonomy layer and it is independently validated against the namespace
-    # above; a present-but-malformed value is refused, never coerced.
-    prov_taxonomy = getattr(prov, "taxonomy", None)
-    if prov_taxonomy is not None:
-        if not _is_str(prov_taxonomy) or _blank(prov_taxonomy):
-            return _fail(ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH)
-        if prov_taxonomy.strip() != taxonomy:
-            return _fail(ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH)
+    # FIX-I: bind M2 provenance taxonomy to the caller-supplied taxonomy. Caller
+    # parameters can never override a conflicting M2 provenance value.
+    prov_tax_codes = _provenance_taxonomy_codes(prov, taxonomy)
+    if prov_tax_codes:
+        return _fail(*prov_tax_codes)
 
     qname = concept if ":" in concept else f"{taxonomy}:{concept}"
     if _split_qname(qname) is None:
