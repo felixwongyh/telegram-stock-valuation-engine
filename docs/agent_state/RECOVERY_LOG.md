@@ -495,5 +495,5 @@ results not rewritten.
 - **Safety:** `data/filing_facts.py` is imported by no production valuation
   module; M2 touches no SOLVED logic; false-SOLVED risk unchanged (0).
 - **Branch/HEAD:** work branch `agent/reverse-dcf-stress-test`; M2 feature commit
-  `__M2_SHA__`; main untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+  `1587f9102d957d4fd9d6d94d303d221b72d8dc5b`; main untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 - **Status:** awaiting independent review before T18-A03-M3 (concept resolver).
