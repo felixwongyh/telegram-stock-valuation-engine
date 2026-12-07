@@ -11,7 +11,7 @@ Chronology (historical vs current):
 - **Historical — FIX5 completion:** FIX5 documentation commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; remote branch HEAD immediately after FIX5 = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (**not** the current tip).
 - **Historical — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; remote branch HEAD immediately after FIX6 = same SHA (**not** the current tip).
 - **Historical — FIX7 completion:** FIX7 documentation commit `8c2e7d06dac08c19014c00c234ed534306f6fea2`; tip-record commit `551ecaec60d12850ddc184ff1fc7dd49aab0ca94` (**not** the current tip).
-- **Current — M2 completion:** M2 feature commit `__M2_SHA__`; **current authoritative remote branch HEAD = `__M2_SHA__`** (the tip-record commit for M2 is recorded via `git ls-remote`).
+- **Current — M2 completion:** M2 feature commit `1587f9102d957d4fd9d6d94d303d221b72d8dc5b` (code + tests + docs). The M2 tip-record commit is *this* documentation commit and cannot embed its own SHA; the **actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`** (verified after push).
 
 Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 

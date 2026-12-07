@@ -15,8 +15,9 @@ T18-A02, T18-A03-M1, T18-A03-M2. All PASS.
 reported separately.)
 
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. M2 feature commit
-`__M2_SHA__` = current authoritative remote branch HEAD (verify with
-`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`). Historical:
+`1587f9102d957d4fd9d6d94d303d221b72d8dc5b` (code+tests+docs); the M2 tip-record
+documentation commit cannot embed its own SHA, so the actual branch tip =
+`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified after push). Historical:
 FIX7 tip-record `551ecaec60d12850ddc184ff1fc7dd49aab0ca94`; FIX6
 `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; FIX5 `d9f25ec…`; FIX4 `b31b6ae…`;
 FIX3 code `ccc0e1e…`. No PR opened, `main` untouched at
