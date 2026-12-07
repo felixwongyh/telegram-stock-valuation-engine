@@ -525,6 +525,41 @@ contract change, no M5.
 
 ---
 
+## Session 24 — T18-A03-M4-FIX3 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX3 — wire M3 authorization evidence into the production
+eligibility path. **FIX3 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT
+REVIEW.** No M5; M4 not claimed VERIFIED.
+
+Narrow remediation of M4. **No** production valuation/SOLVED change, no M1/M2/M3
+contract change, no M5.
+
+- **F1:** the public resolver already invoked `_authorize_mapping_evidence` on the
+  ELIGIBLE path (FIX2); FIX3 closes the remaining gaps — (a) the authorization
+  result + detail are now preserved in `PitObservationVerdict`
+  (`mapping_authorized`, `mapping_authorization_detail`), in `checks`
+  (`mapping_authorization`), and in the fingerprint payload; (b) the call is
+  wrapped to **fail closed** if the authorizer raises (REFUSED, never crash/
+  continue). `require_concept_mapping=False` cannot bypass it; snapshot mode
+  authorizes each observation independently.
+- **F2:** group N (13 public-resolver tests) proves the guard is load-bearing:
+  genuine EXACT/ACCEPTED proceed; status-only/missing-evidence/forged/replay-
+  refused/status-mismatch refused; patched-helper false and patched-helper raise
+  both refused; snapshot validates two decisions independently; explicit
+  call-count (one accepted mapping → 1 call; snapshot two → 2; refused-status
+  mapping → 0). Mutation guards m17–m19 neutralise the guard on the public path.
+- Tests: M4 **161 passed** (142 integrity + 19 mutation); M2+M3 **508 passed**;
+  full suite **3679 passed, 7 skipped**.
+- Real source-level mutation: 3/3 FIX3 mutants killed by public-resolver tests
+  (remove invocation; ignore failure; bypass replay check); module restored
+  byte-identically (sha256 `e264e2ab…`).
+- Pre-existing `scripts/test_phase1_refactoring.py::test_share_count` setup error
+  unchanged (not counted as a pass).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 23 — T18-A03-M4-FIX2 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX2 — validate M3 authorization evidence + close M2

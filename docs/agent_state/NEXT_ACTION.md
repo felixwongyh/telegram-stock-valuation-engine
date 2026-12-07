@@ -307,3 +307,24 @@ consistency (F3).
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX2, `data/pit_cutoff_resolver.py`,
 `tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
 review passes.
+
+---
+
+## Update — Session 24 (T18-A03-M4-FIX3 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX3 — wire M3 authorization evidence into the production
+eligibility path.
+**FIX3 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- F1: authorization result + detail preserved in the verdict, `checks`, and the
+  fingerprint payload; authorizer wrapped to fail closed on raise; snapshot path
+  authorizes each observation independently; `require_concept_mapping=False`
+  cannot bypass. F2: group N (13 public-resolver tests) + mutants m17–m19 prove
+  the guard is load-bearing on the public path (incl. call-count and patched
+  false/raise). M4 161 passed; 3/3 real source-level FIX3 mutants killed (module
+  restored byte-identically, sha256 `e264e2ab…`).
+
+**NEXT ACTION:** independent review of FIX3
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX3, `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
+review passes.

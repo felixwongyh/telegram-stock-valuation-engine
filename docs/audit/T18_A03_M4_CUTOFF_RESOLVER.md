@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX2)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX3)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -445,6 +445,107 @@ All four killed. Module restored byte-identically (sha256
 `0255c82eb50d77db548b5a50274ac3cf7b81ab34a37693efcafeca5c3db340c2`).
 
 ## FIX2 scope
+
+Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
+agent-state documentation. No M1/M2/M3 contract change. No production valuation
+import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. `main`
+unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
+merge. `.agent_tmp/` and `docs/design/` preserved.
+
+
+---
+
+# FIX3 — Wire M3 Authorization Evidence into the Production Eligibility Path
+
+Status: **FIX3 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW**
+
+Binding principle: a security/eligibility guard that exists but is not invoked by
+the authoritative decision path provides no protection. A guard that is invoked
+but whose result is discarded, or that can throw and be ignored, also provides
+none.
+
+## F1 — The authorizer is on the real ELIGIBLE path, and its result is preserved
+
+`resolve_cutoff_eligibility()` (the public resolver, the only function that can
+return `CutoffStatus.ELIGIBLE`) invokes `_authorize_mapping_evidence()` for
+**every** supplied EXACT/ACCEPTED `MappingDecision`:
+
+- It runs after strict M3 runtime/status validation and **before** the mapping can
+  authorize the observation (before identity binding, before temporal checks).
+- On failure it returns `REFUSED` with `CONCEPT_MAPPING_UNAUTHORIZED` and does
+  **not** proceed to identity binding or temporal eligibility.
+- `require_concept_mapping=False` cannot bypass it: whenever a mapping decision is
+  supplied, the authorizer runs regardless of that flag. The flag only controls
+  whether a *missing* mapping is refused.
+- **Fail closed on raise (new in FIX3):** the call is wrapped so an authorizer
+  that raises yields `REFUSED` (`CONCEPT_MAPPING_UNAUTHORIZED`) — the resolver
+  never crashes and never continues past authorization.
+- Snapshot mode (`resolve_cutoff_snapshot`) reaches the same path independently
+  for every observation; each supplied decision is authorized separately.
+
+The authorization result and its explanation are **preserved and fingerprinted**:
+
+- New `PitObservationVerdict` fields `mapping_authorized: Optional[bool]` and
+  `mapping_authorization_detail: str`, added to `as_dict()`/`fingerprint()`.
+- `checks` records `mapping_authorization = authorized|unauthorized` (in addition
+  to the existing `concept_mapping` check).
+- Every mapping-path verdict (REFUSED / INELIGIBLE / ELIGIBLE) carries the fields.
+
+Note on history: FIX2 already inserted the authorizer call on the production path.
+FIX3 closes the remaining gap — the result was previously used only to refuse and
+was otherwise discarded from the verdict/fingerprint, and a raising authorizer was
+not caught. Both are now fixed, and the guard's presence on the public path is
+proven by call-count and mutation tests rather than by helper-in-isolation tests.
+
+## F2 — Proof the guard is load-bearing (public resolver, not the helper)
+
+New group N in `test_t18_a03_m4_cutoff_integrity.py` (13 tests) calls the **public**
+`resolve_cutoff_eligibility` / `resolve_cutoff_snapshot` only:
+
+| # | case | expectation |
+|---|---|---|
+| 1 | genuine EXACT | helper runs → ELIGIBLE; `mapping_authorized=True`; `checks.mapping_authorization=authorized` |
+| 2 | genuine ACCEPTED | helper runs → ELIGIBLE; evidence preserved |
+| 3 | status-only hand-built EXACT | REFUSED `CONCEPT_MAPPING_UNAUTHORIZED`; `mapping_authorized=False` |
+| 4 | missing source definition | REFUSED |
+| 5 | missing target definition | REFUSED |
+| 6 | missing rule | REFUSED |
+| 7 | forged rule / mismatched target QName | REFUSED |
+| 8 | M3 replay REFUSED / AMBIGUOUS | REFUSED |
+| 9 | replay status ≠ declared status | REFUSED |
+| 10 | patched helper returns False | REFUSED |
+| 11 | patched helper raises | REFUSED (no crash) |
+| 12 | snapshot, two decisions, one forged | exactly one eligible, one refused |
+| 13 | call-count: one accepted mapping → exactly one authorizer call; snapshot two → exactly two; a refused-status mapping → zero |
+
+Existing F2 (taxonomy) and F3 (M2 consistency) groups remain intact and pass.
+
+Mutation guards m17–m19 in `test_t18_a03_m4_cutoff_mutations.py` neutralise the
+guard on the **public** path (remove invocation; ignore failure; bypass the replay
+result check) and are killed by public-resolver assertions.
+
+## FIX3 results
+
+- M4 suites: **161 passed** (142 integrity + 19 mutation; was 145; +13 group N,
+  +3 mutants).
+- M2+M3 regression: **508 passed**.
+- Full suite (`tests/`): **3679 passed, 7 skipped** (was 3663; +16 FIX3).
+- Pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+  setup error (`fixture 'ticker' not found`) remains — unchanged, not a pass.
+
+## FIX3 real source-level mutation (production module, restored byte-identically)
+
+| # | mutant | killed by |
+|---|---|---|
+| M1 | remove the authorizer invocation from the public resolver | public tests n_* fail |
+| M2 | ignore an authorization failure (treat failure as success) | public tests n_* fail |
+| M3 | bypass the M3 replay result check (accept unconditionally) | public tests n_* fail |
+
+All three killed. Targeted suite = the public group-N resolver tests. Module
+restored byte-identically (sha256
+`e264e2abfa75428a31d80358700e6304d391f4530c05b8ef39d511fa9e7e6048`).
+
+## FIX3 scope
 
 Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
 agent-state documentation. No M1/M2/M3 contract change. No production valuation
