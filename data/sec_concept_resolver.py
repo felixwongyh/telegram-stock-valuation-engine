@@ -495,7 +495,8 @@ def _is_standard_namespace(ns: Any, taxonomy: Optional[str] = None) -> bool:
 
 
 def _namespace_version_binding(
-    namespace: Any, declared_version: Any, *, require_declared: bool = False
+    namespace: Any, declared_version: Any, *, require_declared: bool = False,
+    malformed_code: ConceptReasonCode = ConceptReasonCode.TAXONOMY_VERSION_MISMATCH,
 ) -> List[ConceptReasonCode]:
     """FIX-H: bind a standard namespace's embedded year to a declared version.
 
@@ -514,6 +515,13 @@ def _namespace_version_binding(
 
     Version compatibility is never inferred merely because two version strings
     happen to match; it is proven against the namespace identity here.
+
+    FIX-T: ``declared_version`` must be ``None`` or a plain ``str`` — a non-string
+    runtime value (int, float, bool, list, dict, object, hostile ``str`` subclass)
+    is a malformed version, reported with ``malformed_code`` and never coerced via
+    ``str()``. A year-bearing namespace is compared by exact string equality (after
+    the same whitespace strip as before); the declared value is never stringified
+    to manufacture a match.
     """
     codes: List[ConceptReasonCode] = []
     parsed = _parse_namespace(namespace)
@@ -523,12 +531,15 @@ def _namespace_version_binding(
     if _taxonomy_for_namespace(parsed) is None:
         # Not a recognised standard taxonomy namespace: no version assertion.
         return codes
+    if declared_version is not None and not _is_str(declared_version):
+        codes.append(malformed_code)
+        return list(dict.fromkeys(codes))
     has_declared = not _blank(declared_version)
     if parsed.version is not None:
         # A year-bearing namespace fixes the version.
         if not has_declared:
             codes.append(ConceptReasonCode.NAMESPACE_VERSION_AMBIGUOUS)
-        elif str(declared_version).strip() != parsed.version:
+        elif declared_version.strip() != parsed.version:
             codes.append(ConceptReasonCode.NAMESPACE_VERSION_MISMATCH)
     elif require_declared and not has_declared:
         codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
@@ -564,12 +575,20 @@ def _extension_target_version_licensed(
     matched_rules: List["MappingRule"], target_qname: str, tgt_def: "ConceptDefinition"
 ) -> bool:
     """FIX-J: True iff some rule for ``target_qname`` explicitly licenses the
-    target definition's taxonomy version via ``target_taxonomy_version``."""
-    target_version = str(tgt_def.taxonomy_version).strip()
+    target definition's taxonomy version via ``target_taxonomy_version``.
+
+    FIX-T: a malformed (non-string) target version is never licensed — it cannot
+    be coerced into a match. An absent (``None``) target version is likewise not
+    licensed here (it is refused earlier as ``TAXONOMY_VERSION_MISSING``).
+    """
+    target_version = tgt_def.taxonomy_version
+    if not _is_str(target_version) or _blank(target_version):
+        return False
     return any(
         r.target_qname == target_qname
+        and _is_str(r.target_taxonomy_version)
         and not _blank(r.target_taxonomy_version)
-        and str(r.target_taxonomy_version).strip() == target_version
+        and r.target_taxonomy_version.strip() == target_version.strip()
         for r in matched_rules
     )
 
@@ -625,7 +644,9 @@ def _extension_source_scope_codes(
             return [ConceptReasonCode.RULE_SOURCE_SCOPE_MISSING], r
         if not has_rule_version:
             return [ConceptReasonCode.RULE_SOURCE_SCOPE_MISSING], r
-        if str(rule_version) != str(src_id.taxonomy_version):
+        # FIX-T: exact-version scope is an exact string comparison, never a
+        # stringified one. A non-string rule/source version cannot match.
+        if not _is_str(rule_version) or rule_version != src_id.taxonomy_version:
             return [ConceptReasonCode.RULE_SOURCE_VERSION_MISMATCH], r
     return [], None
 
@@ -1075,6 +1096,15 @@ class ConceptDefinition:
     #: FIX-M: explicit prefix→namespace-URI bindings for prefix QNames.
     prefix_bindings: Optional[Mapping[str, str]] = None
 
+    def __post_init__(self) -> None:
+        # FIX-T: snapshot ``taxonomy_version`` to an exact ``str``/``None`` or the
+        # ``_INVALID`` sentinel at construction. No caller reference is retained
+        # and no value is coerced via ``str()``: a list/dict/int/bool/float/object
+        # (or hostile ``str`` subclass) can never masquerade as a version. The
+        # failure is reported by :meth:`issues`, never raised here.
+        object.__setattr__(
+            self, "taxonomy_version", _freeze_optional_str(self.taxonomy_version))
+
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
         if not _is_str(self.qname) or _split_qname(self.qname) is None:
@@ -1132,8 +1162,12 @@ class ConceptDefinition:
                     out.append(ConceptReasonCode.DIMENSION_MISMATCH)
                     break
 
-        # taxonomy_version required for a standard taxonomy
-        if _is_str(self.taxonomy) and self.taxonomy in _STANDARD_TAXONOMIES:
+        # taxonomy_version — FIX-T: a malformed (non-string) version is refused
+        # outright (never coerced), and a standard taxonomy additionally requires
+        # a version to be present.
+        if self.taxonomy_version is _INVALID:
+            out.append(ConceptReasonCode.CONCEPT_DEFINITION_INVALID)
+        elif _is_str(self.taxonomy) and self.taxonomy in _STANDARD_TAXONOMIES:
             if _blank(self.taxonomy_version):
                 out.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
         return tuple(dict.fromkeys(out))
@@ -1149,7 +1183,10 @@ class ConceptDefinition:
             "qname": self.qname,
             "namespace": self.namespace,
             "taxonomy": self.taxonomy,
-            "taxonomy_version": self.taxonomy_version,
+            # FIX-T: a malformed version sentinel serialises to null so the result
+            # is always JSON-safe; it is already refused by issues().
+            "taxonomy_version": (None if self.taxonomy_version is _INVALID
+                                 else self.taxonomy_version),
             "period_type": self.period_type if _is_str(self.period_type) else None,
             "balance": (self.balance if _is_str(self.balance)
                         else (None if self.balance is None else repr(self.balance))),
@@ -1514,15 +1551,24 @@ def _bind_source_identity(
 
     # Taxonomy version: both sides must agree. If the identity carries a version
     # the definition must match it (a version-specific definition cannot be
-    # silently reused across versions).
+    # silently reused across versions). FIX-T: this is an exact comparison on
+    # validated values — never a ``str()`` coercion. A malformed definition
+    # version is refused as CONCEPT_DEFINITION_INVALID (the identity version is
+    # already a validated str/None by FIX6).
     checked.append("taxonomy_version")
-    if src_id.taxonomy_version is not None or src_def.taxonomy_version is not None:
-        if str(src_id.taxonomy_version) != str(src_def.taxonomy_version):
+    def_version = src_def.taxonomy_version
+    if def_version is not None and not _is_str(def_version):
+        codes.append(ConceptReasonCode.CONCEPT_DEFINITION_INVALID)
+    elif src_id.taxonomy_version is not None or def_version is not None:
+        if src_id.taxonomy_version != def_version:
             codes.append(ConceptReasonCode.IDENTITY_DEFINITION_VERSION_MISMATCH)
 
-    # FIX-H: the definition's namespace year must bind to its declared version
-    # (a year-bearing standard namespace cannot disagree with the definition).
-    codes.extend(_namespace_version_binding(src_def.namespace, src_def.taxonomy_version))
+    # FIX-H / FIX-T: the definition's namespace year must bind to its declared
+    # version (a year-bearing standard namespace cannot disagree with the
+    # definition); a malformed version is refused as a malformed definition.
+    codes.extend(_namespace_version_binding(
+        src_def.namespace, src_def.taxonomy_version,
+        malformed_code=ConceptReasonCode.CONCEPT_DEFINITION_INVALID))
 
     # FIX-M / FIX-O: each QName must belong to its declared namespace. An expanded
     # QName's embedded URI must equal the namespace; a prefix QName must bind
@@ -1617,16 +1663,24 @@ def _compare_fields(
         if src.dimension_signature != tgt.dimension_signature:
             codes.append(ConceptReasonCode.DIMENSION_MISMATCH)
 
-    # taxonomy_version — required both sides for standard taxonomies; mismatch fatal.
-    status["taxonomy_version"] = "src=%s,tgt=%s" % (
-        "present" if not _blank(src.taxonomy_version) else "missing",
-        "present" if not _blank(tgt.taxonomy_version) else "missing",
-    )
+    # taxonomy_version — required both sides for standard taxonomies; mismatch
+    # fatal. FIX-T: comparison is on validated values, never ``str()``-coerced.
+    # A malformed (non-string) version is refused as CONCEPT_DEFINITION_INVALID
+    # and can never compare equal to a valid one.
     checked.append("taxonomy_version")
+    src_ver, tgt_ver = src.taxonomy_version, tgt.taxonomy_version
+    src_bad = src_ver is not None and not _is_str(src_ver)
+    tgt_bad = tgt_ver is not None and not _is_str(tgt_ver)
+    status["taxonomy_version"] = "src=%s,tgt=%s" % (
+        "invalid" if src_bad else ("present" if not _blank(src_ver) else "missing"),
+        "invalid" if tgt_bad else ("present" if not _blank(tgt_ver) else "missing"),
+    )
     if require_version:
-        if _blank(src.taxonomy_version) or _blank(tgt.taxonomy_version):
+        if src_bad or tgt_bad:
+            codes.append(ConceptReasonCode.CONCEPT_DEFINITION_INVALID)
+        elif _blank(src_ver) or _blank(tgt_ver):
             codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
-        elif str(src.taxonomy_version) != str(tgt.taxonomy_version):
+        elif src_ver != tgt_ver:
             codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISMATCH)
 
     # namespace — required both sides, strictly valid, taxonomy-consistent.
@@ -1655,7 +1709,9 @@ def _rule_version_binding(
         if src_id.taxonomy_version is not None and not src_id.is_extension:
             if _blank(r.taxonomy_version):
                 codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
-            elif str(r.taxonomy_version) != str(src_id.taxonomy_version):
+            # FIX-T: exact comparison on validated strings — no str() coercion, so
+            # a malformed rule version can never match a valid source version.
+            elif not _is_str(r.taxonomy_version) or r.taxonomy_version != src_id.taxonomy_version:
                 codes.append(ConceptReasonCode.MAPPING_RULE_VERSION_MISMATCH)
     return list(dict.fromkeys(codes))
 
@@ -1862,6 +1918,17 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
     # FIX-N/FIX-P for the source, FIX-J ``target_taxonomy_version`` for the target —
     # so they must not be forced equal. FIX-H below still binds the target version
     # to its own namespace year.
+    # FIX-T: a malformed (non-string) target version is refused as a malformed
+    # definition, never coerced. This must precede the missing-version check so a
+    # list/dict/int is reported as malformed rather than merely "missing".
+    if tgt_def.taxonomy_version is not None and not _is_str(tgt_def.taxonomy_version):
+        return _refuse(
+            src_id,
+            [ConceptReasonCode.CONCEPT_DEFINITION_INVALID],
+            detail="target definition taxonomy version is malformed",
+            source_definition=src_def,
+            target_definition=tgt_def,
+        )
     if _blank(tgt_def.taxonomy_version):
         return _refuse(
             src_id,
@@ -1871,7 +1938,8 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
             target_definition=tgt_def,
         )
     if not src_id.is_extension and src_id.taxonomy_version is not None:
-        if str(tgt_def.taxonomy_version) != str(src_id.taxonomy_version):
+        # FIX-T: exact comparison on validated strings — no str() coercion.
+        if tgt_def.taxonomy_version != src_id.taxonomy_version:
             return _refuse(
                 src_id,
                 [ConceptReasonCode.TAXONOMY_VERSION_MISMATCH],
@@ -1880,11 +1948,12 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
                 target_definition=tgt_def,
             )
 
-    # FIX-H: the target definition's namespace year must bind to its declared
-    # version (a year-bearing standard namespace cannot disagree). Checked after
-    # FIX-D so a genuine source/target version difference is reported as such,
-    # while an internally inconsistent target definition is still refused.
-    tgt_ns_codes = _namespace_version_binding(tgt_def.namespace, tgt_def.taxonomy_version)
+    # FIX-H / FIX-T: the target definition's namespace year must bind to its
+    # declared version (a year-bearing standard namespace cannot disagree). A
+    # malformed version is refused as a malformed definition.
+    tgt_ns_codes = _namespace_version_binding(
+        tgt_def.namespace, tgt_def.taxonomy_version,
+        malformed_code=ConceptReasonCode.CONCEPT_DEFINITION_INVALID)
     if tgt_ns_codes:
         return _refuse(
             src_id,
@@ -1944,10 +2013,13 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
     # (FIX-J), so the audit evidence names the rule that actually authorised it.
     candidate_licensors = [r for r in matched_rules if r.target_qname == target_qname]
     if src_id.is_extension:
+        # FIX-T: exact string comparison on validated values (tgt_def version is a
+        # plain str here; a malformed rule version cannot match).
         version_scoped = [
             r for r in candidate_licensors
-            if not _blank(r.target_taxonomy_version)
-            and str(r.target_taxonomy_version).strip() == str(tgt_def.taxonomy_version).strip()
+            if _is_str(r.target_taxonomy_version)
+            and not _blank(r.target_taxonomy_version)
+            and r.target_taxonomy_version.strip() == tgt_def.taxonomy_version.strip()
         ]
         candidate_licensors = version_scoped or candidate_licensors
     licensing = sorted(
