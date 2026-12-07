@@ -24,6 +24,9 @@ The guards mutated here are exactly those the review request names:
 14. missing-taxonomy refusal bypass                  (``_bind_mapping_identity``)      [FIX2 F2]
 15. M2 eligible=True with codes accepted             (``_m2_consistency``)             [FIX2 F3]
 16. M2 eligible=False with empty codes accepted      (``_m2_consistency``)             [FIX2 F3]
+17. remove authorization-helper invocation           (public path)                     [FIX3 F1]
+18. ignore authorization failure                     (public path)                     [FIX3 F1]
+19. bypass M3 replay result check                    (public path)                     [FIX3 F1]
 """
 from __future__ import annotations
 
@@ -392,3 +395,59 @@ def test_m16_eligible_false_empty_codes_guard_is_load_bearing():
     # Without the consistency guard the verdict is trusted: M2_REFUSED (not M2_INVALID).
     assert "M2_INVALID" not in codes(v)
     assert "M2_REFUSED" in codes(v)
+
+
+# ===========================================================================
+# T18-A03-M4-FIX3 — the authorization guard is on the PUBLIC path and is
+# load-bearing. Each mutant neutralises the guard on the production path and is
+# killed by a PUBLIC-resolver assertion (never a helper-in-isolation check).
+# ===========================================================================
+
+# --- 17. removing the authorizer invocation must refuse a genuine mapping --
+def test_m17_removing_authorizer_invocation_is_load_bearing():
+    # Baseline: the public resolver invokes the authorizer and ELIGIBLE results.
+    assert resolve_cutoff_eligibility(
+        obs(FLOOR), CUT, mapping_decision=_real_decision("exact")).status is CutoffStatus.ELIGIBLE
+    # MUTATE: neutralise the authorizer (stand-in for removing its invocation).
+    # A status-only decision then slips through to identity binding.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
+    manual = MappingDecision(
+        source=ConceptIdentity(qname="us-gaap:Revenues", namespace="http://fasb.org/us-gaap/2023",
+                               taxonomy="us-gaap", taxonomy_version="2023",
+                               source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
+        status=MappingStatus.EXACT, target_qname="us-gaap:Revenues")
+    assert resolve_cutoff_eligibility(
+        obs(FLOOR), CUT, mapping_decision=manual).status is CutoffStatus.REFUSED
+    with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 18. ignoring an authorization failure must not proceed ----------------
+def test_m18_ignoring_authorization_failure_is_load_bearing():
+    # MUTATE: force the authorizer to always succeed -> a forged decision passes.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
+    manual = MappingDecision(
+        source=ConceptIdentity(qname="us-gaap:Revenues", namespace="http://fasb.org/us-gaap/2023",
+                               taxonomy="us-gaap", taxonomy_version="2023",
+                               source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
+        status=MappingStatus.EXACT, target_qname="us-gaap:Revenues")
+    with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 19. bypassing the M3 replay result check must refuse -----------------
+def test_m19_bypassing_replay_result_check_is_load_bearing():
+    # A decision that DECLARES EXACT but whose stored evidence genuinely
+    # re-resolves to REFUSED (unit mismatch) must never authorize. The declared
+    # enum passes the status check; only the M3 replay catches the contradiction.
+    from dataclasses import replace as _replace
+    from data.sec_concept_resolver import MappingStatus
+    forged = _replace(_real_decision("refused"), status=MappingStatus.EXACT)
+    assert resolve_cutoff_eligibility(
+        obs(FLOOR), CUT, mapping_decision=forged).status is CutoffStatus.REFUSED
+    # MUTATE: make the authorizer accept unconditionally (bypass the replay check).
+    with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=forged)
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable

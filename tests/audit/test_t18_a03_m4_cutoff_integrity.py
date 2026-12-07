@@ -1111,3 +1111,200 @@ def test_m_snapshot_each_observation_own_decision():
         mapping_decisions={ACCN: real_decision("exact", concept="Revenues"),
                            ACCN2: real_decision("exact", concept="Assets")})
     assert {d.concept for d in snap.decisions if d.status.value == "eligible"} == {"Revenues", "Assets"}
+
+
+# ===========================================================================
+# N. T18-A03-M4-FIX3 (F1/F2) — the authorization guard is on the PRODUCTION
+#    path and is load-bearing. These tests call the PUBLIC resolver
+#    (resolve_cutoff_eligibility / resolve_cutoff_snapshot), never
+#    _authorize_mapping_evidence() directly, so a guard that exists but is not
+#    invoked cannot pass them.
+# ===========================================================================
+from dataclasses import replace as _replace  # noqa: E402
+from data.sec_concept_resolver import (  # noqa: E402
+    MappingDecision as _MD, MappingStatus as _MS, ConceptIdentity as _CI,
+)
+
+
+def _manual_status_only(status="EXACT", *, concept="Revenues"):
+    """A hand-built decision that claims a status but carries NO evidence."""
+    return _MD(source=_CI(qname=f"us-gaap:{concept}", namespace="http://fasb.org/us-gaap/2023",
+                          taxonomy="us-gaap", taxonomy_version="2023",
+                          source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
+               status=_MS[status], target_qname=f"us-gaap:{concept}")
+
+
+def _blank_evidence(real, field):
+    """Return a copy of a genuine decision with one evidence field blanked."""
+    if field == "source_definition":
+        return _replace(real, source_definition=None)
+    if field == "target_definition":
+        return _replace(real, target_definition=None)
+    if field == "rule":
+        return _replace(real, rule=None)
+    raise ValueError(field)
+
+
+def test_n_public_resolver_authorizes_genuine_exact_and_accepted():
+    # 1 & 2: genuine EXACT / ACCEPTED decisions -> helper runs -> ELIGIBLE, with
+    # the authorization result preserved on the public verdict.
+    for status in ("exact", "accepted"):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision(status))
+        assert v.status is CutoffStatus.ELIGIBLE, status
+        assert v.mapping_authorized is True
+        assert dict(v.checks).get("mapping_authorization") == "authorized"
+        assert v.as_dict()["mapping_authorized"] is True
+
+
+def test_n_public_resolver_refuses_status_only_exact():
+    # 3: status-only hand-built EXACT -> REFUSED via the public resolver.
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_manual_status_only("EXACT"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+    assert v.mapping_authorized is False
+    assert dict(v.checks).get("mapping_authorization") == "unauthorized"
+
+
+def test_n_public_resolver_refuses_missing_source_definition():
+    # 4: genuine decision with the source definition stripped -> REFUSED.
+    bad = _blank_evidence(real_decision("exact"), "source_definition")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=bad)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_n_public_resolver_refuses_missing_target_definition():
+    # 5
+    bad = _blank_evidence(real_decision("exact"), "target_definition")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=bad)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_n_public_resolver_refuses_missing_rule():
+    # 6
+    bad = _blank_evidence(real_decision("exact"), "rule")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=bad)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_n_public_resolver_refuses_forged_rule_or_mismatched_target():
+    # 7a: forged rule (rule target QName differs from the stored target). The
+    # stored rule is a frozen mappingproxy snapshot; rebuild it as a plain Mapping
+    # with a contradictory target_qname.
+    real = real_decision("accepted")
+    forged_rule = dict(real.rule)
+    forged_rule["target_qname"] = "us-gaap:Revenues"
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                   mapping_decision=_replace(real, rule=forged_rule))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+    # 7b: mismatched target_qname on the decision.
+    v2 = resolve_cutoff_eligibility(
+        obs(FLOOR), CUT,
+        mapping_decision=_replace(real_decision("exact"), target_qname="us-gaap:Assets"))
+    assert v2.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v2)
+
+
+def test_n_public_resolver_refuses_m3_replay_refused_or_ambiguous():
+    # 8: genuine decisions whose own M3 replay is REFUSED/AMBIGUOUS never authorize.
+    for status in ("refused", "ambiguous"):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision(status))
+        assert v.status is CutoffStatus.REFUSED, status
+
+
+def test_n_public_resolver_refuses_replay_status_differs_from_declared():
+    # 9: a genuine EXACT relabelled to ACCEPTED (declared != replay) -> REFUSED.
+    relabelled = _replace(real_decision("exact"), status=_MS.ACCEPTED)
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=relabelled)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_n_public_resolver_refused_when_authorizer_returns_false():
+    # 10: patching the helper to always return False must refuse the public path.
+    with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (False, "forced")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+    assert v.mapping_authorized is False
+
+
+def test_n_public_resolver_refused_when_authorizer_raises():
+    # 11: a raising authorizer must fail closed (REFUSED), never crash or continue.
+    def boom(_d, _s):
+        raise RuntimeError("boom")
+    with patch.object(m4, "_authorize_mapping_evidence", boom):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_n_snapshot_validates_each_decision_independently():
+    # 12: snapshot mode must validate BOTH observations independently; one genuine
+    # and one status-only decision -> exactly one eligible, one refused.
+    a = obs(FLOOR, concept="Revenues", accn=ACCN)
+    b = obs(FLOOR, concept="Assets", accn=ACCN2, value=2.0)
+    snap = resolve_cutoff_snapshot(
+        [a, b], CUT,
+        mapping_decisions={ACCN: real_decision("exact", concept="Revenues"),
+                           ACCN2: _manual_status_only("EXACT", concept="Assets")})
+    by_concept = {d.concept: d.status.value for d in snap.decisions}
+    assert by_concept["Revenues"] == "eligible"
+    assert by_concept["Assets"] == "refused"
+    assert snap.status is CutoffStatus.REFUSED
+    # The refused decision's selected is None; its candidate carries auth=False.
+    assets = next(d for d in snap.decisions if d.concept == "Assets")
+    assert assets.selected is None
+    assert any(c.mapping_authorized is False for c in assets.candidates)
+
+
+def test_n_public_resolver_invokes_authorizer_once_per_supplied_accepted_mapping():
+    # 13: explicit call-count assertion — the public resolver must invoke the
+    # authorization helper for EVERY supplied EXACT/ACCEPTED mapping.
+    calls = []
+    real_auth = m4._authorize_mapping_evidence
+
+    def counting(decision, status):
+        calls.append((getattr(decision, "target_qname", None), status))
+        return real_auth(decision, status)
+
+    with patch.object(m4, "_authorize_mapping_evidence", counting):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert len(calls) == 1
+    # A refused (non-EXACT/ACCEPTED) mapping is NOT an accepted mapping and must
+    # not reach the authorizer.
+    calls.clear()
+    with patch.object(m4, "_authorize_mapping_evidence", counting):
+        v2 = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                        mapping_decision=real_decision("refused"))
+    assert v2.status is CutoffStatus.REFUSED
+    assert calls == []
+
+
+def test_n_snapshot_invokes_authorizer_per_accepted_decision():
+    # 13b: two genuine decisions in snapshot mode -> exactly two authorizer calls.
+    calls = []
+    real_auth = m4._authorize_mapping_evidence
+
+    def counting(decision, status):
+        calls.append(getattr(decision, "target_qname", None))
+        return real_auth(decision, status)
+
+    a = obs(FLOOR, concept="Revenues", accn=ACCN)
+    b = obs(FLOOR, concept="Assets", accn=ACCN2, value=2.0)
+    with patch.object(m4, "_authorize_mapping_evidence", counting):
+        snap = resolve_cutoff_snapshot(
+            [a, b], CUT,
+            mapping_decisions={ACCN: real_decision("exact", concept="Revenues"),
+                               ACCN2: real_decision("exact", concept="Assets")})
+    assert snap.status is CutoffStatus.ELIGIBLE
+    assert len(calls) == 2
