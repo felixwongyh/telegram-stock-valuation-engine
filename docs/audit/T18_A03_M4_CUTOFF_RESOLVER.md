@@ -251,3 +251,95 @@ state documentation. No M5, no production valuation integration, no WACC/ERP/
 beta/growth/multiple change, no Reverse DCF change, no SOLVED change, no Telegram
 change, no new external data source, no historical backtest, no PR, no force, no
 reset. `main` remains unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+---
+
+# FIX1 — Bind M3 Identity to Observation + Strict Runtime Types
+
+Status: **FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW**
+
+Binding principle: an M3 ACCEPTED/EXACT decision must authorize the exact M2
+observation being evaluated; malformed runtime values must never become truthy
+eligibility/acceptance through coercion.
+
+## F1 — MappingDecision bound to the exact observation
+
+New reason codes: `CONCEPT_MAPPING_IDENTITY_MISMATCH`,
+`CONCEPT_MAPPING_IDENTITY_UNPROVABLE` (plus `M2_INVALID` from F2).
+
+`_bind_mapping_identity()` proves the M3 source identity authorizes this
+observation's provenance under an **exact, case-sensitive** rule (no fuzzy
+matching, no suffix coincidence, no broad normalisation):
+
+- `source.local_name` == the local concept name of `prov.concept`
+  (`us-gaap:Revenues` / `Revenues` → `Revenues`), using the **same** QName split
+  M3 uses (`_split_qname`).
+- `source.taxonomy` == `prov.taxonomy` **exactly** when provenance carries one;
+  a present-but-blank/non-string provenance taxonomy is unprovable.
+- the M3 `ConceptIdentity.issues()` gate must be empty (namespace↔taxonomy
+  identity consistent with the M3 contract); any issue → UNPROVABLE.
+- a missing/non-genuine source identity, a missing source local name, or a
+  missing provenance concept → UNPROVABLE.
+
+If the M2 provenance cannot prove the M3 source identity, M4 refuses; it never
+invents identity evidence. The binding is verified for **every** observation in
+snapshot mode (per-accession lookup; a shared accession does not let one mapping
+authorize a different concept). The full mapping identity and the
+`identity_bound` result are stored in `PitObservationVerdict` and the fingerprint
+payload (`mapping_identity`).
+
+Explicit non-proofs (rejected): label similarity, string-suffix coincidence,
+case-folding, stripping beyond QName parsing, taxonomy inference.
+
+## F2 — Strict M2/M3 runtime types (no truthiness)
+
+- `_strict_m2_verdict()`: requires the genuine `EligibilityResult` **exact** type
+  (no subclass), `eligible` an actual `bool` (`type(x) is bool`), `codes()` a
+  tuple/list of valid `FilingFactReasonCode` values, and refuses on any exception.
+  `bool()`/`str()` are never used. Failures → `M2_INVALID`.
+- `_strict_m3_status()`: requires the genuine `MappingDecision` **exact** type,
+  a genuine `MappingStatus` enum (`type(x) is MappingStatus`, not a bare string),
+  and never trusts an overridable `accepted` property. Acceptance is decided from
+  the enum value only.
+- Snapshot mapping dicts and their per-accession values get the same strictness
+  (each is read through `_strict_m3_status`).
+
+## FIX1 tests
+
+- Group I in `test_t18_a03_m4_cutoff_integrity.py` (24 tests): Revenues mapping
+  cannot authorize Liabilities; ACCEPTED wrong-taxonomy refused; matching
+  taxonomy binds; missing/malformed/contradictory source identity refused; shared
+  accession with different concepts cannot reuse one mapping; identity present in
+  evidence+fingerprint; `eligible` = "false"/1/0/None/[]/object refused; subclass
+  refused; malformed codes() refused; bare-string status refused; overridden
+  `accepted` refused; valid EXACT/ACCEPTED still pass; order independence.
+- `test_t18_a03_m4_cutoff_mutations.py` mutants 9–12 (patch-based): identity
+  binding, strict bool, taxonomy binding, malformed M2 codes.
+
+## FIX1 results
+
+- M4 suites: **121 passed** (109 integrity + 12 mutation).
+- M2+M3 regression: **508 passed**.
+- Full suite (`tests/`): **3637 passed, 7 skipped** (was 3609; +28 FIX1).
+- Pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+  setup error remains (not counted as a pass).
+
+## FIX1 real source-level mutation (production module, restored byte-identically)
+
+| # | mutant | killed by |
+|---|---|---|
+| F1 | remove M3 source-identity binding (always bound) | 8 tests fail |
+| F2 | replace strict bool with truthiness (`bool(x) is not None`) | 8 tests fail |
+| F1 | bypass taxonomy identity binding | 2 tests fail |
+| F2 | allow malformed M2 reason-code output | 2 tests fail |
+
+All four killed. Module restored byte-identically (sha256
+`c0004aaee49aef9fa325166e196e4480799f8cc209c1ceb3e355ecee0d4008ff`).
+
+## FIX1 scope
+
+Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
+agent-state documentation. No M1/M2/M3 contract change. No production valuation
+import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. `main`
+unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
+merge.

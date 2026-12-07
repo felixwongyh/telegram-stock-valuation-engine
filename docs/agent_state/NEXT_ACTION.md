@@ -269,3 +269,19 @@ tests `5e0a99b`, plus this docs commit; actual tip = `git ls-remote`). No PR,
 **NEXT ACTION:** independent review of T18-A03-M4
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md`, `data/pit_cutoff_resolver.py`,
 `tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 until M4 review passes.
+
+---
+
+## Update — Session 22 (T18-A03-M4-FIX1 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX1 — M3 identity binding + strict runtime types.
+**FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- F1 binds `MappingDecision` source identity to the observation; F2 removes
+  truthiness coercion for M2/M3. 121 M4 tests pass; 4/4 real source-level FIX1
+  mutants killed (module restored byte-identically, sha256 `c0004aae…`).
+
+**NEXT ACTION:** independent review of FIX1
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX1, `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
+review passes.

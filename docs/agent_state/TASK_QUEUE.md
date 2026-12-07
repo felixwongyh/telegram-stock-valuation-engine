@@ -55,6 +55,7 @@ production code may not be its own oracle.
 | T18-A03-M3-FIX6 | Complete ConceptIdentity runtime immutability (S) | DONE | 41 new adversarial (A–I) + 12 new mutation; M3 total 341; 3 source-level mutants killed (module restored byte-identical, sha256 f12f0c4c…); awaiting review |
 | T18-A03-M3-FIX7 | ConceptDefinition.taxonomy_version runtime-type integrity (T) | DONE | 59 new adversarial (A–H) + 4 new mutation; M3 total 404; 4 source-level mutants killed (module restored byte-identical, sha256 0a9fbdf8…); awaiting review |
 | T18-A03-M4 | PIT cutoff resolver (fail-closed eligibility: cutoff semantics, availability floor, conflicts, amendments, M2/M3 boundary) | DONE | 85 adversarial (A–H) + 8 mutation; 8/8 real source-level mutants killed (module restored byte-identical, sha256 4e0a2e41…); full suite 3609 passed/7 skipped; awaiting review |
+| T18-A03-M4-FIX1 | Bind M3 identity to observation + strict M2/M3 runtime types | DONE | F1 identity binding + F2 strict types; 24 group-I tests + mutants 9–12; 4/4 real source-level mutants killed (sha256 c0004aae…); M4 121 passed; awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

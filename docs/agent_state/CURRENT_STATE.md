@@ -493,3 +493,32 @@ snapshot/backtest; module imported by no production code; stdlib + M2 only.
 
 `main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
 no reset.
+
+---
+
+## Session 22 — T18-A03-M4-FIX1 (M3 identity binding + strict runtime types)
+
+Narrow remediation of M4. **No** production valuation/SOLVED change, no M1/M2/M3
+contract change, no M5.
+
+- **F1:** an M3 ACCEPTED/EXACT `MappingDecision` must authorize the exact M2
+  observation. New `_bind_mapping_identity()` proves `source.local_name` == the
+  provenance concept local name (exact, case-sensitive, same QName split as M3),
+  `source.taxonomy` == `provenance.taxonomy` when present, and the source
+  `ConceptIdentity.issues()` is empty. Missing/malformed/contradictory identity →
+  REFUSED (`CONCEPT_MAPPING_IDENTITY_MISMATCH` / `_UNPROVABLE`). Verified per
+  observation in snapshot mode; full identity + `identity_bound` in evidence and
+  fingerprint.
+- **F2:** no truthiness. `_strict_m2_verdict()` requires the exact
+  `EligibilityResult` type, an actual `bool` `eligible`, and valid
+  `codes()` values (else `M2_INVALID`); `_strict_m3_status()` requires the exact
+  `MappingDecision` type and a genuine `MappingStatus` enum (no bare string, no
+  overridable `accepted`). `bool()`/`str()` never used.
+- Tests: group I (24) + mutants 9–12 (patch). M4 total **121 passed**; M2+M3
+  **508 passed**; full suite **3637 passed, 7 skipped**.
+- Real source-level mutation: 4/4 FIX1 mutants killed; module restored
+  byte-identically (sha256 `c0004aae…`).
+- Pre-existing `scripts/test_phase1_refactoring.py::test_share_count` setup error
+  unchanged (not counted as a pass).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
