@@ -6,7 +6,7 @@ prevents becomes observable. Companion **real source-level** mutation verificati
 documented separately in ``docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md``; the two are
 not conflated.
 
-The eight guards mutated here are exactly those the review request names:
+The guards mutated here are exactly those the review request names:
 
 1. ``availability <= cutoff``  →  ``<``            (``_time_qualified``)
 2. M2 availability floor removal                     (``ff.availability_for``)
@@ -16,6 +16,14 @@ The eight guards mutated here are exactly those the review request names:
 6. malformed runtime-type rejection removal          (``_is_genuine_observation``)
 7. input-order-dependent candidate selection         (``_candidate_sort_key``)
 8. narrowed fingerprint coverage                     (``_fingerprint_payload``)
+9. M3 source-identity binding removal                (``_bind_mapping_identity``)
+10. strict-bool coercion                            (``_is_strict_bool``)
+11. taxonomy identity binding removal                (``_bind_mapping_identity``)
+12. malformed M2 reason-code acceptance              (``_is_valid_m2_code``)
+13. M3 authorization-evidence bypass                 (``_authorize_mapping_evidence``) [FIX2 F1]
+14. missing-taxonomy refusal bypass                  (``_bind_mapping_identity``)      [FIX2 F2]
+15. M2 eligible=True with codes accepted             (``_m2_consistency``)             [FIX2 F3]
+16. M2 eligible=False with empty codes accepted      (``_m2_consistency``)             [FIX2 F3]
 """
 from __future__ import annotations
 
@@ -40,14 +48,18 @@ CUT = datetime(2025, 1, 1, tzinfo=UTC)
 FLOOR = availability_for(date(2024, 2, 15))
 
 
-def prov(*, filed=date(2024, 2, 15), period_end=date(2023, 12, 31), form="10-K", accn=ACCN):
+def prov(*, filed=date(2024, 2, 15), period_end=date(2023, 12, 31), form="10-K", accn=ACCN,
+         concept="Revenues", taxonomy="us-gaap"):
     return SecProvenance(cik="0000320193", accession_number=accn, form=form,
-                         filed=filed, period_end=period_end, concept="Revenues",
-                         unit="USD", source_evidence_id="e", source_sha256=SHA)
+                         filed=filed, period_end=period_end, concept=concept,
+                         unit="USD", source_evidence_id="e", source_sha256=SHA,
+                         taxonomy=taxonomy)
 
 
-def obs(avail, *, filed=date(2024, 2, 15), value=1.0, form="10-K", accn=ACCN):
-    return FilingFactObservation(provenance=prov(filed=filed, form=form, accn=accn),
+def obs(avail, *, filed=date(2024, 2, 15), value=1.0, form="10-K", accn=ACCN,
+        concept="Revenues", taxonomy="us-gaap"):
+    return FilingFactObservation(provenance=prov(filed=filed, form=form, accn=accn,
+                                                 concept=concept, taxonomy=taxonomy),
                                  value=value, availability=avail)
 
 
@@ -194,21 +206,67 @@ def test_m8_fingerprint_coverage_guard_is_load_bearing():
 
 
 # ===========================================================================
-# T18-A03-M4-FIX1 — M3 identity binding + strict runtime types (patch-based)
+# T18-A03-M4-FIX1/FIX2 — M3 authorization evidence + strict runtime types
+# (patch-based; real source-level mutations are documented in the audit doc)
 # ===========================================================================
 from data.filing_facts import FilingFactIssue, FilingFactReasonCode  # noqa: E402
 from data.sec_concept_resolver import (  # noqa: E402
-    ConceptIdentity,
+    ConceptDefinition as _M3Def,
+    ConceptIdentity as _M3Ident,
     MappingDecision,
+    MappingEvidence as _M3Evidence,
+    MappingRule as _M3Rule,
     MappingStatus,
+    resolve_concept as _m3_resolve,
 )
 
+_USGAAP_NS = "http://fasb.org/us-gaap/2023"
 
-def _md(status="exact", *, concept="Revenues", taxonomy="us-gaap"):
-    ident = ConceptIdentity(qname=f"{taxonomy}:{concept}",
-                            namespace="http://fasb.org/us-gaap/2023", taxonomy=taxonomy,
-                            taxonomy_version="2023", source_evidence_id="e", source_sha256=SHA)
-    return MappingDecision(source=ident, status=MappingStatus(status))
+
+def codes(v):
+    return set(v.codes())
+
+
+def _m3_ident(qname="us-gaap:Revenues", *, taxonomy="us-gaap", version="2023"):
+    return _M3Ident(qname=qname, namespace=_USGAAP_NS, taxonomy=taxonomy,
+                    taxonomy_version=version, source_evidence_id="sec:cf:0000320193",
+                    source_sha256=SHA)
+
+
+def _m3_def(qname="us-gaap:Revenues", *, taxonomy="us-gaap", version="2023", **kw):
+    base = dict(qname=qname, namespace=_USGAAP_NS, taxonomy=taxonomy,
+                taxonomy_version=version, period_type="duration", balance="credit",
+                data_type="monetaryItemType", unit="USD")
+    base.update(kw)
+    return _M3Def(**base)
+
+
+def _m3_rule(qname="us-gaap:Revenues", *, target=None, rule_id="r-revenues",
+             taxonomy="us-gaap", version="2023"):
+    return _M3Rule(rule_id=rule_id, version="1.0.0", source_qname=qname,
+                   target_qname=target or qname, taxonomy=taxonomy,
+                   taxonomy_version=version)
+
+
+def _real_decision(status="exact", *, concept="Revenues"):
+    """A GENUINE M3 decision from the authoritative resolver."""
+    src_q = f"us-gaap:{concept}"
+    if status == "exact":
+        ev = _M3Evidence(source_identity=_m3_ident(src_q), source_definition=_m3_def(src_q),
+                         target_candidates=(_m3_def(src_q),), rules=(_m3_rule(src_q),))
+    elif status == "accepted":
+        tgt = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+        ev = _M3Evidence(source_identity=_m3_ident(src_q), source_definition=_m3_def(src_q),
+                         target_candidates=(_m3_def(tgt),),
+                         rules=(_m3_rule(src_q, target=tgt),))
+    elif status == "refused":
+        ev = _M3Evidence(source_identity=_m3_ident(src_q),
+                         source_definition=_m3_def(src_q, unit="USD"),
+                         target_candidates=(_m3_def(src_q, unit="EUR"),),
+                         rules=(_m3_rule(src_q),))
+    else:
+        raise ValueError(status)
+    return _m3_resolve(ev)
 
 
 def _m2(eligible, codes=()):
@@ -219,17 +277,15 @@ def _m2(eligible, codes=()):
 # --- 9. M3 source-identity binding must be enforced -----------------------
 def test_m9_identity_binding_guard_is_load_bearing():
     # A Revenues mapping must not authorize a Liabilities observation.
-    wrong = obs(FLOOR, value=1.0, accn=ACCN)
-    wrong = FilingFactObservation(provenance=SecProvenance(
-        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
-        period_end=date(2023, 12, 31), concept="Liabilities", unit="USD",
-        source_evidence_id="e", source_sha256=SHA), value=1.0, availability=FLOOR)
+    wrong = obs(FLOOR, value=1.0, accn=ACCN, concept="Liabilities", taxonomy="us-gaap")
     assert resolve_cutoff_eligibility(
-        wrong, CUT, mapping_decision=_md("exact", concept="Revenues")).status is CutoffStatus.REFUSED
+        wrong, CUT, mapping_decision=_real_decision("exact", concept="Revenues")
+    ).status is CutoffStatus.REFUSED
     # MUTATE: remove the identity binding -> the wrong-concept mapping authorizes.
     with patch.object(m4, "_bind_mapping_identity",
                       lambda md, prov, ev: (True, m4.PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, "", {**ev, "identity_bound": True})):
-        v = resolve_cutoff_eligibility(wrong, CUT, mapping_decision=_md("exact", concept="Revenues"))
+        v = resolve_cutoff_eligibility(
+            wrong, CUT, mapping_decision=_real_decision("exact", concept="Revenues"))
     assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
 
 
@@ -246,41 +302,93 @@ def test_m10_strict_bool_guard_is_load_bearing():
 
 # --- 11. taxonomy identity binding must be enforced -----------------------
 def test_m11_taxonomy_binding_guard_is_load_bearing():
-    o = FilingFactObservation(provenance=SecProvenance(
-        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
-        period_end=date(2023, 12, 31), concept="Revenues", unit="USD",
-        source_evidence_id="e", source_sha256=SHA, taxonomy="dei"),
-        value=1.0, availability=FLOOR)
+    o = obs(FLOOR, value=1.0, accn=ACCN, concept="Revenues", taxonomy="dei")
+    # A genuine us-gaap decision must not authorize a dei provenance.
     assert resolve_cutoff_eligibility(
-        o, CUT, mapping_decision=_md("accepted", taxonomy="us-gaap")).status is CutoffStatus.REFUSED
-    # MUTATE: bypass taxonomy binding (blank provenance taxonomy in the binding
-    # view) -> the mismatched taxonomy no longer refuses.
+        o, CUT, mapping_decision=_real_decision("exact")).status is CutoffStatus.REFUSED
+    # MUTATE: bypass taxonomy binding (infer the provenance taxonomy from the
+    # mapping's source taxonomy) -> the mismatched taxonomy no longer refuses.
     real = m4._bind_mapping_identity
 
     def no_tax(md, prov, ev):
         class _P:
             concept = prov.concept
-            taxonomy = None
+            taxonomy = ev.get("source_taxonomy")  # assume the mapping's taxonomy
         return real(md, _P(), ev)
 
     with patch.object(m4, "_bind_mapping_identity", no_tax):
-        v = resolve_cutoff_eligibility(o, CUT, mapping_decision=_md("accepted", taxonomy="us-gaap"))
+        v = resolve_cutoff_eligibility(o, CUT, mapping_decision=_real_decision("exact"))
     assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
 
 
 # --- 12. malformed M2 reason-code output must be refused ------------------
 def test_m12_malformed_m2_codes_guard_is_load_bearing():
-    # A genuine EligibilityResult (exact type) whose codes() returns a value that
-    # is not a member of FilingFactReasonCode must be refused. The issue carries a
-    # code object whose .value is not a real reason-code string (so codes() yields
-    # "NOT_A_REAL_CODE" without raising).
+    # A genuine EligibilityResult (exact type) whose codes() yields a non-member
+    # code string must be refused.
     fake_code = type("FakeCode", (), {"value": "NOT_A_REAL_CODE"})()
-    bad = ff.EligibilityResult(
-        eligible=True,
-        issues=(FilingFactIssue(fake_code),),
-        availability=FLOOR)
+    bad = ff.EligibilityResult(eligible=True, issues=(FilingFactIssue(fake_code),),
+                               availability=FLOOR)
     assert resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad).status is CutoffStatus.REFUSED
-    # MUTATE: neutralise the code-value validation -> the malformed code passes.
+    # MUTATE: neutralise the code-value validation. The invalid code now passes the
+    # per-code check, but the F3 consistency guard still refuses (an eligible
+    # result may not carry any code) -> still REFUSED as M2_INVALID, never ELIGIBLE.
     with patch.object(m4, "_is_valid_m2_code", lambda x: True):
         v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad)
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_INVALID" in codes(v)  # defect observable: malformed code not accepted
+
+
+# --- 13. F1: complete M3 authorization-evidence validation is load-bearing -
+def test_m13_m3_authorization_evidence_guard_is_load_bearing():
+    # A hand-built decision claiming EXACT with no evidence must be refused.
+    manual = MappingDecision(source=_m3_ident(), status=MappingStatus.EXACT,
+                             target_qname="us-gaap:Revenues")
+    assert resolve_cutoff_eligibility(
+        obs(FLOOR), CUT, mapping_decision=manual).status is CutoffStatus.REFUSED
+    # MUTATE: bypass the authorization-evidence gate -> the bare status authorizes.
+    with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
     assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 14. F2: missing-taxonomy refusal is load-bearing ---------------------
+def test_m14_missing_taxonomy_refusal_guard_is_load_bearing():
+    # Provenance with no taxonomy must not bind on a bare local name.
+    o = obs(FLOOR, concept="Revenues", taxonomy=None)
+    assert resolve_cutoff_eligibility(
+        o, CUT, mapping_decision=_real_decision("exact")).status is CutoffStatus.REFUSED
+    # MUTATE: treat a missing provenance taxonomy as a match -> binds incorrectly.
+    real = m4._bind_mapping_identity
+
+    def lax(md, prov, ev):
+        class _P:
+            concept = prov.concept
+            taxonomy = ev.get("source_taxonomy")  # infer taxonomy from the mapping
+        return real(md, _P(), ev)
+
+    with patch.object(m4, "_bind_mapping_identity", lax):
+        v = resolve_cutoff_eligibility(o, CUT, mapping_decision=_real_decision("exact"))
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 15. F3: eligible=True with non-empty codes must be refused -----------
+def test_m15_eligible_true_with_codes_guard_is_load_bearing():
+    bad = _m2(True, ["FUTURE_INFORMATION"])
+    assert resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad).status is CutoffStatus.REFUSED
+    # MUTATE: drop the consistency check -> eligible=True wins despite codes.
+    with patch.object(m4, "_m2_consistency", lambda e, c: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad)
+    assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# --- 16. F3: eligible=False with empty codes must be refused --------------
+def test_m16_eligible_false_empty_codes_guard_is_load_bearing():
+    bad = _m2(False, [])
+    assert resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad).status is CutoffStatus.REFUSED
+    # MUTATE: drop the consistency check -> an ineligible result with no code is
+    # accepted as a valid (refusing) verdict rather than flagged M2_INVALID.
+    with patch.object(m4, "_m2_consistency", lambda e, c: (True, "")):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=bad)
+    # Without the consistency guard the verdict is trusted: M2_REFUSED (not M2_INVALID).
+    assert "M2_INVALID" not in codes(v)
+    assert "M2_REFUSED" in codes(v)

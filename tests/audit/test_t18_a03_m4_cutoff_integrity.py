@@ -41,22 +41,99 @@ CUT = datetime(2025, 1, 1, tzinfo=UTC)
 
 
 def prov(*, filed=date(2024, 2, 15), period_end=date(2023, 12, 31), form="10-K",
-         accn=ACCN, concept="Revenues", unit="USD"):
+         accn=ACCN, concept="Revenues", unit="USD", taxonomy="us-gaap"):
     return SecProvenance(cik="0000320193", accession_number=accn, form=form,
                          filed=filed, period_end=period_end, concept=concept,
-                         unit=unit, source_evidence_id="e", source_sha256=SHA)
+                         unit=unit, source_evidence_id="e", source_sha256=SHA,
+                         taxonomy=taxonomy)
 
 
 def obs(avail, *, filed=date(2024, 2, 15), period_end=date(2023, 12, 31),
         value=1.0, form="10-K", accn=ACCN, concept="Revenues", unit="USD",
+        taxonomy="us-gaap",
         policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY):
     return FilingFactObservation(provenance=prov(filed=filed, period_end=period_end,
                                                  form=form, accn=accn, concept=concept,
-                                                 unit=unit),
+                                                 unit=unit, taxonomy=taxonomy),
                                  value=value, availability=avail, availability_policy=policy)
 
 
 FLOOR = availability_for(date(2024, 2, 15))
+
+
+# ---------------------------------------------------------------------------
+# Real M3 decisions — produced by the authoritative resolver, never status-only.
+# ---------------------------------------------------------------------------
+from data.sec_concept_resolver import (  # noqa: E402
+    ConceptDefinition as _M3Def,
+    ConceptIdentity as _M3Ident,
+    MappingEvidence as _M3Evidence,
+    MappingRule as _M3Rule,
+    MappingStatus as _M3Status,
+    resolve_concept as _m3_resolve,
+)
+
+USGAAP_NS = "http://fasb.org/us-gaap/2023"
+
+
+def _m3_ident(qname="us-gaap:Revenues", *, namespace=USGAAP_NS, taxonomy="us-gaap",
+              version="2023", **kw):
+    return _M3Ident(qname=qname, namespace=namespace, taxonomy=taxonomy,
+                    taxonomy_version=version, source_evidence_id="sec:cf:0000320193",
+                    source_sha256=SHA, **kw)
+
+
+def _m3_def(qname="us-gaap:Revenues", *, namespace=USGAAP_NS, taxonomy="us-gaap",
+            version="2023", **kw):
+    base = dict(qname=qname, namespace=namespace, taxonomy=taxonomy,
+                taxonomy_version=version, period_type="duration", balance="credit",
+                data_type="monetaryItemType", unit="USD")
+    base.update(kw)
+    return _M3Def(**base)
+
+
+def _m3_rule(qname="us-gaap:Revenues", *, target=None, rule_id="r-revenues",
+             taxonomy="us-gaap", version="2023", **kw):
+    return _M3Rule(rule_id=rule_id, version="1.0.0", source_qname=qname,
+                   target_qname=target or qname, taxonomy=taxonomy,
+                   taxonomy_version=version, **kw)
+
+
+def _m3_decide(ident, src_def, candidates, rules):
+    return _m3_resolve(_M3Evidence(source_identity=ident, source_definition=src_def,
+                                   target_candidates=tuple(candidates),
+                                   rules=tuple(rules)))
+
+
+def real_decision(status="exact", *, concept="Revenues"):
+    """Return a GENUINE M3 decision produced by ``resolve_concept``.
+
+    ``status`` selects the case:
+    * ``exact``   — same QName, all structural attributes agree.
+    * ``accepted``— different standard QName licensed by a rule.
+    * ``ambiguous``— two rules license two distinct targets.
+    * ``refused`` — unit mismatch.
+
+    The source concept is ``us-gaap:<concept>`` with taxonomy ``us-gaap``; an
+    observation built with ``concept=<concept>, taxonomy="us-gaap"`` binds to it.
+    """
+    src_q = f"us-gaap:{concept}"
+    if status == "exact":
+        return _m3_decide(_m3_ident(src_q), _m3_def(src_q), [_m3_def(src_q)], [_m3_rule(src_q)])
+    if status == "accepted":
+        tgt = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+        return _m3_decide(_m3_ident(src_q), _m3_def(src_q), [_m3_def(tgt)],
+                          [_m3_rule(src_q, target=tgt)])
+    if status == "ambiguous":
+        t1 = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+        t2 = "us-gaap:Revenues"
+        return _m3_decide(_m3_ident(src_q), _m3_def(src_q), [_m3_def(t1), _m3_def(t2)],
+                          [_m3_rule(src_q, target=t1, rule_id="r1"),
+                           _m3_rule(src_q, target=t2, rule_id="r2")])
+    if status == "refused":
+        return _m3_decide(_m3_ident(src_q), _m3_def(src_q, unit="USD"),
+                          [_m3_def(src_q, unit="EUR")], [_m3_rule(src_q)])
+    raise ValueError(f"unknown status {status!r}")
 
 
 def codes(v):
@@ -561,6 +638,11 @@ def test_h_m2_refused_missing_refused():
 
 def _mapping(status, *, concept="Revenues", taxonomy="us-gaap",
              namespace="http://fasb.org/us-gaap/2023", version="2023"):
+    """Deprecated status-only helper — retained ONLY for malformed negative tests.
+
+    A status-only ``MappingDecision`` is not authorized by FIX2; callers must use
+    :func:`real_decision` for genuine acceptance.
+    """
     from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
     ident = ConceptIdentity(qname=f"{taxonomy}:{concept}", namespace=namespace,
                             taxonomy=taxonomy, taxonomy_version=version,
@@ -569,24 +651,24 @@ def _mapping(status, *, concept="Revenues", taxonomy="us-gaap",
 
 
 def test_h_m3_exact_passes():
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_mapping("EXACT"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("exact"))
     assert v.status is CutoffStatus.ELIGIBLE
     assert v.concept_mapping_status == "exact"
 
 
 def test_h_m3_accepted_passes():
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_mapping("ACCEPTED"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("accepted"))
     assert v.status is CutoffStatus.ELIGIBLE
 
 
 def test_h_m3_ambiguous_refused():
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_mapping("AMBIGUOUS"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("ambiguous"))
     assert v.status is CutoffStatus.REFUSED
     assert "CONCEPT_MAPPING_NOT_ACCEPTED" in codes(v)
 
 
 def test_h_m3_refused_refused():
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_mapping("REFUSED"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("refused"))
     assert v.status is CutoffStatus.REFUSED
     assert "CONCEPT_MAPPING_NOT_ACCEPTED" in codes(v)
 
@@ -599,35 +681,19 @@ def test_h_mapping_required_but_missing_refused():
 
 def test_h_unauthorized_mapping_never_eligible():
     # An AMBIGUOUS mapping can never yield ELIGIBLE even with valid timing.
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_mapping("AMBIGUOUS"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("ambiguous"))
     assert v.status is not CutoffStatus.ELIGIBLE
+
+
 
 
 # ===========================================================================
 # I. T18-A03-M4-FIX1 — M3 identity binding + strict M2/M3 runtime types
+#    (fixtures updated in FIX2: valid decisions come from the real M3 resolver)
 # ===========================================================================
-from data.sec_concept_resolver import (  # noqa: E402
-    ConceptIdentity,
-    MappingDecision,
-    MappingStatus,
-)
-
-
-def _md(status="exact", *, concept="Revenues", taxonomy="us-gaap",
-        namespace="http://fasb.org/us-gaap/2023", version="2023",
-        evidence=True, qname=None):
-    ident = ConceptIdentity(
-        qname=qname if qname is not None else f"{taxonomy}:{concept}",
-        namespace=namespace, taxonomy=taxonomy, taxonomy_version=version,
-        source_evidence_id="e" if evidence else None,
-        source_sha256=SHA if evidence else None)
-    return MappingDecision(source=ident, status=MappingStatus(status))
-
-
-# --- F1: an accepted mapping must authorize THIS observation ---------------
 def test_i_exact_revenues_mapping_cannot_authorize_liabilities():
     v = resolve_cutoff_eligibility(obs(FLOOR, concept="Liabilities"), CUT,
-                                   mapping_decision=_md("exact", concept="Revenues"))
+                                   mapping_decision=real_decision("exact", concept="Revenues"))
     assert v.status is CutoffStatus.REFUSED
     assert "CONCEPT_MAPPING_IDENTITY_MISMATCH" in codes(v)
     assert v.mapping_identity_bound is False
@@ -635,50 +701,23 @@ def test_i_exact_revenues_mapping_cannot_authorize_liabilities():
 
 def test_i_accepted_mapping_wrong_taxonomy_refused():
     # provenance carries taxonomy=dei; an ACCEPTED us-gaap mapping must not authorize it.
-    o = obs(FLOOR, concept="Revenues")
-    o = FilingFactObservation(provenance=SecProvenance(
-        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
-        period_end=date(2023, 12, 31), concept="Revenues", unit="USD",
-        source_evidence_id="e", source_sha256=SHA, taxonomy="dei"),
-        value=1.0, availability=FLOOR)
-    v = resolve_cutoff_eligibility(o, CUT,
-                                   mapping_decision=_md("accepted", taxonomy="us-gaap"))
+    o = obs(FLOOR, concept="Revenues", taxonomy="dei")
+    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=real_decision("accepted"))
     assert v.status is CutoffStatus.REFUSED
     assert "CONCEPT_MAPPING_IDENTITY_MISMATCH" in codes(v)
 
 
 def test_i_matching_taxonomy_binds():
-    o = FilingFactObservation(provenance=SecProvenance(
-        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
-        period_end=date(2023, 12, 31), concept="Revenues", unit="USD",
-        source_evidence_id="e", source_sha256=SHA, taxonomy="us-gaap"),
-        value=1.0, availability=FLOOR)
-    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=_md("exact", taxonomy="us-gaap"))
+    o = obs(FLOOR, concept="Revenues", taxonomy="us-gaap")
+    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=real_decision("exact"))
     assert v.status is CutoffStatus.ELIGIBLE
     assert v.mapping_identity_bound is True
 
 
-def test_i_mapping_missing_source_identity_refused():
-    # source identity lacks provenance evidence -> its own issues() is non-empty.
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
-                                   mapping_decision=_md("exact", evidence=False))
-    assert v.status is CutoffStatus.REFUSED
-    assert "CONCEPT_MAPPING_IDENTITY_UNPROVABLE" in codes(v)
-
-
-def test_i_malformed_source_qname_refused():
-    # qname that does not bind to the namespace -> ConceptIdentity.issues() non-empty.
-    v = resolve_cutoff_eligibility(
-        obs(FLOOR), CUT,
-        mapping_decision=_md("exact", qname="{http://evil.example/2023}Revenues"))
-    assert v.status is CutoffStatus.REFUSED
-    assert "CONCEPT_MAPPING_IDENTITY_UNPROVABLE" in codes(v)
-
-
-def test_i_contradictory_qname_taxonomy_refused():
+def test_i_contradictory_concept_refused():
     # qname local name disagrees with provenance concept -> mismatch.
     v = resolve_cutoff_eligibility(obs(FLOOR, concept="Assets"), CUT,
-                                   mapping_decision=_md("exact", concept="Revenues"))
+                                   mapping_decision=real_decision("exact", concept="Revenues"))
     assert v.status is CutoffStatus.REFUSED
     assert "CONCEPT_MAPPING_IDENTITY_MISMATCH" in codes(v)
 
@@ -687,13 +726,10 @@ def test_i_shared_accession_different_concepts_cannot_reuse_one_mapping():
     # Two observations share an accession but have different concepts; one mapping
     # (Revenues) must authorize only the Revenues observation.
     o_rev = obs(FLOOR, concept="Revenues", accn=ACCN)
-    o_lia = FilingFactObservation(provenance=SecProvenance(
-        cik="0000320193", accession_number=ACCN, form="10-K", filed=date(2024, 2, 15),
-        period_end=date(2023, 12, 31), concept="Liabilities", unit="USD",
-        source_evidence_id="e", source_sha256=SHA), value=2.0, availability=FLOOR)
+    o_lia = obs(FLOOR, concept="Liabilities", accn=ACCN, value=2.0)
     snap = resolve_cutoff_snapshot(
-        [o_rev, o_lia], CUT, mapping_decisions={ACCN: _md("exact", concept="Revenues")})
-    # The Revenues decision binds; the Liabilities decision is refused.
+        [o_rev, o_lia], CUT,
+        mapping_decisions={ACCN: real_decision("exact", concept="Revenues")})
     statuses = {(d.concept, d.status.value) for d in snap.decisions}
     assert ("Revenues", "eligible") in statuses
     assert ("Liabilities", "refused") in statuses
@@ -701,18 +737,18 @@ def test_i_shared_accession_different_concepts_cannot_reuse_one_mapping():
 
 
 def test_i_mapping_identity_in_audit_evidence_and_fingerprint():
-    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=_md("exact"))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=real_decision("exact"))
     d = v.as_dict()
     assert d["mapping_identity"]["source_qname"] == "us-gaap:Revenues"
     assert d["mapping_identity"]["source_local_name"] == "Revenues"
     assert d["mapping_identity"]["identity_bound"] is True
-    # A different mapping identity changes the fingerprint.
-    v2 = resolve_cutoff_eligibility(obs(FLOOR), CUT,
-                                    mapping_decision=_md("exact", version="2024"))
+    # A different mapping identity (different concept) changes the fingerprint.
+    v2 = resolve_cutoff_eligibility(obs(FLOOR, concept="Assets"), CUT,
+                                    mapping_decision=real_decision("exact", concept="Revenues"))
     assert v.fingerprint() != v2.fingerprint()
 
 
-# --- F2: strict M2 runtime types (no truthiness coercion) ------------------
+# --- strict M2 runtime types (no truthiness coercion) ----------------------
 def _m2_obj(eligible, *, codes=(), cls=None):
     issues = tuple(FilingFactIssue(FilingFactReasonCode(c)) for c in codes)
     obj = (cls or EligibilityResult)(eligible=eligible, issues=issues, availability=FLOOR)
@@ -739,8 +775,6 @@ def test_i_m2_actual_bool_false_refused():
 
 
 def test_i_m2_eligibility_subclass_refused():
-    # A subclass could override `eligible`/`codes`; the exact-type check refuses
-    # any subclass even when it reports eligible=True.
     class EvilEligibility(EligibilityResult):
         pass
 
@@ -757,7 +791,6 @@ def test_i_m2_malformed_codes_output_refused():
 
     obj = BadCodes(eligible=True, issues=(), availability=FLOOR)
     v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=obj)
-    # subclass is itself refused first (defence in depth)
     assert v.status is CutoffStatus.REFUSED
 
 
@@ -771,12 +804,10 @@ def test_i_m2_codes_non_sequence_refused():
     assert v.status is CutoffStatus.REFUSED
 
 
-# --- F2: strict M3 status/accepted semantics ------------------------------
+# --- strict M3 status/accepted semantics ----------------------------------
 def test_i_m3_status_as_bare_string_refused():
-    # A MappingDecision whose status is a bare "exact" string (not the enum) must
-    # not authorize — a hostile value must never become truthy acceptance.
     from dataclasses import replace
-    md = _md("exact")
+    md = real_decision("exact")
     evil = replace(md, status="exact")  # frozen dataclass: bypasses enum typing
     v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=evil)
     assert v.status is CutoffStatus.REFUSED
@@ -784,13 +815,13 @@ def test_i_m3_status_as_bare_string_refused():
 
 
 def test_i_m3_accepted_property_override_cannot_authorize():
-    # Subclass overriding `accepted`/status cannot turn a refused mapping accepted.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus
     class EvilDecision(MappingDecision):
         @property
         def accepted(self):
             return True
 
-    base = _md("refused")
+    base = real_decision("refused")
     evil = EvilDecision(source=base.source, status=MappingStatus.REFUSED)
     v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=evil)
     assert v.status is CutoffStatus.REFUSED
@@ -799,17 +830,284 @@ def test_i_m3_accepted_property_override_cannot_authorize():
 
 def test_i_m3_valid_exact_and_accepted_still_pass():
     assert resolve_cutoff_eligibility(obs(FLOOR), CUT,
-                                      mapping_decision=_md("exact")).status is CutoffStatus.ELIGIBLE
+                                      mapping_decision=real_decision("exact")).status is CutoffStatus.ELIGIBLE
     assert resolve_cutoff_eligibility(obs(FLOOR), CUT,
-                                      mapping_decision=_md("accepted")).status is CutoffStatus.ELIGIBLE
+                                      mapping_decision=real_decision("accepted")).status is CutoffStatus.ELIGIBLE
 
 
-# --- determinism / order independence with mappings -----------------------
 def test_i_order_independent_with_mappings():
     a = obs(FLOOR, concept="Revenues", accn=ACCN)
     b = obs(FLOOR, concept="Revenues", accn=ACCN2)
-    md = {ACCN: _md("exact"), ACCN2: _md("exact")}
+    md = {ACCN: real_decision("exact"), ACCN2: real_decision("exact")}
     s1 = resolve_cutoff_snapshot([a, b], CUT, mapping_decisions=md)
     s2 = resolve_cutoff_snapshot([b, a], CUT, mapping_decisions=md)
     assert s1.fingerprint() == s2.fingerprint()
     assert s1.status is s2.status
+
+
+# ===========================================================================
+# J. T18-A03-M4-FIX2 (F1) — validate complete M3 authorization evidence
+# ===========================================================================
+def test_j_manual_status_only_exact_refused():
+    # A hand-built decision that merely *claims* EXACT is not authorized.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus
+    manual = MappingDecision(source=_m3_ident(), status=MappingStatus.EXACT,
+                             target_qname="us-gaap:Revenues")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_j_forged_status_over_bad_evidence_refused():
+    # Build a genuine REFUSED decision (unit mismatch) then forge its status to
+    # EXACT; the stored evidence must still re-resolve to a refusal.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus
+    bad = real_decision("refused")
+    forged = MappingDecision(
+        source=bad.source, status=MappingStatus.EXACT, target_qname="us-gaap:Revenues",
+        source_definition=bad.source_definition, target_definition=bad.target_definition,
+        rule=bad.rule, field_status=bad.field_status)
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=forged)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_j_missing_target_definition_refused():
+    from data.sec_concept_resolver import MappingDecision, MappingStatus
+    real = real_decision("exact")
+    stripped = MappingDecision(source=real.source, status=MappingStatus.EXACT,
+                               target_qname=real.target_qname,
+                               source_definition=real.source_definition,
+                               target_definition=None, rule=real.rule,
+                               field_status=real.field_status)
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=stripped)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_j_missing_rule_refused():
+    from data.sec_concept_resolver import MappingDecision, MappingStatus
+    real = real_decision("exact")
+    stripped = MappingDecision(source=real.source, status=MappingStatus.EXACT,
+                               target_qname=real.target_qname,
+                               source_definition=real.source_definition,
+                               target_definition=real.target_definition, rule=None,
+                               field_status=real.field_status)
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=stripped)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_j_status_downgrade_mismatch_refused():
+    # A genuine EXACT decision relabelled ACCEPTED is inconsistent evidence.
+    from dataclasses import replace
+    from data.sec_concept_resolver import MappingStatus
+    real = real_decision("exact")
+    relabelled = replace(real, status=MappingStatus.ACCEPTED)
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=relabelled)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+
+
+def test_j_genuine_exact_and_accepted_authorized():
+    for status in ("exact", "accepted"):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision(status))
+        assert v.status is CutoffStatus.ELIGIBLE, status
+        assert v.mapping_identity_bound is True
+
+
+def test_j_extension_decision_authorized():
+    # A genuine extension->standard ACCEPTED decision re-resolves and binds.
+    from data.sec_concept_resolver import (
+        ConceptDefinition, ConceptIdentity, MappingEvidence, MappingRule, resolve_concept)
+    acme = "http://acme.example/2023"
+    ei = ConceptIdentity(qname="acme:TotalRevenue", namespace=acme, taxonomy="acme",
+                         taxonomy_version=None, is_extension=True,
+                         prefix_bindings={"acme": acme},
+                         source_evidence_id="sec:cf:0000320193", source_sha256=SHA)
+    edef = ConceptDefinition(qname="acme:TotalRevenue", namespace=acme, taxonomy="acme",
+                             taxonomy_version=None, period_type="duration",
+                             balance="credit", data_type="monetaryItemType", unit="USD")
+    tdef = _m3_def("us-gaap:Revenues")
+    er = MappingRule(rule_id="ext-1", version="1.0.0", source_qname="acme:TotalRevenue",
+                     target_qname="us-gaap:Revenues", taxonomy="acme", taxonomy_version=None,
+                     target_taxonomy_version="2023", source_namespace=acme,
+                     source_version_independent=True,
+                     rationale="issuer maps TotalRevenue to us-gaap:Revenues per 10-K note")
+    d = resolve_concept(MappingEvidence(source_identity=ei, source_definition=edef,
+                                        target_candidates=(tdef,), rules=(er,)))
+    assert d.status.value == "accepted"
+    o = obs(FLOOR, concept="acme:TotalRevenue", taxonomy="acme")
+    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=d)
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert v.mapping_identity_bound is True
+
+
+def test_j_ambiguous_and_refused_never_authorize():
+    for status in ("ambiguous", "refused"):
+        v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                       mapping_decision=real_decision(status))
+        assert v.status is CutoffStatus.REFUSED
+
+
+# ===========================================================================
+# K. T18-A03-M4-FIX2 (F2) — refuse unprovable taxonomy/namespace identity
+# ===========================================================================
+def test_k_missing_taxonomy_bare_local_name_refused():
+    # Provenance has no taxonomy; a bare local name must not prove the source.
+    v = resolve_cutoff_eligibility(obs(FLOOR, concept="Revenues", taxonomy=None), CUT,
+                                   mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_IDENTITY_UNPROVABLE" in codes(v)
+
+
+def test_k_missing_taxonomy_conflicting_source_taxonomy_refused():
+    # No provenance taxonomy: still unprovable regardless of the mapping taxonomy.
+    v = resolve_cutoff_eligibility(obs(FLOOR, concept="Revenues", taxonomy=None), CUT,
+                                   mapping_decision=real_decision("exact", concept="Revenues"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_IDENTITY_UNPROVABLE" in codes(v)
+
+
+def test_k_prefix_qname_without_namespace_binding_refused():
+    # Extension source with a prefix QName and NO prefix_bindings cannot prove its
+    # namespace; the identity itself is invalid, so authorization is refused.
+    from data.sec_concept_resolver import (
+        ConceptDefinition, ConceptIdentity, MappingEvidence, MappingRule, resolve_concept)
+    acme = "http://acme.example/2023"
+    ei = ConceptIdentity(qname="acme:TotalRevenue", namespace=acme, taxonomy="acme",
+                         taxonomy_version=None, is_extension=True,
+                         source_evidence_id="sec:cf:0000320193", source_sha256=SHA)
+    assert ei.issues()  # the identity is unprovable on its own
+    edef = ConceptDefinition(qname="acme:TotalRevenue", namespace=acme, taxonomy="acme",
+                             taxonomy_version=None, period_type="duration",
+                             balance="credit", data_type="monetaryItemType", unit="USD")
+    er = MappingRule(rule_id="ext-1", version="1.0.0", source_qname="acme:TotalRevenue",
+                     target_qname="us-gaap:Revenues", taxonomy="acme", taxonomy_version=None,
+                     target_taxonomy_version="2023", source_namespace=acme,
+                     source_version_independent=True, rationale="note")
+    d = resolve_concept(MappingEvidence(source_identity=ei, source_definition=edef,
+                                        target_candidates=(_m3_def(),), rules=(er,)))
+    assert d.status.value == "refused"
+    v = resolve_cutoff_eligibility(obs(FLOOR, concept="acme:TotalRevenue", taxonomy="acme"),
+                                   CUT, mapping_decision=d)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_NOT_ACCEPTED" in codes(v)
+
+
+def test_k_expanded_qname_conflicting_namespace_refused():
+    # A source identity whose expanded QName embeds a namespace different from its
+    # declared namespace is invalid -> cannot authorize anything.
+    from data.sec_concept_resolver import ConceptIdentity, MappingDecision, MappingStatus
+    evil = ConceptIdentity(
+        qname="{http://evil.example/2023}Revenues", namespace=USGAAP_NS,
+        taxonomy="us-gaap", taxonomy_version="2023",
+        source_evidence_id="sec:cf:0000320193", source_sha256=SHA)
+    assert evil.issues()  # QNAME_NAMESPACE_MISMATCH
+    manual = MappingDecision(source=evil, status=MappingStatus.EXACT,
+                             target_qname="us-gaap:Revenues")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
+    assert v.status is CutoffStatus.REFUSED
+    # A conflicting expanded QName is refused; the (incomplete) manual decision is
+    # caught by the authorization gate before the identity gate, both fail-closed.
+    assert codes(v) & {"CONCEPT_MAPPING_UNAUTHORIZED", "CONCEPT_MAPPING_IDENTITY_UNPROVABLE"}
+
+
+def test_k_matching_fully_proven_taxonomy_binds():
+    o = obs(FLOOR, concept="Revenues", taxonomy="us-gaap")
+    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert v.mapping_identity_bound is True
+
+
+def test_k_conflicting_taxonomy_mismatch():
+    o = obs(FLOOR, concept="Revenues", taxonomy="dei")
+    v = resolve_cutoff_eligibility(o, CUT, mapping_decision=real_decision("exact"))
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_IDENTITY_MISMATCH" in codes(v)
+
+
+# ===========================================================================
+# L. T18-A03-M4-FIX2 (F3) — enforce M2 eligibility/code consistency
+# ===========================================================================
+def test_l_eligible_true_empty_codes_valid():
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=_m2_obj(True))
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert v.m2_eligible is True
+
+
+def test_l_eligible_true_with_valid_code_is_invalid():
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                   m2_eligibility=_m2_obj(True, codes=["FUTURE_INFORMATION"]))
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_INVALID" in codes(v)
+
+
+def test_l_eligible_false_with_valid_code_refused():
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT,
+                                   m2_eligibility=_m2_obj(False, codes=["FUTURE_INFORMATION"]))
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_REFUSED" in codes(v)
+
+
+def test_l_eligible_false_empty_codes_is_invalid():
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=_m2_obj(False))
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_INVALID" in codes(v)
+
+
+def test_l_malformed_codes_is_invalid():
+    class BadCodes(EligibilityResult):
+        def codes(self):
+            return ("NOT_A_REAL_CODE",)
+    v = resolve_cutoff_eligibility(
+        obs(FLOOR), CUT,
+        m2_eligibility=BadCodes(eligible=True, issues=(), availability=FLOOR))
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_INVALID" in codes(v)
+
+
+def test_l_real_m2_check_eligibility_accepted():
+    # A genuine M2 result from the real check_eligibility function is accepted.
+    from data.filing_facts import check_eligibility
+    o = obs(FLOOR)
+    m2 = check_eligibility(o, CUT)
+    assert m2.eligible is True and m2.codes() == ()
+    v = resolve_cutoff_eligibility(o, CUT, m2_eligibility=m2)
+    assert v.status is CutoffStatus.ELIGIBLE
+
+    before = availability_for(date(2024, 2, 15)) - timedelta(days=1)
+    m2_future = check_eligibility(o, before)
+    assert m2_future.eligible is False and m2_future.codes()
+    v2 = resolve_cutoff_eligibility(o, before, m2_eligibility=m2_future)
+    assert v2.status is CutoffStatus.REFUSED
+    assert "M2_REFUSED" in codes(v2)
+
+
+# ===========================================================================
+# M. T18-A03-M4-FIX2 — snapshot multi-observation independent authorization
+# ===========================================================================
+def test_m_snapshot_shared_accession_distinct_concepts_and_taxonomies():
+    # Two observations share an accession but have distinct concepts; each must be
+    # authorized by its OWN source identity and complete mapping evidence.
+    o_rev = obs(FLOOR, concept="Revenues", accn=ACCN, taxonomy="us-gaap")
+    o_assets = obs(FLOOR, concept="Assets", accn=ACCN, taxonomy="us-gaap", value=2.0)
+    snap = resolve_cutoff_snapshot(
+        [o_rev, o_assets], CUT,
+        mapping_decisions={ACCN: real_decision("exact", concept="Revenues")})
+    by_concept = {d.concept: d.status.value for d in snap.decisions}
+    assert by_concept["Revenues"] == "eligible"
+    assert by_concept["Assets"] == "refused"
+    assert snap.status is CutoffStatus.REFUSED
+
+
+def test_m_snapshot_each_observation_own_decision():
+    # Distinct accessions, each with its own genuine decision -> both eligible.
+    a = obs(FLOOR, concept="Revenues", accn=ACCN)
+    b = obs(FLOOR, concept="Assets", accn=ACCN2, value=3.0)
+    snap = resolve_cutoff_snapshot(
+        [a, b], CUT,
+        mapping_decisions={ACCN: real_decision("exact", concept="Revenues"),
+                           ACCN2: real_decision("exact", concept="Assets")})
+    assert {d.concept for d in snap.decisions if d.status.value == "eligible"} == {"Revenues", "Assets"}
