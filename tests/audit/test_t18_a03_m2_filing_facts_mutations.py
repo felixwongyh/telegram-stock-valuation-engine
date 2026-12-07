@@ -277,3 +277,122 @@ def test_conflicting_filings_guard_is_load_bearing():
         mutated = naive_resolve(res.observations)
     assert mutated[0].ok, "conflict guard is dead — a conflicting value was silently chosen"
     assert mutated[0].observation.value == 200  # the later (look-ahead) value
+
+
+# ===========================================================================
+# T18-A03-M2-FIX1 — mutation tests for availability integrity
+# ===========================================================================
+def _fix1_prov(filed=date(2024, 2, 15), period_end=date(2023, 12, 31)):
+    return SecProvenance(cik="0000320193", accession_number=ACCN_10K, form="10-K",
+                         filed=filed, period_end=period_end, concept="Revenues",
+                         unit="USD", source_evidence_id="e", source_sha256=SHA)
+
+
+def _fix1_obs(availability, *, policy=None, filed=date(2024, 2, 15), value=1.0):
+    if policy is None:
+        policy = ff.FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY
+    return FilingFactObservation(provenance=_fix1_prov(filed=filed), value=value,
+                                 availability=availability, availability_policy=policy)
+
+
+# --------------------------------------------------------------- mutation A1
+def test_availability_consistency_guard_is_load_bearing():
+    """Disable the 'availability >= filing-derived floor' check: a forged early
+    availability (filed 2024, availability 2023) is then admitted."""
+    forged = datetime(2023, 2, 15, tzinfo=UTC)
+    o = _fix1_obs(forged)
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_BEFORE_FILING in [i.code for i in o.issues()]
+
+    # MUTATE the real production guard: make _availability_issue skip the
+    # floor comparison (return None unless a more basic defect is present).
+    original = ff._availability_issue
+
+    def mutated(observation):
+        issue = original(observation)
+        if issue is not None and issue.code is FilingFactReasonCode.AVAILABILITY_BEFORE_FILING:
+            return None
+        return issue
+
+    with patch.object(ff, "_availability_issue", mutated):
+        admitted = _fix1_obs(forged).ok  # capture inside patch (.ok re-runs issues())
+    assert admitted, "availability-consistency guard is dead — forged early availability admitted"
+
+
+# --------------------------------------------------------------- mutation A2
+def test_missing_availability_guard_is_load_bearing():
+    """Disable the 'availability is present' check: an observation with no
+    availability becomes valid."""
+    o = _fix1_obs(None)
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_MISSING in [i.code for i in o.issues()]
+
+    original = ff._availability_issue
+
+    def mutated(observation):
+        issue = original(observation)
+        if issue is not None and issue.code is FilingFactReasonCode.AVAILABILITY_MISSING:
+            return None
+        return issue
+
+    with patch.object(ff, "_availability_issue", mutated):
+        admitted = _fix1_obs(None).ok
+    assert admitted, "missing-availability guard is dead — an observation with no availability is valid"
+
+
+# --------------------------------------------------------------- mutation A3
+def test_availability_policy_type_guard_is_load_bearing():
+    """Disable the policy runtime-type check: a malformed policy (e.g. an arbitrary
+    object) bypasses validation."""
+    floor = ff.availability_for(date(2024, 2, 15))
+    o = _fix1_obs(floor, policy=object())
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_POLICY_INVALID in [i.code for i in o.issues()]
+
+    original = ff._availability_issue
+
+    def mutated(observation):
+        issue = original(observation)
+        if issue is not None and issue.code is FilingFactReasonCode.AVAILABILITY_POLICY_INVALID:
+            return None
+        return issue
+
+    with patch.object(ff, "_availability_issue", mutated):
+        admitted = _fix1_obs(floor, policy=object()).ok
+    assert admitted, "availability-policy type guard is dead — a malformed policy bypasses validation"
+
+
+# --------------------------------------------------------------- mutation B1
+def test_timezone_unavailable_safety_is_load_bearing():
+    """Restore the old unsafe UTC-midnight fallback: with no tz database,
+    availability_for returns next-day 00:00 UTC instead of refusing, and the fact
+    is silently admitted with a too-early availability."""
+    from datetime import time as _time
+    from datetime import timedelta as _td
+
+    # Sanity: with the real code and no tz, availability is unresolvable.
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        assert ff.availability_for(date(2024, 2, 15)) is None
+        res = _extract([_entry()])
+    assert not res.ok
+    assert FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE.value in res.refused_codes()
+
+    # MUTATE the real production function: reintroduce the unsafe fallback.
+    def unsafe_availability_for(filed, *, policy=None, filing_timestamp=None):
+        if not ff._is_date(filed):
+            return None
+        if filing_timestamp is not None:
+            return filing_timestamp if ff._is_aware(filing_timestamp) else None
+        tz = ff._edgar_tz()
+        if tz is None:
+            # The exact defect FIX1 removed: next-day 00:00 UTC (4-5h too early).
+            return datetime.combine(filed + _td(days=1), _time.min, tzinfo=UTC)
+        end = datetime.combine(filed + _td(days=1), _time.min, tzinfo=tz)
+        return end.astimezone(UTC)
+
+    with patch.object(ff, "_edgar_tz", lambda: None), \
+            patch.object(ff, "availability_for", unsafe_availability_for):
+        res2 = _extract([_entry()])
+    assert res2.ok, "timezone-unavailable safety is dead — fact admitted with a guessed UTC-midnight instant"
+    # And the admitted availability is exactly the unsafe 00:00 UTC instant.
+    assert res2.observations[0].availability == datetime(2023, 11, 4, 0, 0, tzinfo=UTC)

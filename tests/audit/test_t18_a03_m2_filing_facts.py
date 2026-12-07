@@ -14,9 +14,11 @@ exists to guarantee:
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from unittest.mock import patch
 
 import pytest
 
+import data.filing_facts as ff
 from data.filing_facts import (
     AmendmentRole,
     FilingAvailabilityPolicy,
@@ -566,3 +568,153 @@ def test_observation_as_dict_roundtrip_shape():
 def test_policy_default_is_conservative():
     o = _extract([_entry()]).observations[0]
     assert o.availability_policy is FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY
+
+
+# ===========================================================================
+# T18-A03-M2-FIX1 — availability integrity (findings A & B)
+# ===========================================================================
+def _prov(filed=date(2024, 2, 15), period_end=date(2023, 12, 31), form="10-K", accn=ACCN_10K):
+    return SecProvenance(cik="0000320193", accession_number=accn, form=form,
+                         filed=filed, period_end=period_end, concept="Revenues",
+                         unit="USD", source_evidence_id="e", source_sha256=SHA)
+
+
+def _man(availability, *, policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
+         filed=date(2024, 2, 15), value=1.0):
+    """Manually construct an observation (bypassing extract_facts)."""
+    return FilingFactObservation(provenance=_prov(filed=filed), value=value,
+                                 availability=availability, availability_policy=policy)
+
+
+# --- Finding A: availability must be consistent with provenance.filed ---------
+def test_forged_early_availability_rejected():
+    """filed 2024-02-15 but availability 2023-02-15 is a forged early instant."""
+    o = _man(datetime(2023, 2, 15, tzinfo=UTC))
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_BEFORE_FILING.value in [i.code.value for i in o.issues()]
+
+
+def test_availability_equal_to_conservative_floor_accepted():
+    floor = availability_for(date(2024, 2, 15))
+    assert floor is not None
+    o = _man(floor)
+    assert o.ok, [i.code.value for i in o.issues()]
+
+
+def test_availability_later_than_floor_accepted():
+    floor = availability_for(date(2024, 2, 15))
+    later = floor.replace(year=2025)
+    o = _man(later)
+    assert o.ok
+
+
+def test_availability_one_second_before_floor_rejected():
+    floor = availability_for(date(2024, 2, 15))
+    from datetime import timedelta
+    o = _man(floor - timedelta(seconds=1))
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_BEFORE_FILING.value in [i.code.value for i in o.issues()]
+
+
+def test_missing_availability_rejected_by_observation():
+    o = _man(None)
+    assert not o.ok
+    assert FilingFactReasonCode.AVAILABILITY_MISSING.value in [i.code.value for i in o.issues()]
+
+
+def test_missing_availability_rejected_by_eligibility():
+    o = _man(None)
+    res = check_eligibility(o, datetime(2030, 1, 1, tzinfo=UTC))
+    assert not res.eligible
+    assert FilingFactReasonCode.AVAILABILITY_MISSING.value in res.codes()
+
+
+def test_naive_availability_rejected():
+    o = _man(datetime(2024, 2, 15, 12))
+    assert not o.ok
+    assert FilingFactReasonCode.NAIVE_TIMESTAMP.value in [i.code.value for i in o.issues()]
+
+
+@pytest.mark.parametrize("bad_policy", [None, "bogus", "", 42, 3.14, object(), ["x"]])
+def test_malformed_policy_runtime_type_rejected_cleanly(bad_policy):
+    """A bad availability_policy must never bypass validation or raise."""
+    floor = availability_for(date(2024, 2, 15))
+    o = _man(floor, policy=bad_policy)
+    codes = [i.code.value for i in o.issues()]  # must not raise
+    assert FilingFactReasonCode.AVAILABILITY_POLICY_INVALID.value in codes
+    assert not o.ok
+    # Serialisation must also not raise on a malformed policy.
+    assert isinstance(o.as_dict(), dict)
+
+
+def test_policy_passed_as_plain_string_is_coerced_not_rejected():
+    """A raw string equal to a member value is coerced (dataclasses don't enforce)."""
+    floor = availability_for(date(2024, 2, 15))
+    o = _man(floor, policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY.value)
+    assert o.ok
+
+
+def test_forged_early_availability_cannot_pass_earlier_cutoff():
+    """A forged availability earlier than the filing floor must not let a fact be
+    used at a cutoff that precedes the true filing availability."""
+    o = _man(datetime(2023, 2, 15, tzinfo=UTC))  # forged: a year before filing
+    # A cutoff after the forged timestamp but before the real filing date.
+    cutoff = datetime(2023, 6, 1, tzinfo=UTC)
+    res = check_eligibility(o, cutoff)
+    assert not res.eligible
+    assert FilingFactReasonCode.AVAILABILITY_BEFORE_FILING.value in res.codes()
+
+
+def test_eligibility_rejects_inconsistent_availability_even_under_late_cutoff():
+    o = _man(datetime(2023, 2, 15, tzinfo=UTC))
+    res = check_eligibility(o, datetime(2030, 1, 1, tzinfo=UTC))
+    assert not res.eligible
+    assert FilingFactReasonCode.AVAILABILITY_BEFORE_FILING.value in res.codes()
+
+
+# --- Finding B: unsafe timezone fallback removed -----------------------------
+def test_availability_for_returns_none_when_tz_missing():
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        assert availability_for(date(2024, 2, 15)) is None
+
+
+def test_availability_for_never_substitutes_utc_midnight_when_tz_missing():
+    """The old fallback returned next-day 00:00 UTC, which can be 4-5h earlier than
+    end-of-filing-day in US Eastern. It must not come back."""
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        got = availability_for(date(2024, 2, 15))
+    assert got is None
+    assert got != datetime(2024, 2, 16, 0, 0, tzinfo=UTC)
+
+
+def test_extract_refuses_fact_when_tz_missing():
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        res = _extract([_entry()])
+    assert not res.ok
+    assert FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE.value in res.refused_codes()
+
+
+def test_observation_not_ok_when_tz_missing():
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        floor = datetime(2024, 2, 16, 5, 0, tzinfo=UTC)  # a plausible aware instant
+        o = _man(floor)
+        assert not o.ok
+        assert FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE.value in [i.code.value for i in o.issues()]
+
+
+def test_eligibility_refuses_when_tz_missing():
+    with patch.object(ff, "_edgar_tz", lambda: None):
+        o = _man(datetime(2024, 2, 16, 5, 0, tzinfo=UTC))
+        res = check_eligibility(o, datetime(2030, 1, 1, tzinfo=UTC))
+    assert not res.eligible
+    assert FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE.value in res.codes()
+
+
+def test_extract_dst_behaviour_preserved_when_tz_available():
+    """Normal DST-aware mapping is unchanged (winter vs summer)."""
+    # 2023-11-03 is still EDT (DST ends 2023-11-05, UTC-4) -> end of day 04:00Z.
+    assert availability_for(date(2023, 11, 3)) == datetime(2023, 11, 4, 4, 0, tzinfo=UTC)
+    # Summer: 2023-06-01 is EDT (UTC-4) -> end of day = 2023-06-02T04:00Z.
+    assert availability_for(date(2023, 6, 1)) == datetime(2023, 6, 2, 4, 0, tzinfo=UTC)
+    # Deep winter: 2024-02-15 is EST (UTC-5) -> end of day = 2024-02-16T05:00Z.
+    assert availability_for(date(2024, 2, 15)) == datetime(2024, 2, 16, 5, 0, tzinfo=UTC)
