@@ -106,6 +106,18 @@ class FilingFactReasonCode(str, Enum):
     NAIVE_TIMESTAMP = "NAIVE_TIMESTAMP"
     UNKNOWN_PUBLICATION_TIME = "UNKNOWN_PUBLICATION_TIME"
     FUTURE_INFORMATION = "FUTURE_INFORMATION"
+    #: Availability is absent, so the fact cannot be proven public. (Distinct from
+    #: ``UNKNOWN_PUBLICATION_TIME`` which covers an unknown cutoff/tz.)
+    AVAILABILITY_MISSING = "AVAILABILITY_MISSING"
+    #: Availability is earlier than the earliest defensible instant implied by the
+    #: filing evidence — a forged/inconsistent availability. Never usable.
+    AVAILABILITY_BEFORE_FILING = "AVAILABILITY_BEFORE_FILING"
+    #: ``availability_policy`` is not a recognised policy (unknown string, None, or
+    #: an arbitrary object). Fail closed rather than bypass validation.
+    AVAILABILITY_POLICY_INVALID = "AVAILABILITY_POLICY_INVALID"
+    #: The conservative availability instant could not be established (e.g. the
+    #: US-Eastern tz database is unavailable). Never substitute a guessed instant.
+    AVAILABILITY_UNRESOLVABLE = "AVAILABILITY_UNRESOLVABLE"
 
     # --- amendment / conflict --------------------------------------------
     AMENDMENT_SCOPE_UNKNOWN = "AMENDMENT_SCOPE_UNKNOWN"
@@ -289,7 +301,11 @@ def availability_for(filed: date, *, policy: FilingAvailabilityPolicy = FilingAv
       This guarantees ``availability >= true_publication`` and thus never admits
       a fact early.
 
-    Returns ``None`` only if ``filed`` is not a real date (caller must refuse).
+    Returns ``None`` if ``filed`` is not a real date, if an explicit
+    ``filing_timestamp`` is naive, or if the US-Eastern timezone rules cannot be
+    established. In every ``None`` case the caller must refuse the fact: we never
+    substitute UTC midnight (which can precede the true end-of-filing-day by
+    4–5 hours) or any fixed offset.
     """
     if not _is_date(filed):
         return None
@@ -301,9 +317,12 @@ def availability_for(filed: date, *, policy: FilingAvailabilityPolicy = FilingAv
         return filing_timestamp
     tz = _edgar_tz()
     if tz is None:
-        # No tz database: fall back to a conservative UTC-midnight + 1 day. This
-        # is still never earlier than the true filing day's end in UTC.
-        return datetime.combine(filed + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        # No tz database: the conservative end-of-filing-day instant cannot be
+        # established. Returning UTC midnight would be *earlier* than the true
+        # end-of-day in US Eastern (by the UTC offset), violating the guarantee
+        # that availability is never earlier than the earliest defensible instant.
+        # Fail closed: refuse rather than guess.
+        return None
     # End of the filing day in US Eastern = next day's 00:00 in that zone.
     end_of_day_local = datetime.combine(filed + timedelta(days=1), time.min, tzinfo=tz)
     return end_of_day_local.astimezone(timezone.utc)
@@ -358,11 +377,15 @@ class FilingFactObservation:
         if value_issue is not None:
             out.append(value_issue)
 
-        # Availability must be tz-aware when present. A naive availability is a
-        # defect (we never assume UTC).
-        if self.availability is not None and not _is_aware(self.availability):
-            out.append(FilingFactIssue(FilingFactReasonCode.NAIVE_TIMESTAMP,
-                                       "availability is not timezone-aware", "availability"))
+        # Availability must be present, timezone-aware, and *consistent with the
+        # filing evidence* — never earlier than the conservative filing-derived
+        # floor. This is the single authoritative availability guard (see
+        # _availability_issue); it also validates availability_policy's runtime
+        # type. A caller-supplied aware timestamp is not trusted merely because it
+        # has a tz.
+        availability_issue = _availability_issue(self)
+        if availability_issue is not None:
+            out.append(availability_issue)
 
         # The amendment role must be classifiable. An unclassifiable form is not
         # silently treated as original.
@@ -385,12 +408,13 @@ class FilingFactObservation:
         return self.availability
 
     def as_dict(self) -> Dict[str, Any]:
+        policy = _normalise_policy(self.availability_policy)
         return {
             "schema_version": OBSERVATION_SCHEMA_VERSION,
             "provenance": self.provenance.as_dict(),
             "value": float(self.value),
-            "availability": self.availability.isoformat() if self.availability else None,
-            "availability_policy": self.availability_policy.value,
+            "availability": self.availability.isoformat() if _is_aware(self.availability) else None,
+            "availability_policy": policy.value if policy is not None else str(self.availability_policy),
             "amendment_role": self.amendment_role.value,
         }
 
@@ -658,6 +682,18 @@ def _extract_one(
 
     # Compute availability from the *filing* date, never the period end.
     availability = availability_for(prov.filed, policy=policy) if _is_date(prov.filed) else None
+
+    # A valid filing date that cannot be mapped to a conservative availability
+    # instant (e.g. tz database unavailable) is refused explicitly — never
+    # downgraded to a guessed instant or to a generic "missing" code.
+    if _is_date(prov.filed) and availability is None:
+        return None, FilingFactRefusal(
+            FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE,
+            f"conservative availability could not be established for filed={_iso(prov.filed)}",
+            concept=concept, unit=unit,
+            accession_number=prov.accession_number or None,
+            period_end=_iso(prov.period_end) if _is_date(prov.period_end) else None)
+
     obs = FilingFactObservation(provenance=prov, value=value_f, availability=availability,
                                 availability_policy=policy)
 
@@ -845,14 +881,21 @@ def check_eligibility(
       malformed observation is never eligible.
     * ``information_cutoff`` must be present and timezone-aware; a naive or
       missing cutoff cannot verify the invariant and is refused.
-    * ``availability`` must be present and timezone-aware. It is derived from the
-      *filing* date, never the period end. If unknown, refuse.
+    * ``availability`` must be present, timezone-aware, and *not earlier than the
+      conservative filing-derived floor* — a caller-supplied aware timestamp is not
+      trusted merely because it has a tz. If missing/inconsistent/unresolvable,
+      refuse (see ``FilingFactObservation.issues``).
     * ``availability <= information_cutoff`` is required. Otherwise
       ``FUTURE_INFORMATION``.
 
     ``retrieved_at`` is intentionally never compared here: retrieval happens
     today for any historical cutoff, so it is provenance, not knowability.
     """
+    # ``observation.issues()`` is the single authoritative validator: it already
+    # enforces availability present + timezone-aware + consistent-with-filing
+    # (AVAILABILITY_MISSING / NAIVE_TIMESTAMP / AVAILABILITY_BEFORE_FILING /
+    # AVAILABILITY_UNRESOLVABLE / AVAILABILITY_POLICY_INVALID). We must not trust a
+    # caller-supplied availability here merely because it has a tz.
     issues: List[FilingFactIssue] = list(observation.issues())
 
     if information_cutoff is None:
@@ -864,13 +907,6 @@ def check_eligibility(
                                       "information_cutoff has no timezone", "information_cutoff"))
 
     avail = observation.availability
-    if avail is None:
-        issues.append(FilingFactIssue(FilingFactReasonCode.UNKNOWN_PUBLICATION_TIME,
-                                      "availability is unknown", "availability"))
-    elif not _is_aware(avail):
-        issues.append(FilingFactIssue(FilingFactReasonCode.NAIVE_TIMESTAMP,
-                                      "availability has no timezone", "availability"))
-
     if (avail is not None and _is_aware(avail)
             and information_cutoff is not None and _is_aware(information_cutoff)):
         if avail > information_cutoff:
@@ -918,6 +954,82 @@ def _edgar_tz():
         return ZoneInfo(_EDGAR_TZ_NAME)
     except Exception:  # pragma: no cover - tz data missing
         return None
+
+
+def _normalise_policy(policy: Any) -> Optional[FilingAvailabilityPolicy]:
+    """Coerce ``policy`` to a known :class:`FilingAvailabilityPolicy`, or ``None``.
+
+    ``None`` means the policy is not a recognised value (unknown string, an
+    arbitrary object, etc.) and must be refused. A ``FilingAvailabilityPolicy``
+    instance passes through; a plain string equal to a member's value is coerced
+    (dataclasses do not enforce types, so a caller may pass the raw string). We
+    never raise here — validation must fail closed, not throw.
+    """
+    if isinstance(policy, FilingAvailabilityPolicy):
+        return policy
+    if isinstance(policy, str):
+        try:
+            return FilingAvailabilityPolicy(policy)
+        except ValueError:
+            return None
+    return None
+
+
+def _availability_issue(observation: "FilingFactObservation") -> Optional[FilingFactIssue]:
+    """The single authoritative availability guard for an observation.
+
+    Enforces, in order (all fail closed):
+
+    1. ``availability_policy`` is a recognised policy (else ``AVAILABILITY_POLICY_INVALID``).
+    2. ``availability`` is present (else ``AVAILABILITY_MISSING``).
+    3. ``availability`` is timezone-aware (else ``NAIVE_TIMESTAMP``).
+    4. ``availability`` is not earlier than the earliest defensible instant implied
+       by ``provenance.filed`` under the canonical policy
+       (else ``AVAILABILITY_BEFORE_FILING``). A *later* instant is allowed (the
+       conservative bound is a floor, not an exact value), so a caller may supply
+       a more precise, later availability.
+
+    Crucially this does not trust a caller-provided ``availability`` merely because
+    it is timezone-aware: a forged early instant is rejected. When the floor itself
+    cannot be computed (e.g. tz database unavailable) the observation is refused
+    (``AVAILABILITY_UNRESOLVABLE``) rather than accepted.
+    """
+    policy = _normalise_policy(observation.availability_policy)
+    if policy is None:
+        return FilingFactIssue(
+            FilingFactReasonCode.AVAILABILITY_POLICY_INVALID,
+            f"availability_policy={observation.availability_policy!r} is not a recognised policy",
+            "availability_policy")
+
+    avail = observation.availability
+    if avail is None:
+        return FilingFactIssue(FilingFactReasonCode.AVAILABILITY_MISSING,
+                               "availability is missing; fact cannot be proven public",
+                               "availability")
+    if not _is_aware(avail):
+        return FilingFactIssue(FilingFactReasonCode.NAIVE_TIMESTAMP,
+                               "availability is not timezone-aware", "availability")
+
+    filed = observation.provenance.filed
+    if not _is_date(filed):
+        # Provenance issues already report a missing/invalid filing date; without a
+        # defensible floor the availability cannot be verified. Refuse explicitly.
+        return FilingFactIssue(FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE,
+                               "filed is missing/invalid; availability floor unverifiable",
+                               "availability")
+
+    floor = availability_for(filed, policy=policy)
+    if floor is None:
+        return FilingFactIssue(FilingFactReasonCode.AVAILABILITY_UNRESOLVABLE,
+                               "conservative availability floor could not be established",
+                               "availability")
+    if avail < floor:
+        return FilingFactIssue(
+            FilingFactReasonCode.AVAILABILITY_BEFORE_FILING,
+            f"availability {avail.isoformat()} precedes the earliest defensible "
+            f"instant {floor.isoformat()} implied by filed={filed.isoformat()}",
+            "availability")
+    return None
 
 
 def _value_issue(value: Any) -> Optional[FilingFactIssue]:

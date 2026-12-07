@@ -80,7 +80,11 @@ def test_period_end_substitution_guard_is_load_bearing():
         return tuple(i for i in original(self)
                      if i.code is not FilingFactReasonCode.PERIOD_END_SUBSTITUTED)
 
-    with patch.object(SecProvenance, "issues", issues_without_guard):
+    # Isolate the period-end guard: the availability-consistency guard would
+    # otherwise independently refuse this fact (filed==end means the filing-derived
+    # floor is one day later than the extraction-computed availability).
+    with patch.object(SecProvenance, "issues", issues_without_guard), \
+            patch.object(ff, "_availability_issue", lambda observation: None):
         res2 = _extract([_entry(filed="2023-09-30", end="2023-09-30")])
     assert res2.ok, "period-end substitution guard is dead — period end admitted as filing date"
 
@@ -99,7 +103,12 @@ def test_missing_filing_date_guard_is_load_bearing():
         return tuple(i for i in original(self)
                      if i.code is not FilingFactReasonCode.FILING_DATE_MISSING)
 
-    with patch.object(SecProvenance, "issues", issues_without_guard):
+    # Isolate the filing-date guard: without a filing date the availability floor is
+    # uncomputable, so the availability guard would otherwise also refuse the fact
+    # (AVAILABILITY_UNRESOLVABLE). Disable it to show the filing-date guard alone is
+    # what refuses an undated fact.
+    with patch.object(SecProvenance, "issues", issues_without_guard), \
+            patch.object(ff, "_availability_issue", lambda observation: None):
         res2 = _extract([_entry(filed=None)])
     assert res2.ok, "filing-date guard is dead — a fact with no filing date was admitted"
     assert res2.observations[0].availability is None
@@ -134,7 +143,7 @@ def test_unclassifiable_form_guard_is_load_bearing():
 # --------------------------------------------------------------- mutation 5
 def test_non_finite_value_guard_is_load_bearing():
     """Disable the non-finite value check: NaN/inf becomes a usable fact."""
-    bad = _obs(value=float("nan"), availability=datetime(2023, 11, 4, tzinfo=UTC))
+    bad = _obs(value=float("nan"), availability=datetime(2023, 11, 6, tzinfo=UTC))
     assert any(i.code is FilingFactReasonCode.VALUE_NON_FINITE for i in bad.issues())
 
     original = FilingFactObservation.issues
@@ -145,7 +154,7 @@ def test_non_finite_value_guard_is_load_bearing():
                                        FilingFactReasonCode.VALUE_NON_FINITE))
 
     with patch.object(FilingFactObservation, "issues", issues_without_value_guard):
-        bad2 = _obs(value=float("nan"), availability=datetime(2023, 11, 4, tzinfo=UTC))
+        bad2 = _obs(value=float("nan"), availability=datetime(2023, 11, 6, tzinfo=UTC))
         admitted = bad2.ok  # capture inside the patch: ok re-runs issues() on access
     assert admitted, "non-finite value guard is dead — NaN admitted as a fact"
 
