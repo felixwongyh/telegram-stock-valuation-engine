@@ -48,6 +48,7 @@ production code may not be its own oracle.
 | T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | IN_PROGRESS | M3 DONE (awaiting review); M4–M5 blocked on M3 review |
 | T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | DONE | data/sec_concept_resolver.py; 48 adversarial + 9 mutation; 22 reason codes; docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md; awaiting review |
 | T18-A03-M3-FIX1 | Integrity remediation FIX-A..F | DONE | 48 orig adversarial (unchanged) + 9 orig mutation retargeted + 62 new adversarial + 8 new mutation; all 6 guards source-mutation-verified (module restored byte-identical); 43 reason codes; awaiting review |
+| T18-A03-M3-FIX2 | Taxonomy + evidence integrity FIX-G..L | DONE | 43 new adversarial + 11 new mutation; M3 total 181; all 6 guards source-mutation-verified (module restored byte-identical); awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

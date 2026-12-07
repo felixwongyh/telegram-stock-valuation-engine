@@ -243,3 +243,40 @@ production code; standard library only.
 - Docs: `docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md`.
 - Safety: only the resolver, its tests and docs changed; `main` untouched at
   `730702d772c56c3ec1150dce4a79f58e9afcb76d`; no PR/force/reset.
+
+---
+
+## Session 18 — T18-A03-M3-FIX2 (taxonomy and evidence integrity, FIX-G..L)
+
+Second independent-review remediation of M3. **M3 remains NOT VERIFIED**; only the
+six taxonomy/evidence-integrity findings (FIX-G..L) were fixed. No M4/M5, no
+production-valuation integration, no SOLVED change, no PR.
+
+- **FIX-G** — target taxonomy identity mandatory (`_target_taxonomy_codes`):
+  missing/blank → `TARGET_TAXONOMY_MISSING`; disagrees with namespace →
+  `TARGET_TAXONOMY_MISMATCH`; QName prefix disagrees → `QNAME_TAXONOMY_INCONSISTENT`.
+  Replaces the `if _is_str(...)` guard that silently passed `None`.
+- **FIX-H** — `_namespace_version_binding` binds a standard namespace's embedded
+  year to the declared version, at both source (`_bind_source_identity`) and
+  target validation. Runs after FIX-D so genuine source/target differences keep
+  `TAXONOMY_VERSION_MISMATCH`.
+- **FIX-I** — `_provenance_taxonomy_codes` binds M2 provenance taxonomy to the
+  caller's taxonomy; conflict/blank/malformed → `PROVENANCE_TAXONOMY_MISMATCH`;
+  missing accepted (caller-supplied, namespace-validated). M2 `.issues()` stays
+  authoritative.
+- **FIX-J** — `MappingRule.target_taxonomy_version`; extension→standard rule must
+  explicitly license the target version (`_extension_target_version_licensed`),
+  else `RULE_TARGET_VERSION_UNSCOPED`; Step 8 records the version-scoped rule.
+- **FIX-K** — ambiguous decisions retain every candidate qname, definition and
+  licensing rule (sorted); ordering does not change decision/fingerprint.
+- **FIX-L** — `MappingDecision.__post_init__` deep-freezes nested evidence; `as_dict`
+  returns an independent JSON-safe copy.
+
+Tests: 43 new adversarial + 11 new mutation. M3 total **181 passed**. M1+M2 184.
+Full suite **3275 passed, 25 skipped, 0 failures** (the previous pre-existing
+`scripts/test_phase1_refactoring.py` collection error did not occur this run).
+All six FIX2 guards source-mutation-verified load-bearing; module restored
+byte-identical (sha256 `12191213cb4145acab12c7f6e60f4cbe7390056c98fff594128b86637692e599`).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
+no reset.

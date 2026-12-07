@@ -93,3 +93,33 @@ review findings were fixed.
 `tests/audit/test_t18_a03_m3_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
 resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX1 until
 reviewed.
+
+---
+
+## Update — Session 18 (T18-A03-M3-FIX2 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX2 taxonomy and evidence integrity — **DONE**, awaiting
+independent review. M3 remains **NOT VERIFIED**; only findings FIX-G..L fixed.
+
+- FIX-G target taxonomy identity mandatory (`_target_taxonomy_codes`).
+- FIX-H namespace year bound to declared version, source and target
+  (`_namespace_version_binding`).
+- FIX-I M2 provenance taxonomy bound to caller taxonomy (`_provenance_taxonomy_codes`).
+- FIX-J extension→standard target-version licensing
+  (`MappingRule.target_taxonomy_version`, `_extension_target_version_licensed`).
+- FIX-K complete, order-stable ambiguity evidence (candidates + definitions +
+  rules).
+- FIX-L deep-frozen, independently-serialized audit evidence.
+- Tests: 43 new adversarial + 11 new mutation. M3 total 181; M1+M2 184. Full suite
+  3275 passed, 25 skipped, 0 failures. All six FIX2 guards source-mutation-verified
+  (module restored byte-identical, sha256 `12191213…`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (tip via
+`git ls-remote`). No PR, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX2
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX2, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix2_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
+resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX2 until
+reviewed.

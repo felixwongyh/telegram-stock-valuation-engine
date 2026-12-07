@@ -44,6 +44,7 @@ actually run and produced a report under `reports/stress_tests/`.
 | T18-A03-M2-FIX1 | Availability integrity (forged availability, unsafe tz fallback) | PASS (23 adversarial + 4 mutation, 4/4 source-mutation-verified) | T18_A03_M2_FILING_FACTS §11 |
 | T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | PASS (48 adversarial/positive/determinism + 9 mutation 9/9) | T18_A03_M3_CONCEPT_RESOLVER |
 | T18-A03-M3-FIX1 | Integrity remediation FIX-A..F (identity binding, per-field status, strict namespace, rule version, M2 runtime types, audit evidence) | PASS (48 orig adversarial unchanged + 9 orig mutation + 62 new adversarial + 8 new mutation; all 6 guards source-mutation-verified, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX1 |
+| T18-A03-M3-FIX2 | Taxonomy + evidence integrity FIX-G..L (mandatory target taxonomy, namespace-version binding, provenance taxonomy binding, extension target-version licensing, complete ambiguity evidence, deep immutability) | PASS (43 new adversarial + 11 new mutation; M3 total 181; all 6 guards source-mutation-verified, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX2 |
 
 ## M3 SHA record (verbatim)
 

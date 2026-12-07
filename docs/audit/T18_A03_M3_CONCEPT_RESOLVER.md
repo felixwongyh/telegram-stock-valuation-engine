@@ -318,3 +318,110 @@ Touches only `data/sec_concept_resolver.py`, the M3/FIX1 tests, and M3/agent-sta
 documentation. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
 integration, no SOLVED change, no PR, no force, no reset.
+
+# FIX2 — Taxonomy and evidence integrity (findings FIX-G .. FIX-L)
+
+FIX2 addresses the second independent review of M3. M3 remains **NOT VERIFIED**;
+these changes close the six taxonomy/evidence-integrity findings only. No M4/M5,
+no production-valuation integration, no SOLVED-logic change, no PR.
+
+## FIX2-G — Target taxonomy identity is mandatory
+
+In `resolve_concept`, the target definition's `taxonomy` is no longer skipped when
+`None`. `_target_taxonomy_codes` requires it to be a non-blank string that agrees
+with the resolved standard namespace *and* with the QName prefix:
+
+- missing / blank / non-string → `TARGET_TAXONOMY_MISSING`
+- disagrees with the namespace's taxonomy → `TARGET_TAXONOMY_MISMATCH`
+- QName prefix disagrees with the taxonomy → `QNAME_TAXONOMY_INCONSISTENT`
+
+A target that omits its taxonomy can no longer borrow authority from a standard
+namespace. This replaces the previous `if _is_str(tgt_def.taxonomy) and ...` guard,
+which silently passed a `None` taxonomy.
+
+## FIX2-H — Namespace year bound to declared version (source and target)
+
+`_namespace_version_binding` makes the version-binding policy explicit. A
+**standard** namespace that carries a year (`.../us-gaap/2023`) fixes the version:
+the declared `taxonomy_version` must be present and equal it, else
+`NAMESPACE_VERSION_AMBIGUOUS` (missing) or `NAMESPACE_VERSION_MISMATCH`
+(different). A namespace with no year asserts nothing, so a declared version is
+accepted as the sole version evidence (a missing declared version for a standard
+taxonomy is `TAXONOMY_VERSION_MISSING`). Issuer extension namespaces are not
+version-constrained (their year is part of the issuer URI).
+
+Applied at both binding points: `_bind_source_identity` (source definition) and
+the target validation step. The target check runs *after* FIX-D so a genuine
+source/target version difference keeps its original `TAXONOMY_VERSION_MISMATCH`
+code, while an internally inconsistent target definition (namespace year ≠ its own
+declared version) is still refused as `NAMESPACE_VERSION_MISMATCH`.
+
+## FIX2-I — M2 provenance taxonomy bound to the caller's taxonomy
+
+`concept_identity_from_observation` now binds the optional M2 provenance
+`taxonomy` to the caller-supplied `taxonomy` via `_provenance_taxonomy_codes`:
+
+- present and equal → accepted
+- present but blank / non-string → `PROVENANCE_TAXONOMY_MISMATCH`
+- present but different → `PROVENANCE_TAXONOMY_MISMATCH`
+- absent (`None`) → accepted, because the caller supplies it from the taxonomy
+  layer and it is independently validated against the namespace
+
+Caller parameters can never override a conflicting M2 provenance value. A
+prefixed concept whose prefix disagrees with the bound taxonomy is
+`QNAME_TAXONOMY_INCONSISTENT`. M2's `.issues()` gate remains authoritative.
+
+## FIX2-J — Extension→standard rules must license the target version
+
+`MappingRule` gains `target_taxonomy_version`. For an extension source,
+`_extension_target_version_licensed` requires some rule for the target QName to
+carry a `target_taxonomy_version` equal to the target definition's version;
+otherwise the mapping is `RULE_TARGET_VERSION_UNSCOPED`. A rule with no
+target-version scope can no longer silently authorise an arbitrary target
+taxonomy version. The recorded licensing rule (Step 8) is the version-scoped rule
+that actually authorised the mapping. Rules for the same `rule_id` that disagree
+on `target_taxonomy_version` are `CONFLICTING_MAPPING_EVIDENCE` (Step 4b).
+
+## FIX2-K — Ambiguous decisions preserve complete evidence
+
+An `AMBIGUOUS` decision now records **every** licensed candidate QName, **every**
+candidate definition, and **every** licensing rule (sorted) — never a first-picked
+candidate. `candidate_qnames`, `candidate_definitions`, `licensing_rules` are part
+of the serialized record, so the ambiguity is fully auditable and ordering does
+not change the decision or fingerprint.
+
+## FIX2-L — Deep immutability of audit evidence
+
+`MappingDecision.__post_init__` deep-freezes all nested evidence
+(`source_definition`, `target_definition`, `rule`, `candidate_definitions`,
+`licensing_rules`): dicts become read-only `MappingProxyType`, lists become
+tuples. No caller can mutate stored evidence through any nested level.
+`as_dict()` returns a fresh, independent, JSON-safe copy via `_deep_thaw`, so
+mutating a returned dict cannot alter the decision or its fingerprint.
+
+## FIX2 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix2_integrity.py` — 43 new adversarial tests, one
+  or more per finding, each asserting a specific stable reason code or evidence
+  invariant.
+- `tests/audit/test_t18_a03_m3_fix2_mutations.py` — 11 new patch-based mutation
+  tests, each disabling exactly one production guard and observing the defect.
+- Original M3 + FIX1 suites: fixtures for extension rules completed with
+  `target_taxonomy_version` (fixture completion only — no assertion weakened; the
+  rationale gate is still exercised).
+
+M3 total after FIX2: **181 passed** (original 48 + 9 mutations + FIX1 62 + 8 + FIX2
+43 + 11). M1+M2: 184 passed. Full suite: 3275 passed, 25 skipped, 0 failures.
+
+**Source-level mutation verification** (edit the real module, watch the targeted
+test fail, restore byte-identically) was run for all six FIX2 guards; all six are
+load-bearing and the module was restored byte-identical (sha256
+`12191213cb4145acab12c7f6e60f4cbe7390056c98fff594128b86637692e599`). Recorded
+separately from the monkeypatch mutation suite; the two are not conflated.
+
+## FIX2 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the M3/FIX2 tests, and M3/agent-state
+documentation. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
+integration, no SOLVED change, no PR, no force, no reset.
