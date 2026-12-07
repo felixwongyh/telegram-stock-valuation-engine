@@ -1038,12 +1038,27 @@ def resolve_cutoff_eligibility(
             m2_eligible=m2_eligible, m2_codes=m2_codes,
         )
 
+    def refuse(*, codes, cutoff_utc, detail, observation=None, checks=None,
+               m2_eligible=None, m2_codes=(), concept_mapping_status=mapping_status,
+               mapping_identity=mapping_identity):
+        """Post-authorization refusal that ALWAYS carries the established
+        mapping evidence (identity binding + authorization result/detail)
+        into the verdict, so every downstream terminal path preserves it.
+        """
+        return _refuse_verdict(
+            codes=codes, cutoff_utc=cutoff_utc, detail=detail,
+            observation=observation, checks=checks,
+            m2_eligible=m2_eligible, m2_codes=m2_codes,
+            concept_mapping_status=concept_mapping_status,
+            mapping_identity=mapping_identity,
+        )
+
     # --- provenance / value / temporal sanity (re-verify, never trust) ----
     try:
         prov_issues = prov.issues()
     except Exception:  # noqa: BLE001
         checks["provenance"] = "invalid"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.OBSERVATION_INVALID],
             cutoff_utc=cutoff_utc,
             detail="provenance.issues() raised",
@@ -1053,7 +1068,7 @@ def resolve_cutoff_eligibility(
         )
     if not isinstance(prov_issues, tuple) or not all(isinstance(i, _ff.FilingFactIssue) for i in prov_issues):
         checks["provenance"] = "invalid"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.OBSERVATION_INVALID],
             cutoff_utc=cutoff_utc,
             detail="provenance.issues() returned a malformed shape",
@@ -1064,7 +1079,7 @@ def resolve_cutoff_eligibility(
     if prov_issues:
         codes = _map_m2_codes(prov_issues)
         checks["provenance"] = "refused"
-        return _refuse_verdict(
+        return refuse(
             codes=codes,
             cutoff_utc=cutoff_utc,
             detail="provenance refused: " + ",".join(sorted(i.code.value for i in prov_issues)),
@@ -1080,7 +1095,7 @@ def resolve_cutoff_eligibility(
                 if not isinstance(observation.value, numbers.Real) or isinstance(observation.value, bool)
                 else PitCutoffReasonCode.VALUE_NON_FINITE)
         checks["value"] = "invalid"
-        return _refuse_verdict(
+        return refuse(
             codes=[code], cutoff_utc=cutoff_utc,
             detail=f"value={observation.value!r} is not a finite real number",
             observation=observation, checks=checks,
@@ -1094,7 +1109,7 @@ def resolve_cutoff_eligibility(
     availability_utc = _to_utc(observation.availability)
     if observation.availability is None:
         checks["availability"] = "missing"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AVAILABILITY_MISSING],
             cutoff_utc=cutoff_utc,
             detail="availability is missing; fact cannot be proven public",
@@ -1104,7 +1119,7 @@ def resolve_cutoff_eligibility(
         )
     if availability_utc is None:
         checks["availability"] = "naive_or_invalid"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.NAIVE_TIMESTAMP],
             cutoff_utc=cutoff_utc,
             detail="availability is naive, hostile, or not a datetime",
@@ -1116,7 +1131,7 @@ def resolve_cutoff_eligibility(
     filed = prov.filed
     if not _is_real_date(filed):
         checks["availability_floor"] = "unresolvable"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AVAILABILITY_UNRESOLVABLE],
             cutoff_utc=cutoff_utc,
             detail="filed is missing/invalid; availability floor unverifiable",
@@ -1128,7 +1143,7 @@ def resolve_cutoff_eligibility(
     floor_utc = _to_utc(floor)
     if floor_utc is None:
         checks["availability_floor"] = "unresolvable"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AVAILABILITY_UNRESOLVABLE],
             cutoff_utc=cutoff_utc,
             detail="conservative availability floor could not be established",
@@ -1138,7 +1153,7 @@ def resolve_cutoff_eligibility(
         )
     if availability_utc < floor_utc:
         checks["availability_floor"] = "before_filing"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AVAILABILITY_BEFORE_FILING],
             cutoff_utc=cutoff_utc,
             detail=(f"availability {availability_utc.isoformat()} precedes the "
@@ -1154,7 +1169,7 @@ def resolve_cutoff_eligibility(
         role = prov.amendment_role
     except Exception:  # noqa: BLE001
         checks["amendment_role"] = "invalid"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AMENDMENT_UNCERTAIN],
             cutoff_utc=cutoff_utc,
             detail="amendment role could not be determined",
@@ -1164,7 +1179,7 @@ def resolve_cutoff_eligibility(
         )
     if role is _ff.AmendmentRole.UNKNOWN and not _blank(prov.form):
         checks["amendment_role"] = "unknown"
-        return _refuse_verdict(
+        return refuse(
             codes=[PitCutoffReasonCode.AMENDMENT_SCOPE_UNKNOWN],
             cutoff_utc=cutoff_utc,
             detail=f"cannot classify form {prov.form!r} as original/amendment",
