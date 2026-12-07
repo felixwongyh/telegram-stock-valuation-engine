@@ -53,6 +53,7 @@ production code may not be its own oracle.
 | T18-A03-M3-FIX4 | Extension prefix binding + explicit source-version scope + independent source/target versions (O, P, Q) | DONE | 32 new adversarial + 4 new mutation; M3 total 259; all 3 guards source-mutation-verified (module restored byte-identical, sha256 1748a79d…); awaiting review |
 | T18-A03-M3-FIX5 | ConceptIdentity evidence immutability + real QName binding evidence (R1, R2) | DONE | 26 new adversarial + 3 new mutation; M3 total 288; 3 source-level mutants killed (module restored byte-identical, sha256 477937e7…); awaiting review |
 | T18-A03-M3-FIX6 | Complete ConceptIdentity runtime immutability (S) | DONE | 41 new adversarial (A–I) + 12 new mutation; M3 total 341; 3 source-level mutants killed (module restored byte-identical, sha256 f12f0c4c…); awaiting review |
+| T18-A03-M3-FIX7 | ConceptDefinition.taxonomy_version runtime-type integrity (T) | DONE | 59 new adversarial (A–H) + 4 new mutation; M3 total 404; 4 source-level mutants killed (module restored byte-identical, sha256 0a9fbdf8…); awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

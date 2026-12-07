@@ -221,3 +221,31 @@ untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 **NEXT ACTION:** independent review of T18-A03-M3-FIX6
 (`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX6, `data/sec_concept_resolver.py`,
 `tests/audit/test_t18_a03_m3_fix6_*.py`). Do NOT begin FIX7 or M4/M5 until reviewed.
+
+---
+
+## Update — Session 20 (T18-A03-M3-FIX7 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX7 ConceptDefinition.taxonomy_version runtime-type integrity
+(finding T) — **DONE**, awaiting independent review. M3 remains **NOT VERIFIED**;
+only finding T fixed. No M4/M5, no production-valuation integration, no SOLVED
+change, no PR.
+
+- `ConceptDefinition.__post_init__` snapshots `taxonomy_version` to an exact
+  `str`/`None` or `_INVALID`; a malformed version (int, float, bool, list, dict,
+  object, hostile `str` subclass) is refused as `CONCEPT_DEFINITION_INVALID` and
+  never coerced. All `str()` version comparisons replaced by exact equality;
+  `as_dict()` serialises the sentinel to `null`.
+
+Tests: 59 adversarial (A–H) + 4 mutation. M3 total **404 passed**; M1+M2 184; full
+suite **3516 passed, 7 skipped** (pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count` unchanged). Four real
+source-level mutants killed; module restored byte-identically (sha256 `0a9fbdf8…`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX7
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX7, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix7_*.py`). Do NOT begin M4/M5 until the complete
+A–T review passes.

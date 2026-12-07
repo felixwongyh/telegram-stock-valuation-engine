@@ -885,3 +885,117 @@ documentation. No M4/M5, no production valuation integration, no SOLVED change, 
 PR, no force, no reset. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
 independent review of the complete A–S guarantee.
+
+---
+
+# FIX7 — ConceptDefinition.taxonomy_version runtime-type integrity (finding T)
+
+## FIX7-T — the defect
+
+FIX6 hardened `ConceptIdentity` so a non-string `taxonomy_version` is snapshotted
+to a sentinel and refused. But `ConceptDefinition` was left untouched: its
+`taxonomy_version` was a plain `Any` field, and every comparison that involved it
+coerced with `str()`:
+
+- `_namespace_version_binding` — `str(declared_version).strip() != parsed.version`
+- `_bind_source_identity` — `str(src_id.taxonomy_version) != str(src_def.taxonomy_version)`
+- `_compare_fields` — `str(src.taxonomy_version) != str(tgt.taxonomy_version)`
+- `_rule_version_binding` — `str(r.taxonomy_version) != str(src_id.taxonomy_version)`
+- `_extension_source_scope_codes` — `str(rule_version) != str(src_id.taxonomy_version)`
+- `_extension_target_version_licensed` — `str(tgt_def.taxonomy_version).strip()`
+- `resolve_concept` target authorization — `str(tgt_def.taxonomy_version) != str(src_id.taxonomy_version)`
+  and the accept-path rule filter.
+
+Consequence: `ConceptDefinition(taxonomy_version=2023)` (an `int`) stringified to
+`"2023"` and compared equal to the identity's `"2023"`, so a malformed runtime
+type resolved to `EXACT`/`ACCEPTED`. A `list`, `dict`, `float`, `bool` or arbitrary
+object could equally masquerade as a version, and `as_dict()` emitted non-JSON-safe
+values (a raw list/dict in the audit evidence).
+
+## FIX7-T — the fix
+
+- **Construction-time snapshot.** `ConceptDefinition.__post_init__` now stores
+  `taxonomy_version` as an exact `str`/`None` or the `_INVALID` sentinel via
+  `_freeze_optional_str` (the same helper FIX6 added for `ConceptIdentity`; it uses
+  `str.__str__` so a hostile `str` subclass cannot override normalisation). No
+  caller reference is retained and nothing is coerced through `str()`.
+- **Fail-closed `issues()`.** A sentinel version is refused with
+  `CONCEPT_DEFINITION_INVALID` for any taxonomy; a standard taxonomy still requires
+  a present version (`TAXONOMY_VERSION_MISSING`). Never raises.
+- **No coercion in any comparison.** Every `str()` around a version was replaced by
+  exact equality on validated values. `_namespace_version_binding` gains a
+  `malformed_code` parameter (source definition → `CONCEPT_DEFINITION_INVALID`,
+  target → `CONCEPT_DEFINITION_INVALID`) and compares by exact string equality
+  (retaining the pre-existing whitespace strip). `_compare_fields` reports
+  `src=invalid`/`tgt=invalid` in its status map and refuses malformed versions
+  before any equality test. `resolve_concept` adds an explicit malformed-target
+  refusal ahead of the missing-version check so a list/dict/int is reported as
+  malformed rather than merely absent.
+- **JSON-safe serialization.** `ConceptDefinition.as_dict()` serialises the
+  sentinel to `null`, so every decision snapshot and fingerprint is JSON-safe for
+  any malformed input.
+
+No reason code was added; only existing codes (`CONCEPT_DEFINITION_INVALID`,
+`TAXONOMY_VERSION_MISSING`, `TAXONOMY_VERSION_MISMATCH`,
+`IDENTITY_DEFINITION_VERSION_MISMATCH`, `NAMESPACE_VERSION_MISMATCH`,
+`RULE_SOURCE_VERSION_MISMATCH`, `MAPPING_RULE_VERSION_MISMATCH`) are reused.
+
+## FIX7 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix7_integrity.py` — 59 adversarial tests, groups
+  A–H: standard source and target definitions each independently refuse every
+  malformed type (`2023`, `2023.0`, `True`, `["2023"]`, `{"v":"2023"}`, `object()`);
+  identity/definition binding only accepts an exact matching string; namespace-year
+  binding is exact; source/target comparison never stringifies (two `int 2023`
+  sides do not compare equal); extension scope is preserved for both
+  version-independent and exact-version rules and the independent source/target
+  version axes are kept; refusal evidence is stable after caller mutation; and
+  serialization never raises and never leaks the malformed value.
+- `tests/audit/test_t18_a03_m3_fix7_mutations.py` — 4 patch-based mutation tests,
+  each disabling one FIX-T guard (version snapshot, namespace-year type check,
+  compare-fields equality, target-version licensing) with the upstream snapshot
+  bypassed so the specific downstream guard is shown load-bearing in isolation.
+
+## FIX7 mutation verification (real source-level)
+
+Each mutant was applied to the real `data/sec_concept_resolver.py`, the targeted
+FIX7 suites failed, and the module was restored byte-identically (sha256
+`0a9fbdf8422afd22a6c2d587cd8392cff06b1e8613e868d1affe08b7b3f1352d`):
+
+- **Disable the `ConceptDefinition` version snapshot** (`__post_init__` → no-op) →
+  **16** FIX7 tests fail (list/dict/int retained and never refused).
+- **Reintroduce `str()` coercion in `_namespace_version_binding`** (drop the strict
+  type check) → **1** FIX7 test fails (int `2023` matches `/2023`).
+- **Reintroduce `str()` coercion in `_compare_fields`** → **2** FIX7 tests fail
+  (two `int 2023` sides compare equal).
+- **Reintroduce the original finding-T defect** (snapshot via `str()`) → **32**
+  FIX7 tests fail.
+
+This is recorded separately from the patch/mock mutation suite; the two are not
+conflated.
+
+## FIX7 results
+
+- M3 total: **404 passed** (341 after FIX6 + 59 FIX7 adversarial + 4 FIX7 mutation).
+- M1 + M2: **184 passed**.
+- Full suite: **3516 passed, 7 skipped** (`tests/`); the pre-existing, unrelated
+  `scripts/test_phase1_refactoring.py::test_share_count` collection error remains
+  unchanged (`fixture 'ticker' not found`), untouched by FIX7. (Delta vs FIX6's
+  3455 is +61, the new FIX7 tests.)
+
+## FIX7 regression confirmation (A–S intact)
+
+No prior rejection condition was weakened. All M3/FIX1–FIX6 suites pass unchanged
+(404 = 341 + 63). The A–S guarantees remain enforced, including FIX6's
+`ConceptIdentity` immutability. Real `bool` `is_extension`, valid string versions,
+extension exact-version scope (e.g. source `2022` → target `2023`), and
+version-independent scope are all still accepted (regression guards in group F and
+the M3 suites).
+
+## FIX7 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the FIX7 tests, and M3/agent-state
+documentation. No M4/M5, no production valuation integration, no SOLVED change, no
+PR, no force, no reset. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
+independent review of the complete A–T guarantee.

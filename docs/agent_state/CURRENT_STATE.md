@@ -422,3 +422,37 @@ deep-freeze off → 2 fail); module restored byte-identically (sha256
 
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
 untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+---
+
+## Session 20 — T18-A03-M3-FIX7 (ConceptDefinition.taxonomy_version runtime-type integrity, finding T)
+
+Sixth independent-review remediation of M3. **M3 remains NOT VERIFIED**; only
+finding T was fixed. No M4/M5, no production-valuation integration, no SOLVED
+change, no PR.
+
+- **Root cause** — FIX6 hardened `ConceptIdentity`, but `ConceptDefinition` still
+  stored `taxonomy_version` as a plain `Any` and coerced it with `str()` in every
+  comparison (`_namespace_version_binding`, `_bind_source_identity`,
+  `_compare_fields`, `_rule_version_binding`, `_extension_source_scope_codes`,
+  `_extension_target_version_licensed`, the `resolve_concept` target path, and the
+  accept-path rule filter). `ConceptDefinition(taxonomy_version=2023)` stringified
+  to `"2023"` and resolved to `EXACT`/`ACCEPTED`.
+- **Fix** — `ConceptDefinition.__post_init__` snapshots `taxonomy_version` to an
+  exact `str`/`None` or `_INVALID` via `_freeze_optional_str`; a malformed version
+  is refused by `issues()` as `CONCEPT_DEFINITION_INVALID` (never raised, never
+  coerced). Every `str()` version comparison replaced by exact equality on
+  validated values; `_namespace_version_binding` gains a `malformed_code`
+  parameter; `resolve_concept` refuses a malformed target version ahead of the
+  missing-version check; `as_dict()` serialises the sentinel to `null` (JSON-safe).
+
+Tests: 59 new adversarial (groups A–H) + 4 new mutation (patch-based). M3 total
+**404 passed**; M1+M2 184 passed. Full suite **3516 passed, 7 skipped** (`tests/`);
+the pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+collection error remains unchanged. Four real source-level mutants each killed
+(snapshot off → 16 fail; ns type-check off → 1 fail; compare coercion → 2 fail;
+original `str()` snapshot → 32 fail); module restored byte-identically (sha256
+`0a9fbdf8422afd22a6c2d587cd8392cff06b1e8613e868d1affe08b7b3f1352d`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
