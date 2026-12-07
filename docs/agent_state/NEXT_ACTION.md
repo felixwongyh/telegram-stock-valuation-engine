@@ -118,3 +118,44 @@ independent review. M3 remains **NOT VERIFIED**; only findings FIX-G..L fixed.
 `tests/audit/test_t18_a03_m3_fix2_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
 resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX2 until
 reviewed.
+
+---
+
+## Update — Session 18 (T18-A03-M3-FIX4 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX4 extension prefix binding & version scope — **DONE**,
+awaiting independent review. M3 remains **NOT VERIFIED**; only findings O, P, Q
+fixed. No M4/M5, no production-valuation integration, no SOLVED change, no PR.
+
+- **FIX-O** — an extension/unknown-taxonomy prefix QName now requires an explicit
+  `prefix → namespace` binding. Missing → `PREFIX_BINDING_MISSING`; conflicting →
+  `PREFIX_BINDING_CONFLICT`; malformed container/non-string → `PREFIX_BINDING_INVALID`
+  (new). Standard taxonomies keep the registry binding; an expanded QName needs no
+  binding. `concept_identity_from_observation` gains a validated `prefix_bindings`
+  parameter and can no longer manufacture a binding.
+- **FIX-P** — every extension source rule must carry an explicit version scope:
+  exact-version match, or `source_version_independent=True` (real `bool`; a non-bool
+  fails closed as `MAPPING_RULE_INVALID`). Missing → `RULE_SOURCE_SCOPE_MISSING`;
+  contradictory (independent + pinned version) → `RULE_SOURCE_SCOPE_CONTRADICTORY`
+  (new).
+- **FIX-Q** — the forced source==target version equality now applies only to a
+  standard source; an extension→standard mapping authorises the source version via
+  FIX-N/FIX-P and the target version via FIX-J, so the two need not be equal.
+  Standard sources keep the strict equality requirement.
+
+Tests: 32 new adversarial + 4 new mutation. M3 + FIX4 total **259 passed**; M1+M2
+184 passed. Full suite **3355 passed, 25 skipped, 1 error** — the error is the
+pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+(`fixture 'ticker' not found`). All three FIX4 guards source-mutation-verified
+load-bearing (real source edited → targeted test failed → module restored
+byte-identically, sha256 `1748a79d10ca398e9fda3530745c281b5381258ec80021810aa6f46e35eeecde`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (tip via
+`git ls-remote`). No PR, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX4
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX4, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix4_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
+resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX4 until
+reviewed.

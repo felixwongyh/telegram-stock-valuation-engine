@@ -50,6 +50,7 @@ production code may not be its own oracle.
 | T18-A03-M3-FIX1 | Integrity remediation FIX-A..F | DONE | 48 orig adversarial (unchanged) + 9 orig mutation retargeted + 62 new adversarial + 8 new mutation; all 6 guards source-mutation-verified (module restored byte-identical); 43 reason codes; awaiting review |
 | T18-A03-M3-FIX2 | Taxonomy + evidence integrity FIX-G..L | DONE | 43 new adversarial + 11 new mutation; M3 total 181; all 6 guards source-mutation-verified (module restored byte-identical); awaiting review |
 | T18-A03-M3-FIX3 | QName namespace binding + extension source scope (M, N) | DONE | 35 new adversarial + 7 new mutation; M3 total 223; all 3 guards source-mutation-verified (module restored byte-identical); awaiting review |
+| T18-A03-M3-FIX4 | Extension prefix binding + explicit source-version scope + independent source/target versions (O, P, Q) | DONE | 32 new adversarial + 4 new mutation; M3 total 259; all 3 guards source-mutation-verified (module restored byte-identical, sha256 1748a79d…); awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

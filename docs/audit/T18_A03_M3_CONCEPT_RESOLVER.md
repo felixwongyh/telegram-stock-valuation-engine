@@ -533,3 +533,111 @@ Touches only `data/sec_concept_resolver.py`, the M3/FIX3 tests, and M3/agent-sta
 documentation. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
 integration, no SOLVED change, no PR, no force, no reset.
+
+# FIX4 — Extension prefix binding & version scope (O, P, Q)
+
+Independent-review findings O, P and Q were remediated under FIX4. Only these
+three were in scope; M4/M5, production-valuation integration, SOLVED status and a
+PR remain out of scope. `main` stays at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX4-O — an extension prefix QName needs an explicit binding
+
+**Defect.** FIX-M made an explicit `prefix → namespace` binding *required* only in
+the docstring; the code applied it to standard taxonomies (registry) and treated a
+missing binding for an extension/unknown taxonomy as acceptable. An extension
+prefix QName such as `acme:TotalRevenue` was therefore accepted on the strength of
+the prefix text and the declared `namespace` field alone — the prefix text never
+proved the URI.
+
+**Fix.** `_prefix_binding_codes` now, for a non-standard (extension/unknown)
+taxonomy, requires the binding:
+
+- absent → `PREFIX_BINDING_MISSING`;
+- present but a different URI → `PREFIX_BINDING_CONFLICT`;
+- a non-mapping container or non-string value → `PREFIX_BINDING_INVALID` (new).
+
+Standard taxonomies keep the deterministic registry binding (prefix must equal the
+taxonomy id; a contradicting explicit binding is `PREFIX_BINDING_CONFLICT`). An
+expanded QName carries its own URI and needs no binding. The source *definition*
+inherits the identity's binding (they are already proven equal by FIX-A) rather than
+demanding a duplicate. `concept_identity_from_observation` gains an explicit
+`prefix_bindings` parameter and validates it — it can no longer manufacture a
+binding for an extension concept. The refusal records the actual binding (or its
+absence) in `binding_evidence.qname_binding`; it never invents one.
+
+## FIX4-P — an extension rule must explicitly cover the source version
+
+**Defect.** An extension source with no taxonomy version, matched by a rule that
+was neither versioned nor marked independent, was silently treated as covered:
+missing version scope was read as "applies to everything".
+
+**Fix.** `_extension_source_scope_codes` now requires, for every extension source,
+exactly one explicit coverage mode:
+
+- **exact version** — source and rule both carry a version and they match;
+- **explicit version-independent** — `source_version_independent` is exactly
+  `True` (a real `bool`; a non-bool fails closed as `MAPPING_RULE_INVALID`).
+
+An unversioned source with neither mode is `RULE_SOURCE_SCOPE_MISSING`; a versioned
+source whose rule carries no version (without independence) is also
+`RULE_SOURCE_SCOPE_MISSING`; a mismatch is `RULE_SOURCE_VERSION_MISMATCH`. A rule
+that declares version-independence *and* pins a version is contradictory →
+`RULE_SOURCE_SCOPE_CONTRADICTORY` (new).
+
+## FIX4-Q — source and target versions bind independently
+
+**Defect.** The Step-6 version gate forced the target definition's version to equal
+the source identity's version for *every* source. For an extension→standard
+mapping the source version (extension taxonomy) and target version (standard
+taxonomy) are distinct axes, so a legitimately version-different mapping was
+refused.
+
+**Fix.** The forced source==target equality now applies only to a standard source.
+An extension source is authorised on the source side by FIX-N/FIX-P and on the
+target side by FIX-J `target_taxonomy_version`; FIX-H still binds the target version
+to its own namespace year. Standard sources keep the strict equality requirement.
+
+## FIX4 reason codes added
+
+`PREFIX_BINDING_INVALID`, `RULE_SOURCE_SCOPE_CONTRADICTORY`.
+
+## FIX4 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix4_integrity.py` — 32 adversarial tests: extension
+  prefix with no/hostile/other-prefix/malformed/non-string binding; standard-prefix
+  registry binding preserved and conflict refused; expanded QName needs no binding;
+  binding evidence recorded and not fabricated; M2 bridge binding gate; FIX-P
+  missing/exact/mismatch/contradictory/invalid-type scope; FIX-Q unequal versions
+  accepted, per-side scope still enforced, standard-source strictness preserved.
+- `tests/audit/test_t18_a03_m3_fix4_mutations.py` — 4 patch-based mutation tests,
+  each disabling one production guard (`_prefix_binding_codes`,
+  `_extension_source_scope_codes`, and the FIX-Q equality gate).
+- Existing M3/FIX1/FIX2/FIX3 fixtures were completed (extension sources now carry
+  `prefix_bindings`; unversioned-source rules carry
+  `source_version_independent=True`; versioned-source rules carry
+  `source_version_independent=False`). No assertion was weakened. Two FIX3 tests
+  that encoded the old (contradictory) semantics were corrected: versioned-source
+  scope tests now set exact-version scope, and
+  `test_n_source_and_target_versions_need_not_be_equal` now uses genuinely unequal
+  versions (2022 vs 2023) instead of equal ones.
+
+M3 + FIX4: **259 passed**. M1+M2: 184 passed. Full suite: **3355 passed, 25
+skipped, 1 error** — the error is the pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count` (`fixture 'ticker' not
+found`), untouched by FIX4.
+
+**Source-level mutation verification** was run for all three FIX4 guards — mandatory
+extension prefix binding, explicit source-version coverage, and independent
+source/target version binding. Each mutation was applied to the real
+`data/sec_concept_resolver.py`, the targeted FIX4 tests failed, and the module was
+restored byte-identically (sha256
+`1748a79d10ca398e9fda3530745c281b5381258ec80021810aa6f46e35eeecde`). This is
+recorded separately from the monkeypatch mutation suite; the two are not conflated.
+
+## FIX4 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the M3/FIX1/FIX2/FIX3/FIX4 tests, and
+M3/agent-state documentation. No M4/M5, no production valuation integration, no
+SOLVED change, no PR, no force, no reset. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.

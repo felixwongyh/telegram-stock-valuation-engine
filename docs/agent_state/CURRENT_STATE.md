@@ -314,3 +314,48 @@ byte-identical (sha256 `84b10c702c60ae5258864188d2f8e7e35428023b148a78b11dc97426
 
 `main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
 no reset.
+
+---
+
+## Session 18 — T18-A03-M3-FIX4 (extension prefix binding & version scope, O/P/Q)
+
+Third independent-review remediation of M3. **M3 remains NOT VERIFIED**; only
+findings O, P, Q were fixed. No M4/M5, no production-valuation integration, no
+SOLVED change, no PR.
+
+- **FIX-O** — an extension/unknown-taxonomy prefix QName now requires an explicit
+  `prefix → namespace` binding (`_prefix_binding_codes`): missing →
+  `PREFIX_BINDING_MISSING`; conflicting → `PREFIX_BINDING_CONFLICT`; malformed
+  container/non-string → `PREFIX_BINDING_INVALID` (new). Standard taxonomies keep
+  the registry binding; expanded QNames need none. The source definition inherits
+  the identity's binding (already proven equal by FIX-A). The M2 bridge
+  `concept_identity_from_observation` gains a validated `prefix_bindings` argument
+  and can no longer manufacture a binding for an extension concept.
+- **FIX-P** — `_extension_source_scope_codes` requires every extension rule to
+  carry an explicit version scope: an exact-version match, or
+  `source_version_independent=True` (a real `bool`; non-bool fails closed as
+  `MAPPING_RULE_INVALID`). Missing → `RULE_SOURCE_SCOPE_MISSING`; contradictory
+  (independent + pinned version) → `RULE_SOURCE_SCOPE_CONTRADICTORY` (new).
+- **FIX-Q** — the Step-6 forced source==target version equality now applies only to
+  a standard source. An extension→standard mapping authorises the source version by
+  FIX-N/FIX-P and the target version by FIX-J, so the two versions need not match;
+  standard sources keep strict equality.
+
+Reason codes: 56 total (`PREFIX_BINDING_INVALID`, `RULE_SOURCE_SCOPE_CONTRADICTORY`
+added under FIX4).
+
+Tests: 32 new adversarial (`test_t18_a03_m3_fix4_integrity.py`) + 4 new mutation
+(`test_t18_a03_m3_fix4_mutations.py`). M3 + FIX4 total **259 passed**; M1+M2 184
+passed. Full suite **3355 passed, 25 skipped, 1 error** (pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count`, `fixture 'ticker' not
+found`). Existing M3/FIX1/FIX2/FIX3 fixtures were completed (bindings, version
+scope) without weakening any assertion; two FIX3 tests encoding the old
+contradictory semantics were corrected.
+
+**Source-level mutation verification** for all three FIX4 guards: real module
+edited → targeted test failed → module restored byte-identically (sha256
+`1748a79d10ca398e9fda3530745c281b5381258ec80021810aa6f46e35eeecde`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (tip via
+`git ls-remote`). No PR, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
