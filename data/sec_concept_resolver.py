@@ -51,6 +51,21 @@ FIX1 (integrity remediation) additions, marked inline:
   ``bool()`` coercion) and preserves M2's complete ``.issues()`` gate.
 * **FIX-F** — ``MappingDecision`` carries full audit evidence with a stable,
   deterministic fingerprint.
+
+FIX2 (taxonomy and evidence integrity) additions, marked inline:
+* **FIX-G** — the target definition's taxonomy identity is mandatory and must
+  agree with its namespace and QName prefix; no conditional skip when it is None.
+* **FIX-H** — a namespace's embedded year is bound to the declared taxonomy
+  version (both source and target); a year-bearing namespace may not disagree.
+* **FIX-I** — the M2 bridge binds provenance taxonomy to the caller's taxonomy;
+  conflicting or malformed provenance taxonomy refuses.
+* **FIX-J** — an extension→standard rule must explicitly license the *target*
+  taxonomy version (``target_taxonomy_version``); a generic rule cannot silently
+  authorise an arbitrary target version.
+* **FIX-K** — an ``AMBIGUOUS`` decision retains every candidate, its definition
+  and every licensing rule; ordering never changes the decision or fingerprint.
+* **FIX-L** — nested audit evidence is deep-frozen; ``as_dict()`` returns an
+  independent copy and the fingerprint is stable for the decision's lifetime.
 """
 from __future__ import annotations
 
@@ -58,7 +73,8 @@ import hashlib
 import json
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------------------
@@ -115,6 +131,19 @@ class ConceptReasonCode(str, Enum):
     # --- extension handling ----------------------------------------------
     EXTENSION_MAPPING_UNSUPPORTED = "EXTENSION_MAPPING_UNSUPPORTED"
     EXTENSION_TO_STANDARD_UNPROVEN = "EXTENSION_TO_STANDARD_UNPROVEN"
+
+    # --- FIX-G: target taxonomy identity ---------------------------------
+    TARGET_TAXONOMY_MISSING = "TARGET_TAXONOMY_MISSING"
+    TARGET_TAXONOMY_MISMATCH = "TARGET_TAXONOMY_MISMATCH"
+
+    # --- FIX-H: namespace <-> definition version binding -----------------
+    NAMESPACE_VERSION_AMBIGUOUS = "NAMESPACE_VERSION_AMBIGUOUS"
+
+    # --- FIX-I: M2 provenance taxonomy binding ---------------------------
+    PROVENANCE_TAXONOMY_MISMATCH = "PROVENANCE_TAXONOMY_MISMATCH"
+
+    # --- FIX-J: extension target-version licensing -----------------------
+    RULE_TARGET_VERSION_UNSCOPED = "RULE_TARGET_VERSION_UNSCOPED"
 
     # --- ambiguity / conflicts -------------------------------------------
     AMBIGUOUS_MAPPING = "AMBIGUOUS_MAPPING"
@@ -318,6 +347,47 @@ def _is_standard_namespace(ns: Any, taxonomy: Optional[str] = None) -> bool:
     return True
 
 
+def _namespace_version_binding(
+    namespace: Any, declared_version: Any, *, require_declared: bool = False
+) -> List[ConceptReasonCode]:
+    """FIX-H: bind a standard namespace's embedded year to a declared version.
+
+    Explicit policy (standard taxonomy namespaces only — an issuer extension
+    namespace's year is part of the issuer URI, not a taxonomy version, and is
+    not version-constrained here):
+
+    * **Namespace carries a year** (``.../us-gaap/2023``): the declared version
+      MUST be present and equal that year. A missing or different declared
+      version refuses — a year-bearing namespace cannot silently disagree with
+      the definition's version.
+    * **Namespace carries no year**: the namespace asserts nothing about the
+      version, so a declared version is accepted as the sole version evidence.
+      When ``require_declared`` is set (standard taxonomies), a missing declared
+      version refuses.
+
+    Version compatibility is never inferred merely because two version strings
+    happen to match; it is proven against the namespace identity here.
+    """
+    codes: List[ConceptReasonCode] = []
+    parsed = _parse_namespace(namespace)
+    if parsed is None:
+        codes.append(ConceptReasonCode.NAMESPACE_INVALID)
+        return codes
+    if _taxonomy_for_namespace(parsed) is None:
+        # Not a recognised standard taxonomy namespace: no version assertion.
+        return codes
+    has_declared = not _blank(declared_version)
+    if parsed.version is not None:
+        # A year-bearing namespace fixes the version.
+        if not has_declared:
+            codes.append(ConceptReasonCode.NAMESPACE_VERSION_AMBIGUOUS)
+        elif str(declared_version).strip() != parsed.version:
+            codes.append(ConceptReasonCode.NAMESPACE_VERSION_MISMATCH)
+    elif require_declared and not has_declared:
+        codes.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
+    return list(dict.fromkeys(codes))
+
+
 # ---------------------------------------------------------------------------
 # Concept identity — the raw concept as it appears in the filing
 # ---------------------------------------------------------------------------
@@ -376,13 +446,9 @@ class ConceptIdentity:
                 if resolved is None:
                     out.append(ConceptReasonCode.TAXONOMY_UNKNOWN)
                 elif self.taxonomy in _STANDARD_TAXONOMIES:
-                    # Version binding: namespace year must match declared version.
-                    if parsed.version is not None and self.taxonomy_version is not None:
-                        if parsed.version != str(self.taxonomy_version).strip():
-                            out.append(ConceptReasonCode.NAMESPACE_VERSION_MISMATCH)
-                    # A standard taxonomy requires a version to authorise.
-                    if _blank(self.taxonomy_version):
-                        out.append(ConceptReasonCode.TAXONOMY_VERSION_MISSING)
+                    # FIX-H: namespace year must bind to the declared version.
+                    out.extend(_namespace_version_binding(
+                        self.namespace, self.taxonomy_version, require_declared=True))
 
         if not isinstance(self.is_extension, bool):
             out.append(ConceptReasonCode.MAPPING_PROVENANCE_INVALID)
@@ -578,6 +644,12 @@ class MappingRule:
     and label equality are never rules. ``taxonomy`` and ``taxonomy_version``
     participate in authorization (FIX-D): a rule must be authored against the
     same taxonomy and version as the source identity.
+
+    FIX-J: ``target_taxonomy_version`` is the standard-taxonomy version the rule
+    explicitly licenses on the *target* side. For an extension→standard mapping
+    it is mandatory and must equal the target definition's version — a rule with
+    no target-version scope may not silently authorise an arbitrary target
+    version.
     """
 
     rule_id: str
@@ -587,6 +659,7 @@ class MappingRule:
     taxonomy: str
     taxonomy_version: Optional[str] = None
     rationale: str = ""
+    target_taxonomy_version: Optional[str] = None
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
@@ -599,6 +672,8 @@ class MappingRule:
             out.append(ConceptReasonCode.MAPPING_RULE_INVALID)
         if not _is_str(self.version) or _blank(self.version):
             out.append(ConceptReasonCode.MAPPING_RULE_VERSION_MISSING)
+        if self.target_taxonomy_version is not None and not _is_str(self.target_taxonomy_version):
+            out.append(ConceptReasonCode.MAPPING_RULE_INVALID)
         return tuple(dict.fromkeys(out))
 
     def as_dict(self) -> Dict[str, Any]:
@@ -609,6 +684,7 @@ class MappingRule:
             "target_qname": self.target_qname,
             "taxonomy": self.taxonomy,
             "taxonomy_version": self.taxonomy_version,
+            "target_taxonomy_version": self.target_taxonomy_version,
             "rationale": self.rationale,
         }
 
@@ -657,7 +733,33 @@ class MappingEvidence:
 
 
 # ---------------------------------------------------------------------------
-# FIX-F: Mapping decision — the final, auditable result
+# FIX-L: deep immutability for nested audit evidence
+# ---------------------------------------------------------------------------
+def _deep_freeze(obj: Any) -> Any:
+    """Recursively convert dict/list to immutable, JSON-ordered structures.
+
+    Dicts become :class:`types.MappingProxyType` (read-only views) and lists
+    become tuples, so no caller can mutate stored audit evidence through any
+    nested level. Scalars pass through unchanged.
+    """
+    if isinstance(obj, dict):
+        return MappingProxyType({k: _deep_freeze(v) for k, v in obj.items()})
+    if isinstance(obj, (list, tuple)):
+        return tuple(_deep_freeze(v) for v in obj)
+    return obj
+
+
+def _deep_thaw(obj: Any) -> Any:
+    """Recursively convert immutable structures back to plain JSON-safe types."""
+    if isinstance(obj, Mapping):
+        return {k: _deep_thaw(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_deep_thaw(v) for v in obj]
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# FIX-F / FIX-K / FIX-L: Mapping decision — final, auditable, immutable result
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class MappingDecision:
@@ -668,6 +770,14 @@ class MappingDecision:
     taxonomy, taxonomy version, rationale), per-field status, reason codes and a
     stable fingerprint. Serialization is deterministic and contains no
     unserializable runtime objects.
+
+    FIX-L: nested evidence is deep-frozen at construction (``__post_init__``), so
+    callers cannot mutate stored definitions/rule/candidates through any nested
+    level. ``as_dict()`` returns a fresh, independent, JSON-safe copy.
+
+    FIX-K: an ``AMBIGUOUS`` decision retains *every* licensed candidate, its
+    definition, and every licensing rule — never a first-picked one — so the
+    ambiguity is fully auditable.
     """
 
     source: ConceptIdentity
@@ -682,6 +792,18 @@ class MappingDecision:
     not_applicable_attributes: Tuple[str, ...] = ()
     reason_codes: Tuple[ConceptReasonCode, ...] = ()
     detail: str = ""
+    # FIX-K: full ambiguity evidence (empty for unambiguous decisions).
+    candidate_qnames: Tuple[str, ...] = ()
+    candidate_definitions: Tuple[Dict[str, Any], ...] = ()
+    licensing_rules: Tuple[Dict[str, Any], ...] = ()
+
+    def __post_init__(self) -> None:
+        # Deep-freeze every nested evidence structure (FIX-L).
+        object.__setattr__(self, "source_definition", _deep_freeze(self.source_definition))
+        object.__setattr__(self, "target_definition", _deep_freeze(self.target_definition))
+        object.__setattr__(self, "rule", _deep_freeze(self.rule))
+        object.__setattr__(self, "candidate_definitions", _deep_freeze(self.candidate_definitions))
+        object.__setattr__(self, "licensing_rules", _deep_freeze(self.licensing_rules))
 
     @property
     def accepted(self) -> bool:
@@ -700,19 +822,23 @@ class MappingDecision:
         return self.rule.get("version") if self.rule else None
 
     def as_dict(self) -> Dict[str, Any]:
+        """Return a fresh, independent, JSON-safe copy of the audit evidence."""
         return {
             "source": self.source.as_dict(),
             "status": self.status.value,
             "target_qname": self.target_qname,
-            "source_definition": self.source_definition,
-            "target_definition": self.target_definition,
-            "rule": self.rule,
+            "source_definition": _deep_thaw(self.source_definition),
+            "target_definition": _deep_thaw(self.target_definition),
+            "rule": _deep_thaw(self.rule),
             "field_status": [list(p) for p in sorted(self.field_status)],
             "checked_attributes": sorted(set(self.checked_attributes)),
             "missing_attributes": sorted(set(self.missing_attributes)),
             "not_applicable_attributes": sorted(set(self.not_applicable_attributes)),
             "reason_codes": sorted({c.value for c in self.reason_codes}),
             "detail": self.detail,
+            "candidate_qnames": list(self.candidate_qnames),
+            "candidate_definitions": _deep_thaw(self.candidate_definitions),
+            "licensing_rules": _deep_thaw(self.licensing_rules),
         }
 
     def canonical_hash(self) -> str:
@@ -765,6 +891,9 @@ def _ambiguous(
     detail: str = "",
     field_status: Tuple[Tuple[str, str], ...] = (),
     source_definition: Optional[ConceptDefinition] = None,
+    candidate_qnames: Tuple[str, ...] = (),
+    candidate_definitions: Tuple[ConceptDefinition, ...] = (),
+    licensing_rules: Tuple[MappingRule, ...] = (),
 ) -> MappingDecision:
     return MappingDecision(
         source=source,
@@ -773,6 +902,14 @@ def _ambiguous(
         field_status=field_status,
         reason_codes=tuple(dict.fromkeys(codes)),
         detail=detail,
+        candidate_qnames=tuple(sorted(candidate_qnames)),
+        candidate_definitions=tuple(
+            d.as_dict() for d in sorted(candidate_definitions, key=lambda c: c.qname)),
+        licensing_rules=tuple(
+            r.as_dict() for r in sorted(
+                licensing_rules,
+                key=lambda r: (r.rule_id, r.version, r.target_qname,
+                               r.taxonomy_version or "", r.target_taxonomy_version or ""))),
     )
 
 
@@ -811,6 +948,10 @@ def _bind_source_identity(
     if src_id.taxonomy_version is not None or src_def.taxonomy_version is not None:
         if str(src_id.taxonomy_version) != str(src_def.taxonomy_version):
             codes.append(ConceptReasonCode.IDENTITY_DEFINITION_VERSION_MISMATCH)
+
+    # FIX-H: the definition's namespace year must bind to its declared version
+    # (a year-bearing standard namespace cannot disagree with the definition).
+    codes.extend(_namespace_version_binding(src_def.namespace, src_def.taxonomy_version))
 
     # QName prefix must be consistent with the taxonomy (both sides).
     for obj in (src_id, src_def):
@@ -1034,7 +1175,10 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
     for r in matched_rules:
         by_rule_id.setdefault(r.rule_id, []).append(r)
     for rid, group in by_rule_id.items():
-        signatures = {(g.version, g.target_qname, g.taxonomy_version) for g in group}
+        signatures = {
+            (g.version, g.target_qname, g.taxonomy_version, g.target_taxonomy_version)
+            for g in group
+        }
         if len(signatures) > 1:
             return _refuse(
                 src_id,
@@ -1070,12 +1214,18 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
         )
 
     # Step 5 — more than one distinct target is ambiguous; never pick one.
+    # FIX-K: retain every licensed candidate, its definition and every rule, so
+    # the ambiguity is fully auditable (never a first-picked candidate).
     if len(licensed_targets) > 1:
         return _ambiguous(
             src_id,
             [ConceptReasonCode.MULTIPLE_CANDIDATES, ConceptReasonCode.AMBIGUOUS_MAPPING],
             detail=f"rule(s) license {len(licensed_targets)} distinct targets: {licensed_targets}",
             source_definition=src_def,
+            candidate_qnames=tuple(licensed_targets),
+            candidate_definitions=tuple(defs_by_qname[t] for t in licensed_targets),
+            licensing_rules=tuple(
+                r for r in matched_rules if r.target_qname in licensed_targets),
         )
 
     target_qname = licensed_targets[0]
@@ -1112,11 +1262,32 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
             source_definition=src_def,
             target_definition=tgt_def,
         )
-    if _is_str(tgt_def.taxonomy) and tgt_def.taxonomy != resolved_tgt:
+    # FIX-G: the target taxonomy identity is mandatory — it may not be omitted,
+    # blank, malformed, or disagree with the resolved namespace. There is no
+    # conditional skip when taxonomy is None.
+    if not _is_str(tgt_def.taxonomy) or _blank(tgt_def.taxonomy):
         return _refuse(
             src_id,
-            [ConceptReasonCode.NAMESPACE_TAXONOMY_MISMATCH],
+            [ConceptReasonCode.TARGET_TAXONOMY_MISSING],
+            detail="target definition has no taxonomy identity",
+            source_definition=src_def,
+            target_definition=tgt_def,
+        )
+    if tgt_def.taxonomy != resolved_tgt:
+        return _refuse(
+            src_id,
+            [ConceptReasonCode.TARGET_TAXONOMY_MISMATCH],
             detail="target taxonomy disagrees with its namespace",
+            source_definition=src_def,
+            target_definition=tgt_def,
+        )
+    # FIX-G: the target QName prefix must agree with the target taxonomy.
+    tgt_parts = _split_qname(tgt_def.qname)
+    if tgt_parts is not None and not tgt_parts[0].startswith("{") and tgt_parts[0] != tgt_def.taxonomy:
+        return _refuse(
+            src_id,
+            [ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT],
+            detail="target QName prefix disagrees with the target taxonomy",
             source_definition=src_def,
             target_definition=tgt_def,
         )
@@ -1139,6 +1310,39 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
                 target_definition=tgt_def,
             )
 
+    # FIX-H: the target definition's namespace year must bind to its declared
+    # version (a year-bearing standard namespace cannot disagree). Checked after
+    # FIX-D so a genuine source/target version difference is reported as such,
+    # while an internally inconsistent target definition is still refused.
+    tgt_ns_codes = _namespace_version_binding(tgt_def.namespace, tgt_def.taxonomy_version)
+    if tgt_ns_codes:
+        return _refuse(
+            src_id,
+            tgt_ns_codes,
+            detail="target definition namespace version disagrees with its declared version",
+            source_definition=src_def,
+            target_definition=tgt_def,
+        )
+
+    # FIX-J: an extension→standard mapping's target version must be *explicitly
+    # licensed by the rule*. The rule's target_taxonomy_version must be present
+    # and equal the target definition's version — a rule without a target-version
+    # scope may not silently authorise an arbitrary target taxonomy version.
+    if src_id.is_extension:
+        target_rules = [r for r in matched_rules if r.target_qname == target_qname]
+        if not any(
+            not _blank(r.target_taxonomy_version)
+            and str(r.target_taxonomy_version).strip() == str(tgt_def.taxonomy_version).strip()
+            for r in target_rules
+        ):
+            return _refuse(
+                src_id,
+                [ConceptReasonCode.RULE_TARGET_VERSION_UNSCOPED],
+                detail="extension rule does not explicitly license the target taxonomy version",
+                source_definition=src_def,
+                target_definition=tgt_def,
+            )
+
     # Step 7 — FIX-B: explicit structural comparison.
     codes, status_map, checked, not_applicable = _compare_fields(
         src_def, tgt_def, require_version=not src_id.is_extension)
@@ -1155,9 +1359,19 @@ def resolve_concept(evidence: MappingEvidence) -> MappingDecision:
             target_definition=tgt_def,
         )
 
-    # Step 8 — accept. Deterministic rule selection.
+    # Step 8 — accept. Deterministic rule selection. For an extension the
+    # recorded rule is the one that explicitly licenses the target version
+    # (FIX-J), so the audit evidence names the rule that actually authorised it.
+    candidate_licensors = [r for r in matched_rules if r.target_qname == target_qname]
+    if src_id.is_extension:
+        version_scoped = [
+            r for r in candidate_licensors
+            if not _blank(r.target_taxonomy_version)
+            and str(r.target_taxonomy_version).strip() == str(tgt_def.taxonomy_version).strip()
+        ]
+        candidate_licensors = version_scoped or candidate_licensors
     licensing = sorted(
-        (r for r in matched_rules if r.target_qname == target_qname),
+        candidate_licensors,
         key=lambda r: (r.rule_id, r.version),
     )[0]
 
@@ -1226,8 +1440,10 @@ def concept_identity_from_observation(
     issue, or raises, or returns something other than a tuple of
     ``FilingFactIssue``, the bridge refuses.
 
-    M2's provenance does not carry the namespace URI or taxonomy version; the
-    caller supplies them from the taxonomy layer, and they are validated here.
+    M2's provenance optionally carries a taxonomy id but not the namespace URI or
+    taxonomy version; the caller supplies those from the taxonomy layer, and they
+    are validated here. When M2 provenance *does* carry a taxonomy, it is bound to
+    the caller's taxonomy (FIX-I) — a conflict refuses.
 
     Returns ``(identity_or_None, refusal_codes)``.
     """
@@ -1279,9 +1495,27 @@ def concept_identity_from_observation(
     if not _is_str(concept) or _blank(concept) or " " in concept.strip():
         return _fail(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
 
+    # FIX-I: bind M2 provenance taxonomy to the caller-supplied taxonomy. M2
+    # provenance optionally carries the taxonomy; when present it must be a
+    # well-formed string that agrees exactly with the caller's taxonomy. Caller
+    # parameters can never override a conflicting M2 provenance value. A *missing*
+    # M2 taxonomy is accepted only because the caller supplies it from the
+    # taxonomy layer and it is independently validated against the namespace
+    # above; a present-but-malformed value is refused, never coerced.
+    prov_taxonomy = getattr(prov, "taxonomy", None)
+    if prov_taxonomy is not None:
+        if not _is_str(prov_taxonomy) or _blank(prov_taxonomy):
+            return _fail(ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH)
+        if prov_taxonomy.strip() != taxonomy:
+            return _fail(ConceptReasonCode.PROVENANCE_TAXONOMY_MISMATCH)
+
     qname = concept if ":" in concept else f"{taxonomy}:{concept}"
     if _split_qname(qname) is None:
         return _fail(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
+    # FIX-I: a prefixed concept must agree with the (bound) taxonomy.
+    prefix = _split_qname(qname)[0]
+    if not prefix.startswith("{") and prefix != taxonomy:
+        return _fail(ConceptReasonCode.QNAME_TAXONOMY_INCONSISTENT)
 
     identity = ConceptIdentity(
         qname=qname,

@@ -209,10 +209,12 @@ def test_extension_fail_closed_guard_is_load_bearing():
     tgt = defn()  # us-gaap:Revenues in a standard namespace
     good_rule = rule(rule_id="ext", source_qname="acme:TotalRevenue",
                      target_qname="us-gaap:Revenues", taxonomy="acme",
-                     taxonomy_version=None, rationale="issuer maps per 10-K note")
+                     taxonomy_version=None, target_taxonomy_version="2023",
+                     rationale="issuer maps per 10-K note")
     blank_rationale_rule = rule(rule_id="ext", source_qname="acme:TotalRevenue",
                                 target_qname="us-gaap:Revenues", taxonomy="acme",
-                                taxonomy_version=None, rationale="")
+                                taxonomy_version=None, target_taxonomy_version="2023",
+                                rationale="")
 
     # (a) No rule -> refused by the extension guard.
     d0 = decide(src, src_def, [tgt], [])
