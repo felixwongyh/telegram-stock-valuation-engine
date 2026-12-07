@@ -649,8 +649,15 @@ def _provenance_taxonomy_codes(prov: Any, taxonomy: str) -> List[ConceptReasonCo
 
 
 # ---------------------------------------------------------------------------
-# FIX-R1: immutable prefix-binding snapshot
+# FIX-R1 / FIX-S: immutable runtime snapshot of ConceptIdentity
 # ---------------------------------------------------------------------------
+#: Sentinel stored when a single-valued field (``qname``, ``namespace``,
+#: ``taxonomy``, ``taxonomy_version``, ``source_evidence_id``, ``source_sha256``,
+#: ``is_extension``) holds a malformed runtime value. A field holding this marker
+#: is never trusted and is refused with a stable reason code via
+#: :meth:`ConceptIdentity.issues`; it is never raised during construction.
+_INVALID = object()
+
 #: Sentinel stored when ``prefix_bindings`` is malformed. A non-None value here
 #: means the bindings are invalid and must be refused (never partially trusted).
 _INVALID_BINDINGS = object()
@@ -679,16 +686,51 @@ def _freeze_prefix_bindings(value: Any) -> Any:
         return _INVALID_BINDINGS
     snapshot: Dict[str, str] = {}
     for k, v in value.items():
-        if not _is_str(k) or not _is_str(v):
+        if not isinstance(k, str) or not isinstance(v, str):
             return _INVALID_BINDINGS
-        if _blank(k) or _blank(v):
+        plain_k, plain_v = str.__str__(k), str.__str__(v)
+        if _blank(plain_k) or _blank(plain_v):
             return _INVALID_BINDINGS
-        snapshot[k] = v
+        snapshot[plain_k] = plain_v
     return MappingProxyType(snapshot)
 
 
+def _freeze_optional_str(value: Any) -> Any:
+    """FIX-S: snapshot an optional string field without coercing.
+
+    ``None`` stays ``None``. A ``str`` (including a subclass) is normalised to an
+    exact ``str`` via ``str.__str__`` — which copies the C-level representation
+    without invoking an overridden ``__str__``/``__eq__``/``__hash__`` — so a
+    hostile subclass can neither retain a mutable payload nor make ``hash``/``eq``
+    raise. Anything else (a list, dict, int, bool, or arbitrary object) becomes
+    :data:`_INVALID`, so no foreign/mutable object is retained or coerced. The
+    failure is reported by :meth:`ConceptIdentity.issues`, not raised here.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return str.__str__(value)
+    return _INVALID
+
+
+def _freeze_extension_flag(value: Any) -> Any:
+    """FIX-S: snapshot ``is_extension`` strictly as an exact ``bool`` (no truthiness).
+
+    An exact ``bool`` is stored as-is. Anything else (``0``/``1``, a ``bool``
+    subclass, ``"true"``, ``[]``, ``{}``, an arbitrary object) becomes
+    :data:`_INVALID` — no truthiness coercion, no silent acceptance. Reported by
+    :meth:`ConceptIdentity.issues`.
+    """
+    return value if type(value) is bool else _INVALID
+
+
 def _identity_field_tuple(identity: "ConceptIdentity") -> Tuple[Any, ...]:
-    """Hashable, mapping-normalised view of a :class:`ConceptIdentity`."""
+    """Hashable, mapping-normalised view of a :class:`ConceptIdentity`.
+
+    Every field is already a validated immutable scalar, ``None``, or a sentinel
+    (``_INVALID`` / ``_INVALID_BINDINGS``) by the time an identity exists, so the
+    tuple is always hashable and ``__eq__``/``__hash__`` never raise.
+    """
     bindings = identity.prefix_bindings
     if isinstance(bindings, Mapping):
         bindings = tuple(sorted((str(k), str(v)) for k, v in bindings.items()))
@@ -716,11 +758,16 @@ class ConceptIdentity:
     required for standard taxonomies (a version-specific definition cannot be
     authorised without it) and validated against the namespace where present.
 
-    FIX-R1: ``prefix_bindings`` is snapshotted at construction into an immutable,
-    deep-frozen mapping. The caller's dict is never retained, so mutating it
-    afterwards cannot change the identity or any decision built from it. A
-    malformed container / non-string key or value / blank value is not raised
-    eagerly; it is stored as an invalid marker that :meth:`issues` fails closed on.
+    FIX-R1 / FIX-S: every field is snapshotted at construction into an immutable,
+    validated runtime value or an invalid sentinel. The caller's objects are never
+    retained — ``prefix_bindings`` becomes a deep-frozen mapping, and every
+    single-valued field (``qname``, ``namespace``, ``taxonomy``,
+    ``taxonomy_version``, ``source_evidence_id``, ``source_sha256``,
+    ``is_extension``) becomes a ``str``/``bool``/``None`` or the :data:`_INVALID`
+    sentinel. Malformed runtime values (a list/dict/int/object in a string field,
+    a non-``bool`` flag) are stored as sentinels and refused with a stable reason
+    code via :meth:`issues` — never raised, never coerced. Mutating any original
+    input afterwards cannot change the identity, its evidence, or any decision.
     """
 
     qname: str
@@ -735,9 +782,14 @@ class ConceptIdentity:
     prefix_bindings: Optional[Mapping[str, str]] = None
 
     def __post_init__(self) -> None:
-        # FIX-R1: snapshot + deep-freeze the caller's bindings. We never keep the
-        # caller's dict reference. Malformed input is stored as a sentinel (not
-        # raised) so `issues()` can report it as a stable reason code.
+        # FIX-R1 / FIX-S: snapshot + freeze every field. We never keep a caller
+        # reference. Malformed input is stored as a sentinel (not raised) so
+        # `issues()` can report it as a stable reason code. ``frozen=True`` alone
+        # only blocks rebinding; this is what makes the object genuinely immutable.
+        for name in ("qname", "namespace", "taxonomy", "taxonomy_version",
+                     "source_evidence_id", "source_sha256"):
+            object.__setattr__(self, name, _freeze_optional_str(getattr(self, name)))
+        object.__setattr__(self, "is_extension", _freeze_extension_flag(self.is_extension))
         frozen = _freeze_prefix_bindings(self.prefix_bindings)
         if frozen is not self.prefix_bindings:
             object.__setattr__(self, "prefix_bindings", frozen)
@@ -745,7 +797,8 @@ class ConceptIdentity:
     def __eq__(self, other: object) -> bool:
         # FIX-R1: an immutable mapping compares unequal to a plain dict, so compare
         # field-by-field with mappings normalised to plain dicts. A frozen identity
-        # must still equal an equal-content dict-backed one.
+        # must still equal an equal-content dict-backed one. Never raises: every
+        # field is a validated scalar/sentinel by construction.
         if not isinstance(other, ConceptIdentity):
             return NotImplemented
         return _identity_field_tuple(self) == _identity_field_tuple(other)
@@ -755,14 +808,27 @@ class ConceptIdentity:
 
     def issues(self) -> Tuple[ConceptReasonCode, ...]:
         out: List[ConceptReasonCode] = []
+        # FIX-S: a non-string field snapshot is an invalid sentinel. Refuse it with
+        # the field's existing malformed-value code and skip all downstream parsing
+        # (which assumes a string), so malformed input never reaches a parser.
+        qname_ok = self.qname is not _INVALID
+        namespace_ok = self.namespace is not _INVALID
+        taxonomy_ok = self.taxonomy is not _INVALID
+        if not qname_ok:
+            out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
+        if not namespace_ok:
+            out.append(ConceptReasonCode.NAMESPACE_INVALID)
+        if not taxonomy_ok:
+            out.append(ConceptReasonCode.TAXONOMY_IDENTITY_MISSING)
+        # A non-string version (list/dict/int/object) is malformed, not "mismatched".
+        if self.taxonomy_version is _INVALID:
+            out.append(ConceptReasonCode.TAXONOMY_VERSION_MISMATCH)
         # FIX-R1: a malformed bindings container / non-string / blank binding is
         # refused up front with a stable code — never trusted partially, never
         # raised.
         if self.prefix_bindings is _INVALID_BINDINGS:
             out.append(ConceptReasonCode.PREFIX_BINDING_INVALID)
-        if not _is_str(self.qname):
-            out.append(ConceptReasonCode.CONCEPT_QNAME_MALFORMED)
-        else:
+        if qname_ok:
             # FIX-M: prove the QName belongs to the declared namespace. An expanded
             # QName's embedded URI must equal ``self.namespace``; a prefix QName
             # needs an explicit prefix binding. No branch skips namespace validation.
@@ -771,16 +837,16 @@ class ConceptIdentity:
                 self.qname, self.taxonomy, self.namespace, self.prefix_bindings))
 
         # FIX-C: strict namespace validation + taxonomy binding.
-        parsed = _parse_namespace(self.namespace)
-        if parsed is None:
+        parsed = _parse_namespace(self.namespace) if namespace_ok else None
+        if namespace_ok and parsed is None:
             out.append(ConceptReasonCode.NAMESPACE_INVALID)
-        else:
+        elif parsed is not None:
             if parsed.scheme not in ("http", "https"):
                 out.append(ConceptReasonCode.NAMESPACE_SCHEME_INVALID)
             if not parsed.host:
                 out.append(ConceptReasonCode.NAMESPACE_HOST_INVALID)
 
-        if not _is_str(self.taxonomy) or _blank(self.taxonomy):
+        if not taxonomy_ok or _blank(self.taxonomy):
             out.append(ConceptReasonCode.TAXONOMY_IDENTITY_MISSING)
         elif parsed is not None:
             # If the namespace resolves to a known taxonomy, it must be THIS one.
@@ -792,15 +858,19 @@ class ConceptIdentity:
                 if resolved is None:
                     out.append(ConceptReasonCode.TAXONOMY_UNKNOWN)
                 elif self.taxonomy in _STANDARD_TAXONOMIES:
-                    # FIX-H: namespace year must bind to the declared version.
-                    out.extend(_namespace_version_binding(
-                        self.namespace, self.taxonomy_version, require_declared=True))
+                    # FIX-H: namespace year must bind to the declared version. A
+                    # non-string version sentinel was already refused above; skip
+                    # it here so a single malformed field never yields a duplicate,
+                    # secondary code (deterministic across input ordering).
+                    if self.taxonomy_version is not _INVALID:
+                        out.extend(_namespace_version_binding(
+                            self.namespace, self.taxonomy_version, require_declared=True))
 
-        if not isinstance(self.is_extension, bool):
+        if self.is_extension is _INVALID:
             out.append(ConceptReasonCode.MAPPING_PROVENANCE_INVALID)
-        if not _is_str(self.source_evidence_id) or _blank(self.source_evidence_id):
+        if self.source_evidence_id is _INVALID or not _is_str(self.source_evidence_id) or _blank(self.source_evidence_id):
             out.append(ConceptReasonCode.MAPPING_PROVENANCE_INVALID)
-        elif not _is_str(self.source_sha256) or not _is_sha256(self.source_sha256):
+        elif self.source_sha256 is _INVALID or not _is_str(self.source_sha256) or not _is_sha256(self.source_sha256):
             out.append(ConceptReasonCode.MAPPING_PROVENANCE_INVALID)
         return tuple(dict.fromkeys(out))
 
@@ -838,10 +908,13 @@ class ConceptIdentity:
           ``binding_source = None`` and no namespace is manufactured.
         """
         form = _qname_form(self.qname)
+        # FIX-S: a malformed (sentinel) field serialises to null so the evidence is
+        # always JSON-safe and deterministic; the identity is already refused by
+        # issues() when any of these is malformed.
         evidence: Dict[str, Any] = {
-            "qname": self.qname,
+            "qname": None if self.qname is _INVALID else self.qname,
             "qname_form": form,
-            "namespace": self.namespace,
+            "namespace": None if self.namespace is _INVALID else self.namespace,
             "prefix": self.prefix,
             "local_name": self.local_name,
         }
@@ -861,7 +934,11 @@ class ConceptIdentity:
             evidence["qname_namespace_uri"] = None
             evidence["prefix_binding"] = {"prefix": prefix, "namespace": supplied}
 
-            standard = (self.taxonomy in _STANDARD_TAXONOMIES
+            # FIX-S: the sentinel is not hashable; treat a malformed taxonomy as
+            # "not standard" so evidence generation never raises.
+            taxonomy_standard = (
+                _is_str(self.taxonomy) and self.taxonomy in _STANDARD_TAXONOMIES)
+            standard = (taxonomy_standard
                         and _is_standard_namespace(self.namespace, self.taxonomy))
             if standard:
                 # Registry is authoritative; record the actual registry namespace.
@@ -892,8 +969,10 @@ class ConceptIdentity:
         return evidence
 
     def as_dict(self) -> Dict[str, Any]:
-        # FIX-R1: always a fresh, independent, JSON-safe copy. Mutating the return
-        # value never affects this identity (and the frozen proxy is copied).
+        # FIX-R1 / FIX-S: always a fresh, independent, JSON-safe copy. Sentinel
+        # fields (a malformed runtime value replaced at construction) serialise to
+        # null so the result is always JSON-safe; mutating the return never affects
+        # this identity (and the frozen proxy is copied).
         bindings = self.prefix_bindings
         if isinstance(bindings, Mapping):
             bindings = dict(bindings)
@@ -901,16 +980,20 @@ class ConceptIdentity:
             bindings = "invalid"
         else:
             bindings = None
+
+        def scalar(value: Any) -> Any:
+            return None if value is _INVALID else value
+
         return {
-            "qname": self.qname,
+            "qname": scalar(self.qname),
             "qname_form": _qname_form(self.qname),
-            "namespace": self.namespace,
-            "taxonomy": self.taxonomy,
-            "is_extension": self.is_extension,
-            "taxonomy_version": self.taxonomy_version,
+            "namespace": scalar(self.namespace),
+            "taxonomy": scalar(self.taxonomy),
+            "is_extension": scalar(self.is_extension),
+            "taxonomy_version": scalar(self.taxonomy_version),
             "prefix_bindings": bindings,
-            "source_evidence_id": self.source_evidence_id,
-            "source_sha256": self.source_sha256,
+            "source_evidence_id": scalar(self.source_evidence_id),
+            "source_sha256": scalar(self.source_sha256),
         }
 
 
