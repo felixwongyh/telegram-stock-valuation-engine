@@ -27,6 +27,14 @@ The guards mutated here are exactly those the review request names:
 17. remove authorization-helper invocation           (public path)                     [FIX3 F1]
 18. ignore authorization failure                     (public path)                     [FIX3 F1]
 19. bypass M3 replay result check                    (public path)                     [FIX3 F1]
+20. refuse() helper drops mapping_identity           (public path)                     [FIX4]
+21. provenance refusal omits mapping_identity        (public path)                     [FIX4]
+22. temporal refusal omits mapping_identity          (public path)                     [FIX4]
+23. payload omits authorization evidence             (public path)                     [FIX4]
+
+NOTE: mutants 17–23 are in-suite guards (they patch the module); the authoritative
+FIX4 proof is the real source-level mutation harness in the audit doc, which
+edits data/pit_cutoff_resolver.py directly and is killed by the group-O tests.
 """
 from __future__ import annotations
 
@@ -451,3 +459,120 @@ def test_m19_bypassing_replay_result_check_is_load_bearing():
     with patch.object(m4, "_authorize_mapping_evidence", lambda d, s: (True, "")):
         v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=forged)
     assert v.status is CutoffStatus.ELIGIBLE  # defect becomes observable
+
+
+# ===========================================================================
+# T18-A03-M4-FIX4 — SUPPLEMENTARY in-suite guards (NOT the load-bearing proof;
+# the authoritative proof is the real source-level mutation harness reported in
+# the audit doc, which edits data/pit_cutoff_resolver.py and is killed by the
+# public-resolver group-O tests). These guards show that a regression which
+# drops post-authorization evidence would be detected by the public path.
+# ===========================================================================
+
+def _assert_preserved(v, *, code):
+    assert v.status is CutoffStatus.REFUSED
+    assert code in codes(v)
+    assert v.mapping_authorized is True
+    assert v.mapping_identity_bound is True
+    assert v.mapping_source_qname == "us-gaap:Revenues"
+    assert dict(v.checks).get("mapping_authorization") == "authorized"
+    assert v.as_dict()["mapping_authorized"] is True
+
+
+# --- 20. refuse() helper forgets mapping_identity (all downstream paths) ----
+def test_m20_helper_dropping_mapping_identity_is_detected():
+    v = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                   mapping_decision=_real_decision("exact"))
+    _assert_preserved(v, code="VALUE_NON_FINITE")
+    real_refuse = m4._refuse_verdict
+
+    def drop_identity(*, codes, cutoff_utc, detail, observation=None, checks=None,
+                      m2_eligible=None, m2_codes=(), concept_mapping_status=None,
+                      mapping_identity=None):
+        return real_refuse(codes=codes, cutoff_utc=cutoff_utc, detail=detail,
+                           observation=observation, checks=checks,
+                           m2_eligible=m2_eligible, m2_codes=m2_codes,
+                           concept_mapping_status=concept_mapping_status,
+                           mapping_identity=None)
+
+    with patch.object(m4, "_refuse_verdict", drop_identity):
+        v2 = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                        mapping_decision=_real_decision("exact"))
+    assert v2.mapping_authorized is None
+    assert v2.mapping_identity_bound is None
+
+
+# --- 21. provenance-refusal path omits mapping_identity ---------------------
+def test_m21_provenance_refusal_omitting_evidence_is_detected():
+    v = resolve_cutoff_eligibility(obs(FLOOR, form=""), CUT,
+                                   mapping_decision=_real_decision("exact"))
+    assert codes(v) == {"FORM_MISSING"}
+    assert v.mapping_authorized is True
+    real_refuse = m4._refuse_verdict
+
+    def selective(*, codes, cutoff_utc, detail, observation=None, checks=None,
+                  m2_eligible=None, m2_codes=(), concept_mapping_status=None,
+                  mapping_identity=None):
+        vals = {getattr(c, "value", str(c)) for c in (codes or ())}
+        if vals & {"FORM_MISSING", "OBSERVATION_INVALID"}:
+            mapping_identity = None
+        return real_refuse(codes=codes, cutoff_utc=cutoff_utc, detail=detail,
+                           observation=observation, checks=checks,
+                           m2_eligible=m2_eligible, m2_codes=m2_codes,
+                           concept_mapping_status=concept_mapping_status,
+                           mapping_identity=mapping_identity)
+
+    with patch.object(m4, "_refuse_verdict", selective):
+        v2 = resolve_cutoff_eligibility(obs(FLOOR, form=""), CUT,
+                                        mapping_decision=_real_decision("exact"))
+    assert codes(v2) == {"FORM_MISSING"}
+    assert v2.mapping_authorized is None
+
+
+# --- 22. temporal-refusal path omits mapping_identity ----------------------
+def test_m22_temporal_refusal_omitting_evidence_is_detected():
+    v = resolve_cutoff_eligibility(obs(FLOOR - timedelta(seconds=1)), CUT,
+                                   mapping_decision=_real_decision("exact"))
+    assert codes(v) == {"AVAILABILITY_BEFORE_FILING"}
+    assert v.mapping_authorized is True
+    real_refuse = m4._refuse_verdict
+
+    def selective(*, codes, cutoff_utc, detail, observation=None, checks=None,
+                  m2_eligible=None, m2_codes=(), concept_mapping_status=None,
+                  mapping_identity=None):
+        vals = {getattr(c, "value", str(c)) for c in (codes or ())}
+        if vals & {"AVAILABILITY_BEFORE_FILING", "AVAILABILITY_MISSING",
+                   "NAIVE_TIMESTAMP", "AVAILABILITY_UNRESOLVABLE"}:
+            mapping_identity = None
+        return real_refuse(codes=codes, cutoff_utc=cutoff_utc, detail=detail,
+                           observation=observation, checks=checks,
+                           m2_eligible=m2_eligible, m2_codes=m2_codes,
+                           concept_mapping_status=concept_mapping_status,
+                           mapping_identity=mapping_identity)
+
+    with patch.object(m4, "_refuse_verdict", selective):
+        v2 = resolve_cutoff_eligibility(obs(FLOOR - timedelta(seconds=1)), CUT,
+                                        mapping_decision=_real_decision("exact"))
+    assert v2.mapping_authorized is None
+
+
+# --- 23. authorization evidence omitted from the fingerprint payload --------
+def test_m23_payload_omitting_authorization_is_detected():
+    from dataclasses import replace as _replace
+    base = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                      mapping_decision=_real_decision("exact"))
+    assert base.mapping_authorized is True
+    # Same verdict, ONLY the authorization evidence flipped -> fingerprint changes.
+    flipped = _replace(base, mapping_authorized=False,
+                       mapping_authorization_detail="different evidence")
+    assert base.fingerprint() != flipped.fingerprint()
+    real_payload = m4.PitObservationVerdict._payload
+
+    def stripped(self):
+        p = dict(real_payload(self))
+        p.pop("mapping_authorized", None)
+        p.pop("mapping_authorization_detail", None)
+        return p
+
+    with patch.object(m4.PitObservationVerdict, "_payload", stripped):
+        assert base.fingerprint() == flipped.fingerprint()  # defect observable

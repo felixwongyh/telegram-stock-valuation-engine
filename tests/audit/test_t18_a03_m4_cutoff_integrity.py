@@ -1308,3 +1308,163 @@ def test_n_snapshot_invokes_authorizer_per_accepted_decision():
                                ACCN2: real_decision("exact", concept="Assets")})
     assert snap.status is CutoffStatus.ELIGIBLE
     assert len(calls) == 2
+
+
+# ===========================================================================
+# O. T18-A03-M4-FIX4 — post-authorization refusals PRESERVE the established M3
+#    authorization evidence. Each case supplies a GENUINE EXACT mapping (which
+#    authorizes + binds), then forces an INDEPENDENT downstream failure and
+#    asserts the resulting REFUSED verdict still carries the authorization
+#    result, detail, source identity, bound status, checks entry, as_dict() and
+#    fingerprint payload. Tests call the PUBLIC resolver only.
+# ===========================================================================
+def _authz_complete(v):
+    """Assert a verdict carries the FULL post-authorization evidence."""
+    assert v.status is CutoffStatus.REFUSED
+    assert v.mapping_authorized is True
+    assert v.mapping_authorization_detail == ""
+    assert v.mapping_identity_bound is True
+    assert v.mapping_source_qname == "us-gaap:Revenues"
+    assert v.mapping_source_taxonomy == "us-gaap"
+    assert v.mapping_source_sha256 == SHA
+    assert dict(v.checks).get("mapping_authorization") == "authorized"
+    d = v.as_dict()
+    assert d["mapping_authorized"] is True
+    assert d["mapping_authorization_detail"] == ""
+    assert d["mapping_identity"]["identity_bound"] is True
+    assert d["mapping_identity"]["source_qname"] == "us-gaap:Revenues"
+    # The fingerprint is a hash of the payload, so the evidence is committed to it.
+    assert isinstance(v.fingerprint(), str) and len(v.fingerprint()) == 64
+
+
+def test_o_invalid_provenance_preserves_authorization():
+    # Blank form -> provenance FORM_MISSING (OBSERVATION_INVALID); concept and
+    # taxonomy remain valid so identity still binds before the downstream refusal.
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR, form=""), CUT, mapping_decision=d)
+    assert codes(v) == {"FORM_MISSING"}
+    _authz_complete(v)
+
+
+def test_o_invalid_value_preserves_authorization():
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT, mapping_decision=d)
+    assert codes(v) == {"VALUE_NON_FINITE"}
+    _authz_complete(v)
+
+
+def test_o_missing_value_preserves_authorization():
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR, value=None), CUT, mapping_decision=d)
+    assert codes(v) == {"VALUE_MISSING"}
+    _authz_complete(v)
+
+
+def test_o_missing_availability_preserves_authorization():
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(None), CUT, mapping_decision=d)
+    assert codes(v) == {"AVAILABILITY_MISSING"}
+    _authz_complete(v)
+
+
+def test_o_naive_availability_preserves_authorization():
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(datetime(2024, 2, 16, 5, 0, 0)), CUT, mapping_decision=d)
+    assert codes(v) == {"NAIVE_TIMESTAMP"}
+    _authz_complete(v)
+
+
+def test_o_unresolved_filing_floor_preserves_authorization():
+    # filed is None -> provenance is already refused (FILING_DATE_MISSING); the
+    # verdict must still carry the authorization evidence.
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR, filed=None), CUT, mapping_decision=d)
+    assert "FILING_DATE_MISSING" in codes(v)
+    _authz_complete(v)
+
+
+def test_o_availability_before_filing_floor_preserves_authorization():
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR - timedelta(seconds=1)), CUT, mapping_decision=d)
+    assert codes(v) == {"AVAILABILITY_BEFORE_FILING"}
+    _authz_complete(v)
+
+
+def test_o_unknown_amendment_role_preserves_authorization():
+    # A form that is neither a known original nor an explicit amendment.
+    d = real_decision("exact")
+    v = resolve_cutoff_eligibility(obs(FLOOR, form="XYZ-99"), CUT, mapping_decision=d)
+    assert codes(v) == {"AMENDMENT_SCOPE_UNKNOWN"}
+    _authz_complete(v)
+
+
+def test_o_ineligible_future_information_preserves_authorization():
+    # Availability AFTER the cutoff -> INELIGIBLE (not REFUSED), evidence intact.
+    # Use a filed date whose conservative floor is itself after the cutoff so the
+    # observation is temporally valid but not yet public at the cutoff.
+    d = real_decision("exact")
+    filed = date(2025, 6, 1)
+    future = availability_for(filed)  # == conservative floor, > CUT
+    assert future > CUT
+    v = resolve_cutoff_eligibility(obs(future, filed=filed), CUT, mapping_decision=d)
+    assert v.status is CutoffStatus.INELIGIBLE
+    assert v.mapping_authorized is True
+    assert v.mapping_identity_bound is True
+    assert v.mapping_source_qname == "us-gaap:Revenues"
+    assert dict(v.checks).get("mapping_authorization") == "authorized"
+    d2 = v.as_dict()
+    assert d2["mapping_authorized"] is True
+    assert d2["mapping_identity"]["identity_bound"] is True
+
+
+def test_o_authorization_refusal_preserves_false_and_detail():
+    # A status-only decision that FAILS authorization must keep mapping_authorized
+    # False and its explanation through the refusal verdict.
+    from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
+    manual = MappingDecision(
+        source=ConceptIdentity(qname="us-gaap:Revenues", namespace="http://fasb.org/us-gaap/2023",
+                               taxonomy="us-gaap", taxonomy_version="2023",
+                               source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
+        status=MappingStatus.EXACT, target_qname="us-gaap:Revenues")
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, mapping_decision=manual)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in codes(v)
+    assert v.mapping_authorized is False
+    assert v.mapping_authorization_detail  # non-empty explanation
+    assert dict(v.checks).get("mapping_authorization") == "unauthorized"
+    assert v.as_dict()["mapping_authorized"] is False
+
+
+def test_o_no_mapping_control_does_not_fabricate_evidence():
+    # No mapping supplied -> authorization fields stay absent (None / empty) and
+    # no authorization check is invented, even on a downstream refusal.
+    v = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT)
+    assert v.status is CutoffStatus.REFUSED
+    assert codes(v) == {"VALUE_NON_FINITE"}
+    assert v.mapping_authorized is None
+    assert v.mapping_authorization_detail == ""
+    assert "mapping_authorization" not in dict(v.checks)
+    d = v.as_dict()
+    assert d["mapping_authorized"] is None
+    assert d["mapping_authorization_detail"] == ""
+
+
+def test_o_fingerprint_changes_with_authorization_evidence():
+    # Same observation + reason code, differing ONLY in authorization evidence:
+    # the verdict fingerprint must differ (the payload commits to the evidence).
+    from data.sec_concept_resolver import MappingDecision, MappingStatus, ConceptIdentity
+    genuine = real_decision("exact")
+    manual = MappingDecision(
+        source=ConceptIdentity(qname="us-gaap:Revenues", namespace="http://fasb.org/us-gaap/2023",
+                               taxonomy="us-gaap", taxonomy_version="2023",
+                               source_evidence_id="sec:cf:0000320193", source_sha256=SHA),
+        status=MappingStatus.EXACT, target_qname="us-gaap:Revenues")
+    # Genuine authorizes -> downstream value refusal with auth=True.
+    v_auth = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                        mapping_decision=genuine)
+    # Status-only fails authorization -> refused earlier with auth=False.
+    v_unauth = resolve_cutoff_eligibility(obs(FLOOR, value=float("nan")), CUT,
+                                          mapping_decision=manual)
+    assert v_auth.mapping_authorized is True
+    assert v_unauth.mapping_authorized is False
+    assert v_auth.fingerprint() != v_unauth.fingerprint()
