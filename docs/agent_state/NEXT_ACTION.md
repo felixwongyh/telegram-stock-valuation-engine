@@ -328,3 +328,24 @@ eligibility path.
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX3, `data/pit_cutoff_resolver.py`,
 `tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
 review passes.
+
+---
+
+## Update — Session 25 (T18-A03-M4-FIX4 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX4 — preserve M3 authorization evidence across every
+post-authorization verdict.
+**FIX4 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- All 11 downstream `_refuse_verdict()` calls (after identity binding) now route
+  through a local `refuse()` closure that defaults `mapping_identity`, so every
+  post-authorization refusal carries `mapping_authorized`, detail, identity
+  binding, source identity, `checks.mapping_authorization`, and the payload/
+  fingerprint. No-mapping path unchanged (no fabricated evidence). Group O (12
+  public-resolver tests) + supplementary guards m20–m23; 5/5 real source-level
+  FIX4 mutants killed (module restored byte-identically, sha256 `7ea49414…`).
+
+**NEXT ACTION:** independent review of FIX4
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4, `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
+review passes.

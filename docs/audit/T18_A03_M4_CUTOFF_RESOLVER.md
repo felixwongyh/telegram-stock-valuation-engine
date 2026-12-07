@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX3)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -550,5 +550,134 @@ restored byte-identically (sha256
 Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
 agent-state documentation. No M1/M2/M3 contract change. No production valuation
 import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. `main`
+unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
+merge. `.agent_tmp/` and `docs/design/` preserved.
+
+
+---
+
+# FIX4 — Preserve M3 Authorization Evidence Across Every Post-Authorization Verdict
+
+Status: **FIX4 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW**
+
+## Finding
+
+FIX3 preserved `mapping_authorized`, `mapping_authorization_detail`, and mapping
+identity in the verdicts built inside/around the M3 mapping block, but **not** in
+the independent checks that run afterwards. After a supplied EXACT/ACCEPTED
+mapping had passed `_authorize_mapping_evidence()` and `_bind_mapping_identity()`,
+every subsequent `_refuse_verdict()` call omitted `mapping_identity`. Eleven
+downstream terminal paths were affected (all `_refuse_verdict()` calls after
+`checks["mapping_identity"] = "bound"`):
+
+1. provenance `issues()` raised
+2. provenance `issues()` returned a malformed shape
+3. provenance issues present (e.g. `FORM_MISSING`, period-end substitution, …)
+4. invalid / non-finite value
+5. missing availability
+6. naive / invalid availability
+7. missing/invalid filing date (floor unresolvable)
+8. conservative floor could not be established
+9. availability before the filing floor
+10. amendment role could not be determined
+11. unknown amendment role
+
+Each produced a `REFUSED` verdict stripped of the authorization evidence already
+established — an incomplete verdict and an incomplete fingerprint.
+
+## Fix — one consistent propagation mechanism
+
+Added a local `refuse()` closure immediately after the M3 mapping block whose
+defaults capture the current `mapping_status` and `mapping_identity` (which, after
+a successful bind, already contains `identity_bound=True` plus the FIX3
+`mapping_authorized` / `mapping_authorization_detail` keys). All eleven downstream
+`return _refuse_verdict(...)` calls were converted to `return refuse(...)`. Every
+call keeps its own `m2_eligible` / `m2_codes` / `concept_mapping_status`; only the
+mapping evidence is supplied by the closure. The helper is defined *after* the
+mapping block, so:
+
+- a successful authorization → `mapping_authorized=True` + detail `""` +
+  `identity_bound=True` + source identity flow into every downstream refusal;
+- an authorization refusal → `mapping_authorized=False` + explanation (that path
+  returns before the helper is defined, carrying evidence directly);
+- `checks.mapping_authorization` (`authorized`/`unauthorized`) is already in
+  `checks`, which every downstream verdict copies;
+- `as_dict()` / `fingerprint()` include the evidence via the shared payload.
+
+The `elif require_concept_mapping` "no mapping supplied" path remains a direct
+`_refuse_verdict()` call (before the helper), so no authorization evidence is
+fabricated when no mapping was provided — the fields stay `None` / `""`.
+
+No M2/M3/temporal/amendment/conflict check was weakened: only the evidence
+carried into an already-refusing verdict changed.
+
+## FIX4 public-resolver tests (group O, 12 tests)
+
+Each supplies a **genuine EXACT** mapping (authorizes + binds), forces one
+independent downstream failure, and asserts the resulting verdict has the expected
+`REFUSED`/`INELIGIBLE` status and reason code, `mapping_authorized is True`,
+empty authorization detail, `mapping_identity_bound is True`, source identity
+(`source_qname`/`source_taxonomy`/`source_sha256`), `checks.mapping_authorization
+== "authorized"`, and the same evidence in `as_dict()` and its fingerprint payload:
+
+| test | forced failure | code |
+|---|---|---|
+| invalid provenance | blank form | `FORM_MISSING` |
+| invalid value | `NaN` | `VALUE_NON_FINITE` |
+| missing value | `None` | `VALUE_MISSING` |
+| missing availability | `None` | `AVAILABILITY_MISSING` |
+| naive availability | naive `datetime` | `NAIVE_TIMESTAMP` |
+| unresolved filing floor | `filed=None` | `FILING_DATE_MISSING` |
+| availability before floor | floor − 1s | `AVAILABILITY_BEFORE_FILING` |
+| unknown amendment role | form `XYZ-99` | `AMENDMENT_SCOPE_UNKNOWN` |
+| future information | availability = floor > cutoff | `INELIGIBLE` |
+
+Plus: authorization-refusal verdict keeps `mapping_authorized=False` + non-empty
+detail + `checks.mapping_authorization=="unauthorized"`; a no-mapping control
+confirms no evidence is fabricated (`mapping_authorized is None`, detail `""`, no
+`mapping_authorization` check); and a fingerprint test flips only the authorization
+evidence on an otherwise identical verdict and asserts the fingerprint changes.
+
+## FIX4 mutation — real source-level (authoritative proof)
+
+`data/pit_cutoff_resolver.py` edited directly, public group-O tests run, module
+restored byte-identically. All killed:
+
+| # | mutant | result |
+|---|---|---|
+| M1 | `refuse()` helper drops `mapping_identity` (all downstream paths) | KILLED |
+| M2 | value-refusal path uses `_refuse_verdict` (omits evidence) | KILLED |
+| M3 | availability-before-filing path omits evidence | KILLED |
+| M4 | unknown-amendment path omits evidence | KILLED |
+| M5 | payload omits authorization evidence (fingerprint collision) | KILLED |
+
+Restored module sha256: **`7ea494145710e2dbd4e0352b96905d921497d7ec6a5f149029f12890a6e58f4b`**.
+
+In-suite guards m20–m23 (`test_t18_a03_m4_cutoff_mutations.py`) additionally show
+the public path detects each regression; these are supplementary — the
+source-level harness above is the load-bearing proof, not the patch-based guards.
+
+## FIX4 results (commands and results)
+
+- `python -m pytest tests/audit/test_t18_a03_m4_cutoff_integrity.py
+  tests/audit/test_t18_a03_m4_cutoff_mutations.py -q` → **177 passed**
+  (154 integrity + 23 mutation; was 161; +12 group O, +4 guards).
+- `python -m pytest tests/audit/test_t18_a03_m2_*.py tests/audit/test_t18_a03_m3_*.py -q`
+  → **508 passed**.
+- `python -m pytest -q` (full `tests/`) → **3695 passed, 7 skipped, 1 error**
+  (was 3679; +16 FIX4).
+- The single error is the pre-existing, unrelated
+  `scripts/test_phase1_refactoring.py::test_share_count` **setup** error
+  (`fixture 'ticker' not found`). It is disclosed separately and is **not**
+  counted as a pass; the suite is **not** zero-error.
+
+All results above are from tests actually executed in this session; no result is a
+static check or an agent-reported guess.
+
+## FIX4 scope
+
+Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
+agent-state documentation. No M1/M2/M3 contract change. No production valuation
+import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. No M5. `main`
 unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
 merge. `.agent_tmp/` and `docs/design/` preserved.

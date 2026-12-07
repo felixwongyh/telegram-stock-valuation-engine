@@ -525,6 +525,44 @@ contract change, no M5.
 
 ---
 
+## Session 25 — T18-A03-M4-FIX4 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX4 — preserve M3 authorization evidence across every
+post-authorization verdict. **FIX4 IMPLEMENTATION COMPLETE — AWAITING
+INDEPENDENT REVIEW.** No M5; M4 not claimed VERIFIED.
+
+Narrow remediation of M4. **No** production valuation/SOLVED change, no M1/M2/M3
+contract change, no M5.
+
+- **Finding:** after a supplied EXACT/ACCEPTED mapping passed
+  `_authorize_mapping_evidence()` + `_bind_mapping_identity()`, the 11 downstream
+  `_refuse_verdict()` calls (after `checks["mapping_identity"]="bound"`) omitted
+  `mapping_identity`, so their REFUSED verdicts lost the established
+  authorization evidence + fingerprint completeness.
+- **Fix:** a local `refuse()` closure right after the mapping block defaults
+  `mapping_identity` (and `concept_mapping_status`) to the current values; all 11
+  downstream calls converted to `refuse(...)`. Each keeps its own `m2_*`/status.
+  Successful authorization → `mapping_authorized=True`, detail `""`,
+  `identity_bound=True`, source identity, `checks.mapping_authorization=authorized`
+  on every downstream refusal; authorization refusal keeps `False`+detail. The
+  no-mapping `elif require_concept_mapping` path stays a direct `_refuse_verdict`
+  (no fabricated evidence). No M2/M3/temporal/amendment/conflict check weakened.
+- **Tests:** group O (12 public-resolver tests): invalid provenance/value,
+  missing/naive availability, unresolved floor, before-floor, unknown amendment,
+  INELIGIBLE future-info; authorization-refusal False+detail; no-mapping control;
+  fingerprint-changes test. Supplementary guards m20–m23.
+- **Real source-level mutation:** 5/5 killed (helper drops identity; value path;
+  before-filing path; unknown-amendment path; payload omits evidence); module
+  restored byte-identically (sha256 `7ea49414…`).
+- Tests: M4 **177 passed** (154 integrity + 23 mutation); M2+M3 **508 passed**;
+  full suite **3695 passed, 7 skipped**.
+- Pre-existing `scripts/test_phase1_refactoring.py::test_share_count` setup error
+  (`fixture 'ticker' not found`) unchanged — disclosed, not counted as a pass.
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 24 — T18-A03-M4-FIX3 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX3 — wire M3 authorization evidence into the production
