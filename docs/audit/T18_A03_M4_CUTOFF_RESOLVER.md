@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX1)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -611,7 +611,7 @@ fabricated when no mapping was provided — the fields stay `None` / `""`.
 No M2/M3/temporal/amendment/conflict check was weakened: only the evidence
 carried into an already-refusing verdict changed.
 
-## FIX4 public-resolver tests (group O, 12 tests)
+## FIX4 public-resolver tests (group O, 13 tests)
 
 Each supplies a **genuine EXACT** mapping (authorizes + binds), forces one
 independent downstream failure, and asserts the resulting verdict has the expected
@@ -627,7 +627,8 @@ empty authorization detail, `mapping_identity_bound is True`, source identity
 | missing value | `None` | `VALUE_MISSING` |
 | missing availability | `None` | `AVAILABILITY_MISSING` |
 | naive availability | naive `datetime` | `NAIVE_TIMESTAMP` |
-| unresolved filing floor | `filed=None` | `FILING_DATE_MISSING` |
+| unresolved filing date | `filed=None` (refused at provenance) | `FILING_DATE_MISSING` |
+| floor unresolvable | valid `filed`, `availability_for()→None` | `AVAILABILITY_UNRESOLVABLE` |
 | availability before floor | floor − 1s | `AVAILABILITY_BEFORE_FILING` |
 | unknown amendment role | form `XYZ-99` | `AMENDMENT_SCOPE_UNKNOWN` |
 | future information | availability = floor > cutoff | `INELIGIBLE` |
@@ -635,8 +636,41 @@ empty authorization detail, `mapping_identity_bound is True`, source identity
 Plus: authorization-refusal verdict keeps `mapping_authorized=False` + non-empty
 detail + `checks.mapping_authorization=="unauthorized"`; a no-mapping control
 confirms no evidence is fabricated (`mapping_authorized is None`, detail `""`, no
-`mapping_authorization` check); and a fingerprint test flips only the authorization
-evidence on an otherwise identical verdict and asserts the fingerprint changes.
+`mapping_authorization` check).
+
+The fingerprint test (FIX4-FIX1, see below) builds a second verdict via
+`dataclasses.replace()` that is identical in every field except the authorization
+evidence, then asserts all non-authorization fields/`as_dict()` entries are equal,
+the authorization fields differ, and `fingerprint()` differs.
+
+## FIX4-FIX1 — fingerprint test now isolates authorization evidence
+
+**Finding:** the original FIX4 fingerprint test compared an authorizing verdict
+(`auth=True`, downstream value refusal) against an authorization-refused verdict
+(`auth=False`). Those differ in `status`, `reason_codes`, `checks`, `detail`, and
+mapping outcome, so their fingerprints differ for reasons unrelated to the
+authorization fields — the test did not prove the stated guarantee.
+
+**Fix (test-only):** one genuine verdict from the public resolver; a second built
+with `dataclasses.replace()` differing **only** in `mapping_authorized` /
+`mapping_authorization_detail`. Asserts: (1) every non-authorization dataclass
+field and every non-authorization `as_dict()` entry is identical; (2) the
+authorization fields differ and `as_dict()` exposes the change; (3) `fingerprint()`
+differs; (4) negative control — when the payload drops the two authorization
+fields (patched), the fingerprints collide, so the guarantee fails.
+
+**Load-bearing proof (real source-level):** deleting the two authorization fields
+from `PitObservationVerdict._payload` in `data/pit_cutoff_resolver.py` makes the
+rewritten test **fail**; the module was then restored byte-identically
+(sha256 `7ea494145710e2dbd4e0352b96905d921497d7ec6a5f149029f12890a6e58f4b`).
+
+**Optional coverage correction:** the previous `filed=None` case is refused at
+`prov.issues()` (`FILING_DATE_MISSING`) and never reaches the `floor_utc is None`
+branch. Added `test_o_floor_unresolvable_preserves_authorization`, which patches
+`data.filing_facts.availability_for` to return `None` for an otherwise valid
+filing date, exercising the real floor-unresolvable branch
+(`AVAILABILITY_UNRESOLVABLE`, detail "conservative availability floor could not be
+established") and confirming it retains the established authorization evidence.
 
 ## FIX4 mutation — real source-level (authoritative proof)
 
@@ -673,6 +707,22 @@ source-level harness above is the load-bearing proof, not the patch-based guards
 
 All results above are from tests actually executed in this session; no result is a
 static check or an agent-reported guess.
+
+## FIX4-FIX1 results (commands and results)
+
+- `python -m pytest tests/audit/test_t18_a03_m4_cutoff_integrity.py
+  tests/audit/test_t18_a03_m4_cutoff_mutations.py -q` → **178 passed**
+  (155 integrity + 23 mutation; was 177; +1 floor-unresolvable test).
+- `python -m pytest tests/audit/test_t18_a03_m2_*.py tests/audit/test_t18_a03_m3_*.py -q`
+  → **508 passed**.
+- Real source-level mutation: removing the two authorization fields from
+  `PitObservationVerdict._payload` makes the rewritten fingerprint test **FAIL**
+  (killed); module restored byte-identically (sha256
+  `7ea494145710e2dbd4e0352b96905d921497d7ec6a5f149029f12890a6e58f4b`).
+
+FIX4-FIX1 is test-only: no production logic changed, no M1/M2/M3 change, no
+production valuation/SOLVED/Telegram/backtest change, no M5. `main` unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 ## FIX4 scope
 

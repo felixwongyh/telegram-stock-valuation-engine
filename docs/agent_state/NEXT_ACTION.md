@@ -349,3 +349,28 @@ post-authorization verdict.
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4, `data/pit_cutoff_resolver.py`,
 `tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
 review passes.
+
+---
+
+## Update — Session 26 (T18-A03-M4-FIX4-FIX1 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX4-FIX1 — isolate authorization evidence in the fingerprint
+test. **FIX4-FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+Test-only.
+
+- Rewrote `test_o_fingerprint_changes_with_authorization_evidence` to build a
+  `dataclasses.replace()` twin identical in every field except `mapping_authorized`
+  / `mapping_authorization_detail`; asserts non-authorization fields + `as_dict()`
+  entries equal, authorization fields differ and are exposed, and `fingerprint()`
+  differs. Negative control: payload without the fields → fingerprints collide.
+- Real source-level proof: deleting the two fields from
+  `PitObservationVerdict._payload` makes the test fail; module restored
+  byte-identically (sha256 `7ea49414…`).
+- Added `test_o_floor_unresolvable_preserves_authorization` for the real
+  `floor_utc is None` → `AVAILABILITY_UNRESOLVABLE` branch.
+- M4 **178 passed**; M2+M3 **508 passed**. No production change.
+
+**NEXT ACTION:** independent review of FIX4-FIX1
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX1,
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
+VERIFIED until review passes.

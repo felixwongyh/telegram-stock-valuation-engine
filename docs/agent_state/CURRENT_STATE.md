@@ -525,6 +525,37 @@ contract change, no M5.
 
 ---
 
+## Session 26 — T18-A03-M4-FIX4-FIX1 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX4-FIX1 — isolate authorization evidence in the fingerprint
+test. **FIX4-FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5;
+M4 not claimed VERIFIED. Test-only remediation.
+
+- **Finding:** the FIX4 fingerprint test compared an authorizing verdict against an
+  authorization-refused verdict — different status/codes/checks/detail — so their
+  fingerprints differed for unrelated reasons; it did not prove the authorization
+  fields are in the payload.
+- **Fix:** one genuine public-resolver verdict; a second built with
+  `dataclasses.replace()` differing **only** in `mapping_authorized` /
+  `mapping_authorization_detail`. Asserts all non-authorization fields and
+  `as_dict()` entries are identical, the authorization fields differ and are
+  exposed by `as_dict()`, and `fingerprint()` differs. Negative control: patching
+  the payload to drop the two fields makes the fingerprints collide (test would
+  fail).
+- **Load-bearing proof (real source-level):** deleting the two authorization fields
+  from `PitObservationVerdict._payload` makes the rewritten test **FAIL**; module
+  restored byte-identically (sha256 `7ea49414…`).
+- **Coverage correction:** added `test_o_floor_unresolvable_preserves_authorization`
+  (patch `ff.availability_for→None` on a valid filing date) to exercise the real
+  `floor_utc is None` → `AVAILABILITY_UNRESOLVABLE` branch (the old `filed=None`
+  case is refused at `prov.issues()` and never reaches it).
+- Tests: M4 **178 passed** (155 integrity + 23 mutation); M2+M3 **508 passed**.
+  No production change.
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 25 — T18-A03-M4-FIX4 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX4 — preserve M3 authorization evidence across every
