@@ -211,3 +211,110 @@ Touches only `data/sec_concept_resolver.py`, the M3 tests, and M3/agent-state
 documentation. No M4–M5, no production valuation integration, no SOLVED change,
 `main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
 no reset.
+
+---
+
+# T18-A03-M3-FIX1 — Integrity Remediation
+
+Status: **FIX1 implemented, awaiting independent review.** M3 was **not**
+verified: independent review raised six findings (FIX-A .. FIX-F) about whether
+the resolver could be tricked into accepting a false identity, or produce
+incomplete/ambiguous audit evidence. FIX1 addresses **only** those six findings.
+It does not begin M4 (PIT cutoff), M5 (adversarial audit), or any production
+valuation integration, and changes no SOLVED logic.
+
+## FIX1-A — Source identity must be *proven* to describe the source definition
+
+`resolve_concept` now binds the supplied `ConceptIdentity` to the supplied
+`ConceptDefinition` via `_bind_source_identity` before the definition is used as
+evidence. Refusals (each with its own stable code):
+
+- `IDENTITY_DEFINITION_QNAME_MISMATCH` — QNames differ.
+- `IDENTITY_DEFINITION_NAMESPACE_MISMATCH` — namespaces differ.
+- `IDENTITY_DEFINITION_TAXONOMY_MISMATCH` — taxonomy missing or differs.
+- `IDENTITY_DEFINITION_VERSION_MISMATCH` — taxonomy versions differ.
+- `QNAME_TAXONOMY_INCONSISTENT` — QName prefix disagrees with the taxonomy id
+  (e.g. `acme:Revenues` labelled `us-gaap`).
+
+Previously a definition describing a *different* concept could be attached to an
+identity and compared, admitting a false match. It is now refused.
+
+## FIX1-B — Every structural field has an explicit status (missing ≠ compatible)
+
+`_compare_fields` returns `(codes, field_status, checked, not_applicable)` and
+treats a field as one of present / missing / invalid / not-applicable, per side.
+A required field that is missing on either side is a refusal
+(`PERIOD_TYPE_MISSING`, `UNIT_MISSING`, `DATA_TYPE_MISSING`, `BALANCE_MISSING`),
+never silently "compatible". Malformed runtime types are refused
+(`UNIT_INVALID`, `DATA_TYPE_INVALID`, `BALANCE_INVALID`). `NOT_APPLICABLE` is
+honoured only when *both* sides declare it; one-sided NA is
+`BALANCE_ATTRIBUTE_CONFLICT`. `require_version` makes a standard taxonomy without
+a version a `TAXONOMY_VERSION_MISSING` refusal.
+
+## FIX1-C — Strict namespace / hostname / taxonomy validation
+
+`_parse_namespace` performs strict URI parsing (scheme, host, no userinfo, no
+port, no query). `_taxonomy_for_namespace` requires an **exact** scheme + host and
+a path that is exactly `<prefix><taxonomy>` optionally followed by a single clean
+4-digit year segment. A lookalike host (`fasb.org.evil.example`), a marker that
+merely appears in the path/host (`evil.example/fasb.org/us-gaap/2023`), a trailing
+junk segment (`/us-gaap/2023.evil.example`), or extra segments (`/us-gaap/2023/x`)
+never match. Namespace/taxonomy disagreement is `NAMESPACE_TAXONOMY_MISMATCH`; a
+declared version that disagrees with the namespace version is
+`NAMESPACE_VERSION_MISMATCH`.
+
+## FIX1-D — Mapping-rule taxonomy version participates in authorization
+
+`_rule_version_binding` proves each matched rule's `taxonomy` and
+`taxonomy_version` against the source identity. A rule authored for a different
+taxonomy is `MAPPING_RULE_TAXONOMY_MISMATCH`; a rule for a different version is
+`MAPPING_RULE_VERSION_MISMATCH`; a missing rule version is
+`TAXONOMY_VERSION_MISSING`. Target-definition versions are bound too
+(`TAXONOMY_VERSION_MISMATCH` / `TAXONOMY_VERSION_MISSING`). A `rule_id` carrying
+conflicting versions/targets is `CONFLICTING_MAPPING_EVIDENCE`.
+
+## FIX1-E — The M2 bridge validates real runtime types
+
+`concept_identity_from_observation` refuses anything but a genuine
+`data.filing_facts.FilingFactObservation` with a genuine `SecProvenance`
+(`_m2_runtime_types_ok`) — no duck typing. `is_extension` must be a real `bool`
+(no `"false"`/`1` coercion). M2's complete `.issues()` gate stays authoritative: a
+non-tuple return, an exception, or any reported issue is refused
+(`MAPPING_PROVENANCE_INVALID` / the propagated M2 code). A duck-typed object that
+merely *looks* like an observation can no longer become a `ConceptIdentity`.
+
+## FIX1-F — `MappingDecision` carries complete, deterministic audit evidence
+
+Every decision records the source identity, the source *and* target definition
+attribute values, the exact rule (id, version, taxonomy, taxonomy_version,
+rationale), the per-field status of every compared attribute, the checked and
+not-applicable attribute sets, and the reason codes. `as_dict()` is JSON-safe;
+`canonical_hash()`/`fingerprint()` are deterministic and stable under candidate
+reordering, and materially different evidence yields a different record. Refusals
+record the definitions they were judged against too.
+
+## FIX1 test coverage
+
+- `tests/audit/test_t18_a03_m3_concept_resolver.py` — original 48 adversarial
+  tests, **unchanged assertions** (only fixtures completed to carry
+  `taxonomy`/`taxonomy_version`).
+- `tests/audit/test_t18_a03_m3_concept_resolver_mutations.py` — original 9
+  mutation tests, retargeted to the new named guards; all pass.
+- `tests/audit/test_t18_a03_m3_fix1_integrity.py` — 62 new adversarial tests, one
+  or more per finding, each asserting a specific stable reason code.
+- `tests/audit/test_t18_a03_m3_fix1_mutations.py` — 8 new patch-based mutation
+  tests, each disabling exactly one production guard and observing the defect.
+
+**Source-level mutation verification** (edit the real module, watch the targeted
+test fail, restore byte-identically) was run for all six guards; all six are
+load-bearing and the module was restored byte-identical (sha256
+`32314953953ed40857c8494abee524a800c7b2fc824681a857f5d5dac09d7ded`). This is
+recorded separately from the monkeypatch mutation suite; the two are not
+conflated.
+
+## FIX1 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the M3/FIX1 tests, and M3/agent-state
+documentation. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
+integration, no SOLVED change, no PR, no force, no reset.

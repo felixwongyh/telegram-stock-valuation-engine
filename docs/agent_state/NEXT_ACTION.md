@@ -1,36 +1,35 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T18-A03-M2-FIX1 complete (availability integrity remediation) —
-awaiting independent review before T18-A03-M3.
+**CURRENT TASK:** T18-A03-M3-FIX1 complete (concept-resolver integrity
+remediation, FIX-A..F) — awaiting independent review before any M4 work.
 
-**LAST VERIFIED STATE:** full suite `3096 passed, 25 skipped, 1 error`
+**LAST VERIFIED STATE:** full suite `3223 passed, 25 skipped, 1 error`
 (the 1 error is pre-existing `scripts/test_phase1_refactoring.py::test_share_count`
-— `fixture 'ticker' not found`; present without M2 files — reported separately,
-not caused by M2/FIX1). M2 = 104 tests (90 adversarial + 14 mutation 14/14).
-FIX1 added 23 adversarial + 4 mutation; all 4 FIX1 guards source-mutation-verified.
-M1 = 69 unit + 11 mutation (11/11).
+— `fixture 'ticker' not found`; present without M3 files — reported separately,
+not caused by M3/FIX1). M3/FIX1 = 48 original adversarial (unchanged) + 9 original
+mutation (retargeted) + 62 new adversarial + 8 new mutation = 127 M3 tests, all
+passing. All six FIX1 guards source-mutation-verified; module restored
+byte-identical (sha256 `3231495…`). M1 = 69 unit + 11 mutation. M2 = 90 adversarial
++ 14 mutation.
 
 **TESTS COMPLETED:** Baseline, T01–T12, RES-01..05, T16 audit, T17 re-audit,
-T18-A02, T18-A03-M1, T18-A03-M2, T18-A03-M2-FIX1. All PASS.
+T18-A02, T18-A03-M1, T18-A03-M2, T18-A03-M2-FIX1, T18-A03-M3, T18-A03-M3-FIX1.
+All PASS.
 
 **KNOWN FAILURES:** none. (Pre-existing unrelated `test_share_count` script error
 reported separately.)
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. FIX1 commits
-`723833c` (production fix) + `7ed23ea` (tests) + docs commit; the docs commit
-cannot embed its own SHA, so the actual branch tip =
-`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified after push). Historical:
-M2 feature `1587f9102d957d4fd9d6d94d303d221b72d8dc5b`; FIX7 tip-record
-`551ecaec60d12850ddc184ff1fc7dd49aab0ca94`; FIX6
-`20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; FIX5 `d9f25ec…`; FIX4 `b31b6ae…`;
-FIX3 code `ccc0e1e…`. No PR opened, `main` untouched at
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. FIX1 commits are the
+code+tests commit and this docs commit; the docs commit cannot embed its own SHA,
+so the actual branch tip =
+`git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified after
+push). No PR opened, `main` untouched at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
-**NEXT ACTION:** independent review of the T18-A03-M2 filing-dated fact extractor
-(`docs/audit/T18_A03_M2_FILING_FACTS.md`, `data/filing_facts.py`,
-`tests/audit/test_t18_a03_m2_filing_facts*.py`). On approval, begin T18-A03-M3
-(concept resolver) only. Do NOT start M3–M5 in the same batch; stop after M2
-until reviewed.
+**NEXT ACTION:** independent review of the T18-A03-M3-FIX1 concept resolver
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX1, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_*.py`). Do **not** begin M4/M5 until that review
+passes.
 
 **ACCEPTANCE CRITERIA MET:** every suite has a report under
 `reports/stress_tests/` (or `docs/audit/`); every mutated guard is caught by a
@@ -63,3 +62,34 @@ test (verified by source mutation for all 13 guards); false-SOLVED count is 0
 `tests/audit/test_t18_a03_m3_concept_resolver*.py`). On approval, begin T18-A03-M4
 (PIT cutoff resolver) only. Do NOT start M4–M5 in the same batch; stop after M3
 until reviewed.
+
+---
+
+## Update — Session 18 (T18-A03-M3-FIX1 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX1 SEC concept-resolver integrity remediation — **DONE**,
+awaiting independent review. M3 was **not** verified; only the six independent
+review findings were fixed.
+
+- FIX-A identity/definition binding (`_bind_source_identity`).
+- FIX-B per-field explicit status, missing ≠ compatible (`_compare_fields`).
+- FIX-C strict namespace/host/taxonomy validation (`_parse_namespace`,
+  `_taxonomy_for_namespace`).
+- FIX-D mapping-rule taxonomy/version binding (`_rule_version_binding`).
+- FIX-E real M2 runtime-type validation (`_m2_runtime_types_ok`).
+- FIX-F complete deterministic audit evidence (`MappingDecision`).
+- Tests: 48 original adversarial (assertions unchanged; fixtures completed) + 9
+  original mutation (retargeted) + 62 new adversarial + 8 new mutation. All six
+  guards source-mutation-verified (real source edited → targeted test failed →
+  module restored byte-identical, sha256 `3231495…`).
+- Full suite: 3223 passed, 25 skipped, 1 pre-existing unrelated script error.
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (tip via
+`git ls-remote`). No PR, `main` untouched at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX1
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX1, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
+resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX1 until
+reviewed.

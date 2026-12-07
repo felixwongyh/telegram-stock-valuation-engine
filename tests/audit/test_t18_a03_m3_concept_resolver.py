@@ -40,6 +40,7 @@ def ident(**kw) -> ConceptIdentity:
         qname="us-gaap:Revenues",
         namespace=USGAAP_NS,
         taxonomy="us-gaap",
+        taxonomy_version="2023",
         source_evidence_id="sec:companyfacts:0000320193",
         source_sha256=SHA,
     )
@@ -51,6 +52,8 @@ def defn(**kw) -> ConceptDefinition:
     base = dict(
         qname="us-gaap:Revenues",
         namespace=USGAAP_NS,
+        taxonomy="us-gaap",
+        taxonomy_version="2023",
         period_type="duration",
         balance="credit",
         data_type="monetaryItemType",
@@ -67,6 +70,7 @@ def rule(**kw) -> MappingRule:
         source_qname="us-gaap:Revenues",
         target_qname="us-gaap:Revenues",
         taxonomy="us-gaap",
+        taxonomy_version="2023",
     )
     base.update(kw)
     return MappingRule(**base)
@@ -113,8 +117,8 @@ def test_supported_mapping_to_different_standard_qname_is_accepted():
 
 
 def test_extension_mapping_with_rationale_is_accepted():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", is_extension=True)
-    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     tgt_def = defn()  # us-gaap:Revenues, standard namespace
     r = rule(rule_id="ext-1", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme",
@@ -189,16 +193,16 @@ def test_target_in_extension_namespace_refused():
 
 
 def test_extension_without_rule_is_refused():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", is_extension=True)
-    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     d = decide(src, src_def, [defn()], [])
     assert d.status is MappingStatus.REFUSED
     assert "EXTENSION_MAPPING_UNSUPPORTED" in codes(d)
 
 
 def test_extension_rule_without_rationale_refused():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", is_extension=True)
-    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     r = rule(rule_id="ext-2", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme", rationale="")
     d = decide(src, src_def, [defn()], [r])
@@ -423,7 +427,7 @@ def _m2_observation(availability, *, concept="Revenues"):
 
 def test_bridge_builds_identity_for_valid_fact():
     ident_obj, codes_out = concept_identity_from_observation(
-        _m2_observation(True), taxonomy="us-gaap", namespace=USGAAP_NS)
+        _m2_observation(True), taxonomy="us-gaap", namespace=USGAAP_NS, taxonomy_version="2023")
     assert ident_obj is not None
     assert ident_obj.qname == "us-gaap:Revenues"
     assert codes_out == ()

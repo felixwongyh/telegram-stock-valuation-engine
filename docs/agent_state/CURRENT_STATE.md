@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-03 (Session 17, T18-A03-M2-FIX1 availability integrity)
+**Last updated:** 2026-12-03 (Session 18, T18-A03-M3-FIX1 integrity remediation)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Main (untouched):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -20,8 +20,20 @@ Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature 
 
 ## Current task
 
-T18-A03-M2-FIX1 — availability integrity remediation. **Complete, awaiting
-independent review.**
+T18-A03-M3-FIX1 — SEC concept-resolver integrity remediation. **Complete,
+awaiting independent review.** Addresses only the six independent-review findings
+(FIX-A identity/definition binding; FIX-B per-field explicit status; FIX-C strict
+namespace/taxonomy validation; FIX-D mapping-rule taxonomy-version binding; FIX-E
+real M2 runtime-type validation; FIX-F complete deterministic audit evidence).
+M3 was **not** verified before this fix. M4 (PIT cutoff), M5 (adversarial audit)
+and production valuation integration remain NOT started.
+
+Test totals: 48 original adversarial (assertions unchanged; fixtures completed to
+carry taxonomy/taxonomy_version) + 9 original mutation (retargeted to new guards)
++ 62 new FIX1 adversarial + 8 new FIX1 mutation. All six guards source-mutation
+verified (real source edited, targeted test failed, module restored byte-identical
+sha256 `3231495…`). Full suite: 3223 passed, 25 skipped, 1 pre-existing error
+(`fixture 'ticker' not found` in `scripts/test_phase1_refactoring.py`, unrelated).
 
 ## M2 deliverable
 

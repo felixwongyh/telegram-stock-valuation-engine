@@ -42,7 +42,8 @@ actually run and produced a report under `reports/stress_tests/`.
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 | T18-A03-M2 | Filing-dated fact extraction (fail-closed) | PASS (67 adversarial + 10 mutation 10/10) | T18_A03_M2_FILING_FACTS |
 | T18-A03-M2-FIX1 | Availability integrity (forged availability, unsafe tz fallback) | PASS (23 adversarial + 4 mutation, 4/4 source-mutation-verified) | T18_A03_M2_FILING_FACTS §11 |
-| T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | PASS (48 adversarial/positive/determinism + 9 mutation 9/9, all source-mutation-verified) | T18_A03_M3_CONCEPT_RESOLVER |
+| T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | PASS (48 adversarial/positive/determinism + 9 mutation 9/9) | T18_A03_M3_CONCEPT_RESOLVER |
+| T18-A03-M3-FIX1 | Integrity remediation FIX-A..F (identity binding, per-field status, strict namespace, rule version, M2 runtime types, audit evidence) | PASS (48 orig adversarial unchanged + 9 orig mutation + 62 new adversarial + 8 new mutation; all 6 guards source-mutation-verified, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX1 |
 
 ## M3 SHA record (verbatim)
 
