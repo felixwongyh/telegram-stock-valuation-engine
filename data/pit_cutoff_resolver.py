@@ -107,6 +107,7 @@ class PitCutoffReasonCode(str, Enum):
     CONCEPT_MAPPING_MISSING = "CONCEPT_MAPPING_MISSING"
     CONCEPT_MAPPING_IDENTITY_MISMATCH = "CONCEPT_MAPPING_IDENTITY_MISMATCH"
     CONCEPT_MAPPING_IDENTITY_UNPROVABLE = "CONCEPT_MAPPING_IDENTITY_UNPROVABLE"
+    CONCEPT_MAPPING_UNAUTHORIZED = "CONCEPT_MAPPING_UNAUTHORIZED"
     AMENDMENT_UNCERTAIN = "AMENDMENT_UNCERTAIN"
 
 
@@ -551,7 +552,30 @@ def _strict_m2_verdict(obj: Any) -> Tuple[bool, Optional[bool], Tuple[str, ...],
         if not _is_valid_m2_code(c):
             return False, None, (), f"m2_eligibility.codes() contained an invalid code {c!r}"
         out.append(c)
-    return True, raw_eligible, tuple(sorted(set(out))), ""
+    codes = tuple(sorted(set(out)))
+    # F3 (FIX2): semantic consistency between the verdict and its reason codes.
+    # An eligible result must carry zero refusal codes; an ineligible result must
+    # carry at least one. A contradiction is never converted into a valid result,
+    # and non-empty codes are never discarded because eligible=True.
+    ok, detail = _m2_consistency(raw_eligible, codes)
+    if not ok:
+        return False, None, (), detail
+    return True, raw_eligible, codes, ""
+
+
+#: Mutable seam for the M2 verdict/code consistency check.
+def _m2_consistency(eligible: bool, codes: Tuple[str, ...]) -> Tuple[bool, str]:
+    """F3: enforce ``eligible == (codes is empty)`` as a hard invariant.
+
+    ``eligible=True`` with any refusal code, or ``eligible=False`` with no code,
+    is a contradiction and must be refused. Returns ``(ok, detail)``.
+    """
+    if eligible and codes:
+        return False, ("m2_eligibility is eligible but carries refusal codes: "
+                       + ",".join(codes))
+    if not eligible and not codes:
+        return False, "m2_eligibility is ineligible but carries no refusal code"
+    return True, ""
 
 
 def _strict_m3_status(obj: Any) -> Tuple[bool, Optional[str], str]:
@@ -562,6 +586,11 @@ def _strict_m3_status(obj: Any) -> Tuple[bool, Optional[str], str]:
     ``status_value`` is the enum member's ``.value`` only — never produced by
     ``bool()`` or by trusting an ``accepted`` property that a subclass could
     override.
+
+    F1 (FIX2): an EXACT/ACCEPTED enum value is **not** sufficient proof of an
+    authorized mapping. Acceptance is granted only when the decision's complete
+    stored evidence re-resolves through M3's authoritative ``resolve_concept`` to
+    the same accepted decision (see :func:`_authorize_mapping_evidence`).
     """
     if not _is_genuine_mapping_decision(obj):
         return False, None, "mapping_decision is not a genuine M3 MappingDecision"
@@ -575,6 +604,118 @@ def _strict_m3_status(obj: Any) -> Tuple[bool, Optional[str], str]:
     if not _is_strict_status(status):
         return False, None, f"mapping_decision.status={status!r} is not a MappingStatus"
     return True, status.value, ""
+
+
+def _m3_definition_from_snapshot(snap: Any) -> Any:
+    """Rebuild an M3 ``ConceptDefinition`` from its frozen ``as_dict`` snapshot.
+
+    Only genuine dict/Mapping snapshots are rebuilt; anything else yields ``None``
+    so the caller can refuse. No value is coerced beyond JSON round-trip shape.
+    """
+    from data import sec_concept_resolver as _scr
+    if not isinstance(snap, Mapping):
+        return None
+    get = snap.get
+    dims = get("dimensions") or ()
+    try:
+        dimensions = tuple(tuple(p) for p in dims)
+    except Exception:  # noqa: BLE001
+        return None
+    return _scr.ConceptDefinition(
+        qname=get("qname"), namespace=get("namespace"), taxonomy=get("taxonomy"),
+        taxonomy_version=get("taxonomy_version"), period_type=get("period_type"),
+        balance=get("balance"), data_type=get("data_type"), unit=get("unit"),
+        dimensions=dimensions, documentation=get("documentation"))
+
+
+def _m3_rule_from_snapshot(snap: Any) -> Any:
+    """Rebuild an M3 ``MappingRule`` from its frozen ``as_dict`` snapshot."""
+    from data import sec_concept_resolver as _scr
+    if not isinstance(snap, Mapping):
+        return None
+    get = snap.get
+    return _scr.MappingRule(
+        rule_id=get("rule_id"), version=get("version"),
+        source_qname=get("source_qname"), target_qname=get("target_qname"),
+        taxonomy=get("taxonomy"), taxonomy_version=get("taxonomy_version"),
+        rationale=get("rationale", ""),
+        target_taxonomy_version=get("target_taxonomy_version"),
+        source_namespace=get("source_namespace"),
+        source_version_independent=get("source_version_independent", False))
+
+
+def _authorize_mapping_evidence(
+    decision: Any, declared_status: str
+) -> Tuple[bool, str]:
+    """F1 (FIX2): prove the decision's *complete* evidence authorizes acceptance.
+
+    An EXACT/ACCEPTED status alone is not proof. This replays the decision's stored
+    evidence (source identity, source definition, target definition, licensing
+    rule) through M3's authoritative :func:`resolve_concept` and requires:
+
+    * the replay is itself accepted (EXACT/ACCEPTED), not REFUSED/AMBIGUOUS;
+    * the replay is free of refusal reason codes;
+    * the replayed target QName equals the decision's ``target_qname``;
+    * the replayed status equals the declared status;
+    * the replay reproduces the decision's full audit evidence byte-for-byte
+      (``as_dict`` equality), i.e. the stored evidence is complete and consistent
+      — no missing definition, no fabricated field status, no forged rule.
+
+    A decision that omits any of this evidence (e.g. a hand-built
+    ``MappingDecision(source=..., status=EXACT)``) cannot reproduce an accepted
+    replay and is REFUSED. No parallel, weaker M3 rule is implemented; the M3
+    contract is reused verbatim. Returns ``(ok, detail)``.
+    """
+    from data import sec_concept_resolver as _scr
+    try:
+        source = decision.source
+        source_def = _m3_definition_from_snapshot(
+            _scr._deep_thaw(decision.source_definition))
+        target_def = _m3_definition_from_snapshot(
+            _scr._deep_thaw(decision.target_definition))
+        rule = _m3_rule_from_snapshot(_scr._deep_thaw(decision.rule))
+    except Exception:  # noqa: BLE001 - hostile/malformed evidence is refused
+        return False, "mapping decision evidence could not be reconstructed"
+
+    if source_def is None or target_def is None or rule is None:
+        return False, ("mapping decision lacks a complete source definition, "
+                       "target definition, or licensing rule")
+    if not _is_strict_identity(source):
+        return False, "mapping decision source identity is not a genuine ConceptIdentity"
+
+    try:
+        replayed = _scr.resolve_concept(_scr.MappingEvidence(
+            source_identity=source,
+            source_definition=source_def,
+            target_candidates=(target_def,),
+            rules=(rule,),
+        ))
+    except Exception:  # noqa: BLE001 - any M3 failure is untrustworthy
+        return False, "mapping decision evidence failed M3 re-resolution"
+
+    replay_status = getattr(replayed, "status", None)
+    if replay_status not in (_scr.MappingStatus.EXACT, _scr.MappingStatus.ACCEPTED):
+        codes = ",".join(sorted({getattr(c, "value", str(c))
+                                 for c in getattr(replayed, "reason_codes", ())}))
+        return False, (f"mapping evidence re-resolves to {getattr(replay_status, 'value', replay_status)!r}"
+                       f" ({codes or 'no codes'}), not an authorized mapping")
+    if getattr(replayed, "reason_codes", ()):
+        codes = ",".join(sorted({getattr(c, "value", str(c))
+                                 for c in replayed.reason_codes}))
+        return False, f"re-resolved mapping carries refusal codes: {codes}"
+    if getattr(replayed, "target_qname", None) != getattr(decision, "target_qname", None):
+        return False, "re-resolved target QName differs from the decision"
+    if replay_status.value != declared_status:
+        return False, (f"re-resolved status {replay_status.value!r} differs from declared "
+                       f"{declared_status!r}")
+    # Completeness: the stored evidence must reproduce the decision exactly.
+    try:
+        same = replayed.as_dict() == decision.as_dict()
+    except Exception:  # noqa: BLE001
+        same = False
+    if not same:
+        return False, "mapping decision evidence is incomplete or inconsistent with M3 re-resolution"
+    return True, ""
 
 
 def _mapping_identity_evidence(mapping_decision: Any) -> Dict[str, Any]:
@@ -636,18 +777,20 @@ def _bind_mapping_identity(
 ) -> Tuple[bool, PitCutoffReasonCode, str, Dict[str, Any]]:
     """Prove the M3 source identity authorizes THIS observation's provenance.
 
-    Justified canonicalization rule (exact, case-sensitive — no fuzzy matching,
-    no suffix coincidence, no broad normalisation):
+    Exact, case-sensitive identity binding — no fuzzy matching, no suffix
+    coincidence, no broad normalisation:
 
-    * ``source.local_name`` must equal the local concept name of
-      ``prov.concept`` (``us-gaap:Revenues`` / ``Revenues`` → ``Revenues``).
-    * ``source.taxonomy`` must equal ``prov.taxonomy`` exactly when the
-      provenance carries one; a present-but-blank/non-string provenance taxonomy
-      is unprovable.
+    * ``source.local_name`` must equal the local concept name of ``prov.concept``
+      (``us-gaap:Revenues`` / ``Revenues`` → ``Revenues``).
     * the M3 ``ConceptIdentity.issues()`` gate must be empty (namespace↔taxonomy
       identity consistent with the M3 contract); any issue is unprovable.
     * a missing/non-genuine source identity, a missing source local name, or a
       missing provenance concept is unprovable.
+
+    F2 (FIX2): taxonomy identity must be *proven*, never inferred from the bare
+    local name. The observation's M2 provenance must carry an explicit taxonomy
+    that binds exactly to the M3 source taxonomy. A bare local name, or a prefix
+    QName with no proven namespace, is never sufficient.
 
     Returns ``(ok, code, detail, evidence)``. On success ``evidence`` carries
     ``identity_bound=True``; on failure it carries ``identity_bound=False`` and
@@ -694,17 +837,22 @@ def _bind_mapping_identity(
         return _mismatch(
             f"mapping source local name {src_local!r} != observation concept {prov_local!r}")
 
+    # F2: taxonomy identity must be explicitly proven by the provenance. A bare
+    # local name (no taxonomy) is never enough to bind a taxonomy-specific source.
     prov_taxonomy = getattr(prov, "taxonomy", None)
     src_taxonomy = ev.get("source_taxonomy")
-    if prov_taxonomy is not None:
-        if not isinstance(prov_taxonomy, str) or not prov_taxonomy.strip():
-            return _unprovable("observation provenance taxonomy is present but malformed")
-        if src_taxonomy is None:
-            return _unprovable("mapping source identity has no taxonomy to bind")
-        if src_taxonomy != prov_taxonomy.strip():
-            return _mismatch(
-                f"mapping source taxonomy {src_taxonomy!r} != observation taxonomy "
-                f"{prov_taxonomy.strip()!r}")
+    if prov_taxonomy is None:
+        return _unprovable(
+            "observation provenance carries no taxonomy; a bare local name cannot "
+            "prove the M3 source taxonomy/namespace")
+    if not isinstance(prov_taxonomy, str) or not prov_taxonomy.strip():
+        return _unprovable("observation provenance taxonomy is present but malformed")
+    if not isinstance(src_taxonomy, str) or not src_taxonomy:
+        return _unprovable("mapping source identity has no taxonomy to bind")
+    if src_taxonomy != prov_taxonomy.strip():
+        return _mismatch(
+            f"mapping source taxonomy {src_taxonomy!r} != observation taxonomy "
+            f"{prov_taxonomy.strip()!r}")
 
     ev["identity_bound"] = True
     return True, PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, "", ev
@@ -818,6 +966,20 @@ def resolve_cutoff_eligibility(
                 codes=[PitCutoffReasonCode.CONCEPT_MAPPING_NOT_ACCEPTED],
                 cutoff_utc=cutoff_utc,
                 detail=f"M3 mapping status is {mapping_status!r}, not EXACT/ACCEPTED",
+                observation=observation, checks=checks,
+                m2_eligible=m2_eligible, m2_codes=m2_codes,
+                concept_mapping_status=mapping_status,
+                mapping_identity=mapping_identity,
+            )
+        # F1 (FIX2): an EXACT/ACCEPTED enum is not proof. The decision's complete
+        # evidence must re-resolve through M3 to an authorized mapping.
+        auth_ok, auth_detail = _authorize_mapping_evidence(mapping_decision, mapping_status)
+        if not auth_ok:
+            checks["concept_mapping"] = "unauthorized"
+            return _refuse_verdict(
+                codes=[PitCutoffReasonCode.CONCEPT_MAPPING_UNAUTHORIZED],
+                cutoff_utc=cutoff_utc,
+                detail=auth_detail,
                 observation=observation, checks=checks,
                 m2_eligible=m2_eligible, m2_codes=m2_codes,
                 concept_mapping_status=mapping_status,
