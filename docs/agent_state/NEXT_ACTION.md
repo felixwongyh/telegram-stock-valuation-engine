@@ -1,39 +1,34 @@
 # NEXT ACTION
 
-**CURRENT TASK:** T18-A03-M3-FIX1 complete (concept-resolver integrity
-remediation, FIX-A..F) — awaiting independent review before any M4 work.
+**CURRENT TASK:** T18-A03-M3-FIX3 complete (QName namespace binding + extension
+source scope, findings M, N) — awaiting independent review before any M4 work.
 
-**LAST VERIFIED STATE:** full suite `3223 passed, 25 skipped, 1 error`
-(the 1 error is pre-existing `scripts/test_phase1_refactoring.py::test_share_count`
-— `fixture 'ticker' not found`; present without M3 files — reported separately,
-not caused by M3/FIX1). M3/FIX1 = 48 original adversarial (unchanged) + 9 original
-mutation (retargeted) + 62 new adversarial + 8 new mutation = 127 M3 tests, all
-passing. All six FIX1 guards source-mutation-verified; module restored
-byte-identical (sha256 `3231495…`). M1 = 69 unit + 11 mutation. M2 = 90 adversarial
-+ 14 mutation.
+**LAST VERIFIED STATE:** full suite `3317 passed, 25 skipped, 0 failures`. M3/FIX3
+adds 35 adversarial + 7 mutation tests to the FIX2 total; M3 total = **223
+passed** (181 + 42). All three FIX3 guards source-mutation-verified load-bearing;
+module restored byte-identical (sha256 `84b10c7…`). M1+M2 = 184 passed. M1 = 69
+unit + 11 mutation. M2 = 90 adversarial + 14 mutation.
 
 **TESTS COMPLETED:** Baseline, T01–T12, RES-01..05, T16 audit, T17 re-audit,
-T18-A02, T18-A03-M1, T18-A03-M2, T18-A03-M2-FIX1, T18-A03-M3, T18-A03-M3-FIX1.
-All PASS.
+T18-A02, T18-A03-M1, T18-A03-M2, T18-A03-M2-FIX1, T18-A03-M3, T18-A03-M3-FIX1,
+T18-A03-M3-FIX2, T18-A03-M3-FIX3. All PASS.
 
-**KNOWN FAILURES:** none. (Pre-existing unrelated `test_share_count` script error
-reported separately.)
+**KNOWN FAILURES:** none.
 
-**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. FIX1 commits are the
-code+tests commit and this docs commit; the docs commit cannot embed its own SHA,
-so the actual branch tip =
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. The docs commit
+cannot embed its own SHA, so the actual branch tip =
 `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test` (verified after
 push). No PR opened, `main` untouched at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
-**NEXT ACTION:** independent review of the T18-A03-M3-FIX1 concept resolver
-(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX1, `data/sec_concept_resolver.py`,
-`tests/audit/test_t18_a03_m3_*.py`). Do **not** begin M4/M5 until that review
+**NEXT ACTION:** independent review of the T18-A03-M3-FIX3 concept resolver
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX3, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix3_*.py`). Do **not** begin M4/M5 until that review
 passes.
 
 **ACCEPTANCE CRITERIA MET:** every suite has a report under
 `reports/stress_tests/` (or `docs/audit/`); every mutated guard is caught by a
-test (verified by source mutation for all 13 guards); false-SOLVED count is 0
+test (verified by source mutation for all FIX3 guards (M1/M2/M3 history as recorded)); false-SOLVED count is 0
 (M2 touches no SOLVED logic).
 
 ---

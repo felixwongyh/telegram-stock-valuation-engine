@@ -280,3 +280,37 @@ byte-identical (sha256 `12191213cb4145acab12c7f6e60f4cbe7390056c98fff594128b8663
 
 `main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
 no reset.
+
+---
+
+## Session 19 — T18-A03-M3-FIX3 (QName namespace binding + extension source scope, M, N)
+
+Third independent-review remediation of M3. **M3 remains NOT VERIFIED**; only
+findings **M** and **N** were fixed. No M4/M5, no production-valuation
+integration, no SOLVED change, no PR.
+
+- **FIX-M** — `_split_qname` stripped `{...}` braces, so every
+  `prefix.startswith("{")` guard was dead: expanded QNames were always refused with
+  `QNAME_TAXONOMY_INCONSISTENT`, and the embedded URI was never compared to the
+  namespace. Now form-aware: an expanded QName's URI must parse
+  (`QNAME_NAMESPACE_INVALID`) and equal the namespace (`QNAME_NAMESPACE_MISMATCH`);
+  a prefix QName is bound deterministically — the standard-taxonomy registry, or an
+  explicit `prefix_bindings` mapping (`PREFIX_BINDING_CONFLICT` /
+  `QNAME_TAXONOMY_INCONSISTENT`). Dead brace checks in `_bind_source_identity`,
+  `_target_taxonomy_codes`, and the M2 bridge replaced.
+- **FIX-N** — extension rules had no source-side scope. `MappingRule` gains
+  `source_namespace` + `source_version_independent`; `_extension_source_scope_codes`
+  requires the exact source namespace and version coverage
+  (`RULE_SOURCE_SCOPE_MISSING`, `RULE_SOURCE_NAMESPACE_MISMATCH`,
+  `RULE_SOURCE_VERSION_MISMATCH`). FIX-D no longer owns extension source-version
+  matching; Step 4b conflict signature includes source scope.
+- **Evidence** — `MappingDecision.binding_evidence()` (in `as_dict()`) records
+  qname binding, source scope, and target authorization for accepts and refusals.
+
+Tests: 35 new FIX3 adversarial + 7 new FIX3 mutation. M3 total **223 passed**
+(181 + 42). M1+M2 184. Full suite **3317 passed, 25 skipped, 0 failures**. All
+three FIX3 guards source-mutation-verified load-bearing; module restored
+byte-identical (sha256 `84b10c702c60ae5258864188d2f8e7e35428023b148a78b11dc974268b02656d`).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
+no reset.

@@ -425,3 +425,111 @@ Touches only `data/sec_concept_resolver.py`, the M3/FIX2 tests, and M3/agent-sta
 documentation. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
 integration, no SOLVED change, no PR, no force, no reset.
+
+---
+
+# FIX3 — QName namespace binding and extension source scope (M, N)
+
+Third independent-review remediation of M3. **M3 remains NOT VERIFIED**; only the
+two findings **M** (QName ↔ namespace binding) and **N** (extension source scope)
+are addressed. No M4/M5, no production-valuation integration, no SOLVED change, no
+PR.
+
+## FIX3-M — QName namespace binding
+
+**Defect.** `_split_qname` strips the `{...}` braces and returns the inner URI as
+the "prefix". Every guard that tested `prefix.startswith("{")` therefore tested a
+string that could never start with `{` after stripping — the brace branches were
+dead. Consequences:
+
+- an expanded QName (`{uri}Local`) was *always* reported `QNAME_TAXONOMY_INCONSISTENT`
+  (its stripped prefix is a URI, never equal to the taxonomy id);
+- the URI embedded in an expanded QName was **never compared** to the declared
+  `namespace`, so a forged `{http://evil.example/…}Revenues` under a trusted
+  namespace was accepted;
+- no prefix QName was ever bound to a namespace deterministically.
+
+**Fix.** QName handling is now form-aware via `_qname_form` / `_expanded_qname_namespace`:
+
+- **Expanded QName** — the embedded URI must parse (`QNAME_NAMESPACE_INVALID` if
+  not) and equal the declared `namespace` exactly (`QNAME_NAMESPACE_MISMATCH`
+  otherwise). A hostile URI is never trusted.
+- **Prefix QName** — bound deterministically by `_prefix_binding_codes`:
+  - *standard taxonomy* — the `_STANDARD_TAXONOMIES` registry is the binding: the
+    prefix must equal the taxonomy id (`QNAME_TAXONOMY_INCONSISTENT`), and any
+    supplied explicit binding must not contradict the namespace
+    (`PREFIX_BINDING_CONFLICT`);
+  - *extension / unknown taxonomy* — a supplied `prefix_bindings` entry must agree
+    with the namespace (`PREFIX_BINDING_CONFLICT`); authority for an extension
+    source comes from FIX-N, and a non-standard *target* is refused by
+    `EXTENSION_TO_STANDARD_UNPROVEN`.
+
+The dead brace checks in `_bind_source_identity`, `_target_taxonomy_codes` and the
+M2 bridge were all replaced with these helpers. `ConceptIdentity` and
+`ConceptDefinition` gain an optional `prefix_bindings: Mapping[str, str]`.
+Target-definition prefix-vs-taxonomy consistency is intentionally left to FIX-G
+(so its specific `TARGET_TAXONOMY_*` codes are preserved); a target's expanded URI
+is still checked by `_qname_namespace_codes`.
+
+## FIX3-N — extension source scope
+
+**Defect.** Extension→standard mapping rules had no *source*-side scope. A rule
+declaring the extension taxonomy could match any source namespace and any source
+version; nothing tied it to the exact source it was authored for.
+
+**Fix.** `MappingRule` gains `source_namespace` and `source_version_independent`.
+`_extension_source_scope_codes` (run in `resolve_concept` after the FIX-J target
+licensing gate) requires, for an extension source:
+
+- the rule's `source_namespace` to be present (`RULE_SOURCE_SCOPE_MISSING`) and to
+  equal the source identity's namespace (`RULE_SOURCE_NAMESPACE_MISMATCH`);
+- the source taxonomy version to be covered: when the source is versioned, the rule
+  either declares `source_version_independent=True`, or carries a matching
+  `taxonomy_version` (`RULE_SOURCE_SCOPE_MISSING` if absent,
+  `RULE_SOURCE_VERSION_MISMATCH` if different).
+
+Source and target versions are bound independently (they legitimately differ
+across taxonomies). The offending rule is recorded in the refusal. FIX-D's
+`_rule_version_binding` no longer owns extension source-version matching (FIX-N
+does, so its codes are reachable); the Step 4b conflict signature now includes
+`source_namespace` and `source_version_independent`, so two rules that differ only
+in source scope are correctly `CONFLICTING_MAPPING_EVIDENCE`.
+
+## FIX3 audit evidence
+
+`MappingDecision.binding_evidence()` (surfaced in `as_dict()`) records, for both
+accepts and refusals, the `qname_binding` (form, URI, prefix binding),
+`source_scope` (taxonomy, version, namespace, version-independence) and
+`target_authorization` (rule id/version, licensed target version, resolved target
+version). It is derived from stored evidence, so it is deterministic and present on
+refusals too.
+
+## FIX3 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix3_integrity.py` — 35 adversarial tests: expanded
+  and prefix QName binding (hostile both ways, unparsable, empty/unclosed/nested
+  braces, conflicting explicit binding), the M2 bridge, and extension source scope
+  (namespace/version/independence, conflicting scopes, evidence retention).
+- `tests/audit/test_t18_a03_m3_fix3_mutations.py` — 7 patch-based mutation tests,
+  each disabling one production guard (`_qname_namespace_codes`,
+  `_prefix_binding_codes`, `_extension_source_scope_codes`).
+- Original M3 + FIX1/FIX2 suites: extension-rule fixtures completed with
+  `source_namespace` (and `taxonomy_version=None` where the source is unversioned)
+  — fixture completion only, no assertion weakened.
+
+M3 total after FIX3: **223 passed** (181 after FIX2 + 35 FIX3 adversarial + 7 FIX3
+mutation). M1+M2: 184 passed. Full suite: **3317 passed, 25 skipped, 0 failures**.
+
+**Source-level mutation verification** (edit the real module, watch the targeted
+test fail, restore byte-identically) was run for the FIX3 guards — expanded-URI
+comparison, prefix-binding validation, and extension source scope. All three are
+load-bearing and the module was restored byte-identical (sha256
+`84b10c702c60ae5258864188d2f8e7e35428023b148a78b11dc974268b02656d`). Recorded
+separately from the monkeypatch mutation suite; the two are not conflated.
+
+## FIX3 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the M3/FIX3 tests, and M3/agent-state
+documentation. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. No M4/M5, no production valuation
+integration, no SOLVED change, no PR, no force, no reset.
