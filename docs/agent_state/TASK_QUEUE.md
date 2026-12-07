@@ -43,7 +43,8 @@ production code may not be its own oracle.
 | T18-A03-M1-FIX5 | Record exact authoritative branch tip (docs only) | DONE | FIX3 code commit (not tip) `ccc0e1e1a8967f34266674952fc1337f5411d116`; FIX4 commit = branch HEAD immediately after FIX4 `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical); main `730702d`; reviewed |
 | T18-A03-M1-FIX6 | Distinguish historical FIX4 HEAD from FIX5 HEAD (docs only) | DONE | FIX4 `b31b6ae143ae90a66f890afc18a92ea657e549d5` (historical); FIX5 `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (historical at FIX7; was branch HEAD immediately after FIX5); main `730702d`; reviewed |
 | T18-A03-M1-FIX7 | Record FIX6 as current remote HEAD (docs only) | DONE | FIX4 `b31b6ae…`/FIX5 `d9f25ec…` historical; FIX6 `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` = current remote HEAD; FIX7 commit `8c2e7d06dac08c19014c00c234ed534306f6fea2` (tip = `git ls-remote`); main `730702d`; awaiting review |
-| T18-A03-M2..M5 | Filing-dated extraction, concept resolver, PIT cutoff, adversarial | TODO | M2 blocked on M1 review |
+| T18-A03-M2 | Filing-dated fact extraction (fail-closed; provenance, amendment, conflict) | IN_PROGRESS | data/filing_facts.py; 67 adversarial + 10 mutation (10/10); docs/audit/T18_A03_M2_FILING_FACTS.md; awaiting commit + review |
+| T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | TODO | M3 blocked on M2 review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

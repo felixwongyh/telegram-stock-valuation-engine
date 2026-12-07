@@ -40,3 +40,4 @@ actually run and produced a report under `reports/stress_tests/`.
 - FIX6 commit = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` (current authoritative remote branch HEAD = same SHA)
 - FIX7 commit = `8c2e7d06dac08c19014c00c234ed534306f6fea2` (this documentation commit; actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
+| T18-A03-M2 | Filing-dated fact extraction (fail-closed) | PASS (67 adversarial + 10 mutation 10/10) | T18_A03_M2_FILING_FACTS |

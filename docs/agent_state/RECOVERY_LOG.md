@@ -471,3 +471,29 @@ results not rewritten.
 - This is a documentation/chronology fix only — **not** a code or test fix.
   Historical test counts unchanged (69 unit + 11 mutation; full suite 2992
   passed, 25 skipped, 1 separate pre-existing setup error).
+
+## Session 16 — T18-A03-M2 filing-dated fact extraction (2026-12-06)
+
+- **Task:** T18-A03-M2 — build a fail-closed filing-dated fact extraction layer
+  from SEC `companyfacts` evidence, keeping period end / filing date /
+  availability strictly apart; amendments as separate events; conflicts refused.
+- **Files added:**
+  - `data/filing_facts.py` (stdlib only) — `SecProvenance`,
+    `FilingFactObservation`, `FilingFactReasonCode`, `FilingAvailabilityPolicy`,
+    `extract_facts`, `resolve_observations`, `check_eligibility`,
+    `eligible_observations`, `_value_issue` (single authoritative value guard).
+  - `tests/audit/test_t18_a03_m2_filing_facts.py` (67 adversarial tests).
+  - `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` (10 mutation tests).
+  - `docs/audit/T18_A03_M2_FILING_FACTS.md` (audit report).
+- **Tests:** M2 77 passed (67 + 10). Full suite 3069 passed, 25 skipped, 1 error
+  (pre-existing `scripts/test_phase1_refactoring.py::test_share_count`, present
+  without M2 files — unrelated).
+- **Guard verification:** all 13 critical guards were disabled at the source and
+  the adversarial suite re-run; every removal failed a test (none dead). The
+  non-finite value check was consolidated into `_value_issue` to remove an
+  equivalent-mutant pair (extractor + observation duplicate).
+- **Safety:** `data/filing_facts.py` is imported by no production valuation
+  module; M2 touches no SOLVED logic; false-SOLVED risk unchanged (0).
+- **Branch/HEAD:** work branch `agent/reverse-dcf-stress-test`; M2 feature commit
+  `__M2_SHA__`; main untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+- **Status:** awaiting independent review before T18-A03-M3 (concept resolver).

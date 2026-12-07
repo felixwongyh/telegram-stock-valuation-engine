@@ -1,6 +1,6 @@
 # CURRENT STATE — Reverse DCF Stress Test Agent
 
-**Last updated:** 2026-12-06 (Session 15, T18-A03-M1-FIX7 record FIX6 as current remote HEAD)
+**Last updated:** 2026-12-06 (Session 16, T18-A03-M2 filing-dated fact extraction)
 **Repository:** `felixwongyh/telegram-stock-valuation-engine`
 **Work branch:** `agent/reverse-dcf-stress-test`
 **Main (untouched):** `730702d772c56c3ec1150dce4a79f58e9afcb76d`
@@ -9,8 +9,9 @@
 Chronology (historical vs current):
 - **Historical — FIX4 completion:** FIX4 commit `b31b6ae143ae90a66f890afc18a92ea657e549d5`; remote branch HEAD immediately after FIX4 = `b31b6ae143ae90a66f890afc18a92ea657e549d5` (**not** the current tip).
 - **Historical — FIX5 completion:** FIX5 documentation commit `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1`; remote branch HEAD immediately after FIX5 = `d9f25eccefce2e09fc5b48e55b72d7d5cbd152a1` (**not** the current tip).
-- **Current — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; **current authoritative remote branch HEAD = `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`** (the last substantive branch state — FIX5 `d9f25ec` is no longer current; FIX7 below is a documentation-only commit on top of it).
-- **FIX7 record (documentation-only, this change):** FIX7 commit `8c2e7d06dac08c19014c00c234ed534306f6fea2`; because a documentation commit cannot embed its own SHA, the **literal branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`** (verified after push).
+- **Historical — FIX6 completion:** FIX6 documentation commit `20fbc116a9e55427446e0d630a0d2cbd3eedbe90`; remote branch HEAD immediately after FIX6 = same SHA (**not** the current tip).
+- **Historical — FIX7 completion:** FIX7 documentation commit `8c2e7d06dac08c19014c00c234ed534306f6fea2`; tip-record commit `551ecaec60d12850ddc184ff1fc7dd49aab0ca94` (**not** the current tip).
+- **Current — M2 completion:** M2 feature commit `__M2_SHA__`; **current authoritative remote branch HEAD = `__M2_SHA__`** (the tip-record commit for M2 is recorded via `git ls-remote`).
 
 Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature `91f09ee`, M1 docs `8f923b4`.
 
@@ -18,31 +19,19 @@ Prior (historical): FIX2 `52509a8` (code `c9e6f88`), FIX1 `b8e704d`, M1 feature 
 
 ## Current task
 
-Bootstrap: environment + recovery system + baseline test run.
+T18-A03-M2 — filing-dated fact extraction (fail-closed). **Complete, awaiting
+independent review.**
 
-## Completed
+## M2 deliverable
 
-- Startup GitHub/repo verification (clean, no divergence).
-- Environment bootstrap: installed `requirements-ci.txt` pins
-  (pytest 9.2.0, numpy 2.5.5, scipy 1.18.1, pandas 3.1.1).
-- Created work branch `agent/reverse-dcf-stress-test`.
-- Removed **cache pollution**: `.cache/yahoo_finance/` held 59 files vs the
-  frozen manifest's 50; 9 live-fetched extras (incl. `AMD_20261123.json`) were
-  causing a spurious failure in
-  `test_provenance_four_tickers.py::test_amd_snapshot_is_absent...`.
-  Extras moved to `.agent_tmp/cache_backup/` (not deleted).
+- `data/filing_facts.py` — SEC `companyfacts` → provenance-bearing,
+  filing-dated observations. Period end / filing date / availability kept
+  strictly apart; amendments are separate events; conflicts refused.
+- `tests/audit/test_t18_a03_m2_filing_facts.py` (67) +
+  `tests/audit/test_t18_a03_m2_filing_facts_mutations.py` (10) = 77 tests.
+- `docs/audit/T18_A03_M2_FILING_FACTS.md` — data model, reason codes, results.
 
-## In progress
-
-- Full baseline suite run (background, log at `.agent_tmp/baseline_pytest.log`).
-
-## Known bugs / issues
-
-See `KNOWN_ISSUES.md`.
-
-## Uncommitted changes
-
-Work branch has new dirs `docs/agent_state/`, `reports/stress_tests/` (untracked).
+M2 is imported by no production valuation module and touches no SOLVED logic.
 
 ## Next step
 
