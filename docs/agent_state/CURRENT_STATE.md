@@ -522,3 +522,38 @@ contract change, no M5.
   unchanged (not counted as a pass).
 
 `main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
+## Session 23 — T18-A03-M4-FIX2 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX2 — validate M3 authorization evidence + close M2
+eligibility contradictions. **FIX2 IMPLEMENTATION COMPLETE — AWAITING
+INDEPENDENT REVIEW.** No M5; M4 not claimed VERIFIED.
+
+Narrow remediation of M4. **No** production valuation/SOLVED change, no M1/M2/M3
+contract change, no M5.
+
+- **F1:** an EXACT/ACCEPTED `MappingDecision` enum is no longer sufficient. The
+  decision's complete stored evidence (source identity, source/target
+  definitions, licensing rule) is replayed through M3's authoritative
+  `resolve_concept`; acceptance requires an accepted, code-free replay that
+  matches `target_qname`, matches the declared status, and reproduces the
+  decision's `as_dict()` byte-for-byte. Otherwise → `CONCEPT_MAPPING_UNAUTHORIZED`.
+  A hand-built status-only `MappingDecision` is refused. M3 not weakened.
+- **F2:** provenance taxonomy must be present and bind exactly to the M3 source
+  taxonomy; a bare local name (or prefix QName with no proven namespace) is
+  unprovable → `CONCEPT_MAPPING_IDENTITY_UNPROVABLE` / `_MISMATCH`.
+- **F3:** `eligible == (codes is empty)` enforced; `eligible=True`+codes and
+  `eligible=False`+no-codes → `M2_INVALID`; `eligible=False`+code → `M2_REFUSED`.
+- Test fixtures: valid decisions now produced by the real M3 resolver
+  (`real_decision()`), not status-only. Groups J (F1), K (F2), L (F3), M
+  (snapshot multi-observation) added; group I rewritten on real decisions.
+- Tests: M4 **145 passed** (129 integrity + 16 mutation); M2+M3 **508 passed**;
+  full suite **3663 passed, 7 skipped**.
+- Real source-level mutation: 4/4 FIX2 mutants killed; module restored
+  byte-identically (sha256 `0255c82e…`).
+- Pre-existing `scripts/test_phase1_refactoring.py::test_share_count` setup error
+  unchanged (not counted as a pass).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.

@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW**
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX2)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -343,3 +343,111 @@ agent-state documentation. No M1/M2/M3 contract change. No production valuation
 import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. `main`
 unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
 merge.
+
+
+---
+
+# FIX2 — Validate M3 Authorization Evidence + Close M2 Eligibility Contradictions
+
+Status: **FIX2 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW**
+
+Binding principle: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED. An EXACT/ACCEPTED
+enum value is not proof of an authorized M3 mapping, and an M2 `eligible=True`
+value is not proof when its reason codes contradict it.
+
+## F1 — Validate complete M3 authorization evidence
+
+An EXACT/ACCEPTED `MappingDecision` is now authorized **only** when its complete
+stored evidence re-resolves through M3's authoritative `resolve_concept` to the
+same accepted decision. `_authorize_mapping_evidence()` reconstructs the
+`ConceptIdentity`, source `ConceptDefinition`, target `ConceptDefinition` and
+`MappingRule` from the decision's frozen snapshots, replays them through
+`resolve_concept`, and requires all of:
+
+- the replay is accepted (EXACT/ACCEPTED), not REFUSED/AMBIGUOUS;
+- the replay carries **no** refusal reason codes;
+- the replayed `target_qname` equals the decision's `target_qname`;
+- the replayed status equals the declared status (no relabelling);
+- the replay reproduces the decision's full `as_dict()` **byte-for-byte**
+  (completeness/consistency — no missing definition, fabricated field status, or
+  forged rule).
+
+No parallel, weaker M3 rule is implemented: M3's own acceptance path is reused
+verbatim. A hand-built `MappingDecision(source=..., status=EXACT)` with missing
+authorization evidence is REFUSED with `CONCEPT_MAPPING_UNAUTHORIZED`. Forged
+status-over-bad-evidence, missing target definition, missing rule, and status
+downgrade are all refused. M3 contracts were not modified or weakened.
+
+Test fixtures were replaced: valid decisions are now produced by the **real** M3
+resolver (`resolve_concept`) and its versioned rule registry (`real_decision()`
+helper); only deliberately malformed negative fixtures are hand-built.
+
+## F2 — Refuse unprovable taxonomy / namespace identity
+
+`_bind_mapping_identity()` no longer accepts a bare local-name match when the
+provenance taxonomy is absent. The observation's M2 provenance must carry an
+explicit taxonomy that binds **exactly** to the M3 source taxonomy:
+
+- provenance taxonomy absent → `CONCEPT_MAPPING_IDENTITY_UNPROVABLE`;
+- provenance taxonomy present but blank/non-string → UNPROVABLE;
+- source taxonomy missing → UNPROVABLE;
+- taxonomy mismatch → `CONCEPT_MAPPING_IDENTITY_MISMATCH`.
+
+A bare local name, or a prefix QName with no proven namespace binding (which the
+M3 `ConceptIdentity.issues()` gate already refuses), can never prove the source
+taxonomy/namespace. Taxonomy is never inferred from labels, company identity,
+common usage, or name familiarity.
+
+## F3 — Enforce M2 eligibility/code consistency
+
+`_strict_m2_verdict()` now additionally enforces `eligible == (codes is empty)`
+via `_m2_consistency()`:
+
+- `eligible=True` + empty codes → valid;
+- `eligible=True` + any valid code → `M2_INVALID`;
+- `eligible=False` + ≥1 valid code → `M2_REFUSED`;
+- `eligible=False` + empty codes → `M2_INVALID`.
+
+Contradictory states are never converted into a valid result, and non-empty codes
+are never discarded because `eligible=True`. Malformed `codes()`/issues → M2_INVALID.
+Genuine `check_eligibility` outputs (both eligible and future-information) remain
+accepted as valid M2 inputs.
+
+## FIX2 tests
+
+- Group I (FIX1) rewritten to use real M3 decisions; new **Group J** (F1), **Group
+  K** (F2), **Group L** (F3) and **Group M** (snapshot multi-observation) added.
+- Integrity suite: **129 passed**. Mutation suite: **16 passed** (mutants 9–16,
+  incl. F1 authorization bypass, missing-taxonomy bypass, `eligible=True`+codes,
+  `eligible=False`+empty-codes).
+- Snapshot: two observations sharing an accession but with distinct concepts are
+  independently authorized — only the one whose own source identity and complete
+  mapping evidence match becomes eligible.
+
+## FIX2 results
+
+- M4 suites: **145 passed** (129 integrity + 16 mutation).
+- M2+M3 regression: **508 passed**.
+- Full suite (`tests/`): **3663 passed, 7 skipped** (was 3637; +26 FIX2).
+- Pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+  setup error (`fixture 'ticker' not found`) remains — unchanged.
+
+## FIX2 real source-level mutation (production module, restored byte-identically)
+
+| # | mutant | targeted tests |
+|---|---|---|
+| F1 | remove M3 authorization-evidence validation (`auth_ok=True`) | 5 tests fail |
+| F2 | bypass missing-taxonomy refusal (infer taxonomy from mapping) | 2 tests fail |
+| F3 | allow `eligible=True` with non-empty codes | 1 test fails |
+| F3 | allow `eligible=False` with empty codes | 1 test fails |
+
+All four killed. Module restored byte-identically (sha256
+`0255c82eb50d77db548b5a50274ac3cf7b81ab34a37693efcafeca5c3db340c2`).
+
+## FIX2 scope
+
+Modifies only `data/pit_cutoff_resolver.py`, the two M4 test files, and M4/
+agent-state documentation. No M1/M2/M3 contract change. No production valuation
+import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. `main`
+unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
+merge. `.agent_tmp/` and `docs/design/` preserved.

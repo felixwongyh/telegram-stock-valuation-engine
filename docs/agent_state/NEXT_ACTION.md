@@ -285,3 +285,25 @@ tests `5e0a99b`, plus this docs commit; actual tip = `git ls-remote`). No PR,
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX1, `data/pit_cutoff_resolver.py`,
 `tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
 review passes.
+
+---
+
+## Update — Session 23 (T18-A03-M4-FIX2 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX2 — validate complete M3 authorization evidence (F1),
+refuse unprovable taxonomy/namespace identity (F2), enforce M2 eligibility/code
+consistency (F3).
+**FIX2 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- F1 replays each EXACT/ACCEPTED decision's stored evidence through M3's
+  `resolve_concept`; acceptance needs an accepted, code-free replay that matches
+  target/status and reproduces `as_dict()` exactly (else
+  `CONCEPT_MAPPING_UNAUTHORIZED`). F2 requires an explicit provenance taxonomy;
+  F3 enforces `eligible == (codes is empty)`. 145 M4 tests pass; 4/4 real
+  source-level FIX2 mutants killed (module restored byte-identically, sha256
+  `0255c82e…`).
+
+**NEXT ACTION:** independent review of FIX2
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX2, `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 or claim M4 VERIFIED until
+review passes.
