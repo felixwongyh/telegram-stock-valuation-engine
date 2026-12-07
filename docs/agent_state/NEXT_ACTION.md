@@ -249,3 +249,23 @@ untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 (`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX7, `data/sec_concept_resolver.py`,
 `tests/audit/test_t18_a03_m3_fix7_*.py`). Do NOT begin M4/M5 until the complete
 A–T review passes.
+
+---
+
+## Update — Session 21 (T18-A03-M4 complete, awaiting review)
+
+**TASK:** T18-A03-M4 PIT cutoff resolver — **IMPLEMENTATION COMPLETE — AWAITING
+INDEPENDENT REVIEW.** Independent fail-closed eligibility layer; no production
+valuation/SOLVED change, no M5, no PR.
+
+- Module `data/pit_cutoff_resolver.py`; 85 adversarial + 8 mutation tests; 8/8
+  real source-level mutants killed (module restored byte-identically, sha256
+  `4e0a2e41…`). Full suite 3609 passed, 7 skipped; M2+M3 regression 508 passed.
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (source `8e84953`,
+tests `5e0a99b`, plus this docs commit; actual tip = `git ls-remote`). No PR,
+`main` untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M4
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md`, `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_*.py`). Do NOT begin M5 until M4 review passes.

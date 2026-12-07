@@ -45,7 +45,7 @@ production code may not be its own oracle.
 | T18-A03-M1-FIX7 | Record FIX6 as current remote HEAD (docs only) | DONE | FIX4 `b31b6ae…`/FIX5 `d9f25ec…` historical; FIX6 `20fbc116a9e55427446e0d630a0d2cbd3eedbe90` = current remote HEAD; FIX7 commit `8c2e7d06dac08c19014c00c234ed534306f6fea2` (tip = `git ls-remote`); main `730702d`; awaiting review |
 | T18-A03-M2 | Filing-dated fact extraction (fail-closed; provenance, amendment, conflict) | DONE | data/filing_facts.py; 90 adversarial + 14 mutation (14/14); 17 guards source-mutation-verified; docs/audit/T18_A03_M2_FILING_FACTS.md; feature commit `1587f91` |
 | T18-A03-M2-FIX1 | Availability integrity (forged availability + unsafe tz fallback) | DONE | new codes AVAILABILITY_MISSING/BEFORE_FILING/POLICY_INVALID/UNRESOLVABLE; 23 adversarial + 4 mutation (all 4 source-mutation-verified); awaiting review |
-| T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | IN_PROGRESS | M3 DONE (awaiting review); M4–M5 blocked on M3 review |
+| T18-A03-M3..M5 | Concept resolver, PIT cutoff, adversarial | IN_PROGRESS | M3 DONE (awaiting review); M4 DONE (awaiting review); M5 blocked on M3/M4 review |
 | T18-A03-M3 | SEC concept resolver (fail-closed; versioned rule + structural proof) | DONE | data/sec_concept_resolver.py; 48 adversarial + 9 mutation; 22 reason codes; docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md; awaiting review |
 | T18-A03-M3-FIX1 | Integrity remediation FIX-A..F | DONE | 48 orig adversarial (unchanged) + 9 orig mutation retargeted + 62 new adversarial + 8 new mutation; all 6 guards source-mutation-verified (module restored byte-identical); 43 reason codes; awaiting review |
 | T18-A03-M3-FIX2 | Taxonomy + evidence integrity FIX-G..L | DONE | 43 new adversarial + 11 new mutation; M3 total 181; all 6 guards source-mutation-verified (module restored byte-identical); awaiting review |
@@ -54,6 +54,7 @@ production code may not be its own oracle.
 | T18-A03-M3-FIX5 | ConceptIdentity evidence immutability + real QName binding evidence (R1, R2) | DONE | 26 new adversarial + 3 new mutation; M3 total 288; 3 source-level mutants killed (module restored byte-identical, sha256 477937e7…); awaiting review |
 | T18-A03-M3-FIX6 | Complete ConceptIdentity runtime immutability (S) | DONE | 41 new adversarial (A–I) + 12 new mutation; M3 total 341; 3 source-level mutants killed (module restored byte-identical, sha256 f12f0c4c…); awaiting review |
 | T18-A03-M3-FIX7 | ConceptDefinition.taxonomy_version runtime-type integrity (T) | DONE | 59 new adversarial (A–H) + 4 new mutation; M3 total 404; 4 source-level mutants killed (module restored byte-identical, sha256 0a9fbdf8…); awaiting review |
+| T18-A03-M4 | PIT cutoff resolver (fail-closed eligibility: cutoff semantics, availability floor, conflicts, amendments, M2/M3 boundary) | DONE | 85 adversarial (A–H) + 8 mutation; 8/8 real source-level mutants killed (module restored byte-identical, sha256 4e0a2e41…); full suite 3609 passed/7 skipped; awaiting review |
 | T18-A04 | Temporal guard (availability<=cutoff) + adversarial tests | TODO | leakage-critical |
 | T18-A05 | Price-basis audit (raw vs adjusted close) | TODO | highest-risk unknown |
 | T18-A06 | Snapshot builder with input/output hashes | TODO | |

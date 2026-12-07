@@ -456,3 +456,40 @@ original `str()` snapshot → 32 fail); module restored byte-identically (sha256
 
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
 untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+---
+
+## Session 21 — T18-A03-M4 (PIT cutoff resolver)
+
+Micro-task 4 of 5. Independent, fail-closed PIT eligibility layer. **No**
+production valuation integration, no WACC/ERP/DCF change, no SOLVED change, no
+snapshot/backtest; module imported by no production code; stdlib + M2 only.
+
+- **`data/pit_cutoff_resolver.py`** (new): decides whether an M2
+  `FilingFactObservation` was publicly usable at a specific historical cutoff.
+  Three verdicts — `ELIGIBLE` / `INELIGIBLE` / `REFUSED` — never conflated.
+  - Cutoff must be tz-aware, normalised to plain UTC; naive/hostile/non-datetime
+    refused (never defaulted to UTC/local).
+  - Inclusive boundary `availability <= cutoff`; future → `INELIGIBLE`.
+  - Availability never derived from `period_end` and never trusted for a tz
+    alone: must be ≥ the conservative floor recomputed from `filed`; forged-early
+    refused; unresolvable floor refused, never guessed.
+  - Deterministic conflict resolution; identical duplicates collapse; all genuine
+    conflicts refused (never silently chosen); input order never affects output.
+  - Amendments are separate events; future amendments excluded (no leakage);
+    inheritance never inferred.
+  - Runtime types re-verified (no duck typing); malformed inputs never raise and
+    never yield ELIGIBLE; evidence immutable, JSON-safe; fingerprint covers
+    cutoff/policy/decisions/candidates/reason codes.
+  - Optional M2 eligibility / M3 mapping consumed fail-closed; a non-accepted
+    mapping can never become ELIGIBLE.
+- Tests: 85 adversarial (groups A–H) + 8 patch-based mutation.
+- **Real source-level mutation:** 8/8 mutants killed; module restored
+  byte-identically (sha256 `4e0a2e41…`).
+- M4 total **93 passed**; M2+M3 regression **508 passed**; full suite **3609
+  passed, 7 skipped** (the pre-existing unrelated
+  `scripts/test_phase1_refactoring.py::test_share_count` setup error remains,
+  disclosed separately, not counted as a pass).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR, no force,
+no reset.
