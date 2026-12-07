@@ -641,3 +641,133 @@ Touches only `data/sec_concept_resolver.py`, the M3/FIX1/FIX2/FIX3/FIX4 tests, a
 M3/agent-state documentation. No M4/M5, no production valuation integration, no
 SOLVED change, no PR, no force, no reset. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+# FIX5 — ConceptIdentity evidence immutability & QName binding evidence (R1, R2)
+
+Fourth independent-review remediation of M3. Findings R1 and R2 were fixed under
+FIX5. Only these two were in scope; M4/M5, production-valuation integration, SOLVED
+status and a PR remain out of scope. M3 remains **NOT VERIFIED**. `main` stays at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX5-R1 — ConceptIdentity must be genuinely immutable
+
+**Root cause.** `ConceptIdentity` was declared `@dataclass(frozen=True)` and stored
+`prefix_bindings` as the caller's mapping **by reference**. `frozen=True` only
+blocks rebinding the attribute; it does not copy or freeze the referenced dict.
+A caller could therefore keep the dict it passed and mutate it after a decision was
+made, silently changing the identity, the stored `binding_evidence`, and the
+`canonical_hash`/`fingerprint` of an already-returned `MappingDecision`. The
+evidence of an `ACCEPTED` decision was not stable.
+
+**Fix.** `ConceptIdentity.__post_init__` snapshots the bindings through
+`_freeze_prefix_bindings`:
+
+- `None` → `None` (no bindings supplied).
+- A `Mapping` with all-string, non-blank keys/values → a read-only
+  `MappingProxyType` over a **fresh** dict. The caller's dict is never retained.
+- Anything else (non-mapping, non-string key/value, blank string, nested mapping
+  value) → the `_INVALID_BINDINGS` sentinel, **stored, not raised**. `issues()`
+  then refuses with `PREFIX_BINDING_INVALID` (the existing FIX-O code), so malformed
+  input fails closed with a stable reason code and never raises an unhandled
+  exception.
+
+Because a `MappingProxyType` compares unequal to a plain `dict`, `__eq__`/`__hash__`
+were made content-based via `_identity_field_tuple` (bindings normalised to a sorted
+tuple). `as_dict()` returns a fresh, independent, JSON-safe copy every call. A
+`MappingDecision` stores its source identity by value (frozen), so it no longer
+depends on any caller-mutable object.
+
+## FIX5-R2 — QName binding evidence must record the real source
+
+**Root cause.** `qname_binding_evidence()` reported only the QName form and the
+caller-supplied `prefix_binding`. For a standard-taxonomy prefix it never recorded
+the actual registry namespace the resolver used, nor that the *registry* (not any
+explicit binding) was the authoritative source. A matching explicit binding and the
+registry were indistinguishable, and an expanded QName did not record its
+`binding_source`.
+
+**Fix.** `qname_binding_evidence()` now records, per form, the namespace the resolver
+actually used and where it came from, derived only from the immutable identity:
+
+- **expanded** — `effective_namespace` = the embedded URI; `binding_source =
+  "expanded_qname"`; the embedded URI is authoritative and never replaced.
+- **standard prefix** — `registry_namespace` and `effective_namespace` = the
+  authoritative registry namespace; `binding_source = "standard_registry"`. An
+  agreeing explicit binding is recorded separately as `explicit_corroboration`
+  (never disguised as the sole source); a conflicting one is surfaced as
+  `explicit_conflict` with both `expected_registry_namespace` and
+  `conflicting_explicit_namespace`.
+- **extension prefix** — `effective_namespace` = the explicit binding;
+  `binding_source = "explicit_prefix_binding"`. Missing → `binding_source = None`,
+  nothing manufactured.
+
+All fields (`qname`, `qname_form`, `prefix`, `local_name`, `namespace`,
+`effective_namespace`, `binding_source`, `registry_namespace`, `prefix_binding`) are
+recorded for accepts **and** refusals, so `binding_evidence` is complete either way.
+
+## FIX5 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix5_integrity.py` — 26 adversarial tests:
+  - **A** mutate the caller's dict after identity creation → identity, binding
+    evidence, and hash unchanged; equality/hash still content-based.
+  - **B** mutate after `ACCEPTED` → status, source evidence, binding evidence and
+    fingerprint unchanged.
+  - **C** mutate after a `REFUSED` decision → reason codes, evidence and fingerprint
+    unchanged.
+  - **D** direct mutation of the internal mapping raises (`TypeError` /
+    `AttributeError`), and the frozen dataclass blocks rebinding.
+  - **E** mutating `as_dict()` output never changes the identity or a decision;
+    each call returns a fresh, JSON-safe copy.
+  - **F** malformed/nested/non-string/blank bindings (9 parametrised cases) fail
+    closed with `PREFIX_BINDING_INVALID`, never raise; valid bindings are deep-frozen
+    and not the caller's dict.
+  - **R2** evidence records `standard_registry` / `explicit_prefix_binding` /
+    `expanded_qname` sources, registry namespace, corroboration and conflict, and is
+    present on refusals; evidence does not reflect post-validation mutation.
+- `tests/audit/test_t18_a03_m3_fix5_mutations.py` — 3 patch-based mutation tests,
+  each disabling one guard (snapshot/freeze, `as_dict` copy, registry evidence).
+
+## FIX5 mutation verification (real source-level)
+
+Each mutant was applied to the real `data/sec_concept_resolver.py`, the targeted
+FIX5 tests failed, and the module was restored byte-identically (sha256
+`477937e717f60fe92df599ca3058161c1d282730db52e9f7db9f1c1610470d66`):
+
+- **Remove the snapshot/freeze** in `__post_init__` → 12 FIX5 tests fail (caller-dict
+  mutation leaks into the identity, its evidence and its fingerprint).
+- **Drop `registry_namespace` + `binding_source`** from standard-prefix evidence →
+  3 FIX5 tests fail (`KeyError: 'binding_source'`).
+- **Make `as_dict()` return the internal mapping instead of a fresh copy** → 4 FIX5
+  tests fail (shared structure / non-JSON-safe / fingerprint not independent).
+
+This is recorded separately from the patch/mock mutation suite; the two are not
+conflated.
+
+## FIX5 results
+
+- M3 total: **288 passed** (259 after FIX4 + 26 FIX5 adversarial + 3 FIX5 mutation).
+- M1 + M2: **184 passed**.
+- Full suite: **3402 passed, 7 skipped, 1 error** — the error is the pre-existing,
+  unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+  (`fixture 'ticker' not found`), untouched by FIX5. (The skip count differs from
+  earlier sessions because this run used the CI-pinned venv
+  `/workspace/telegram-stock-valuation-engine/.venv`, under which 18 previously
+  skipped tests execute; the delta reconciles: 3355→3402 = +29 FIX5 +18 unskipped.)
+
+## FIX5 regression confirmation (A–Q intact)
+
+No prior rejection condition was weakened. All M3/FIX1/FIX2/FIX3/FIX4 suites pass
+unchanged (288 = 259 + 29). FIX-A..Q guards — identity/definition binding, per-field
+status, strict namespace, rule version, M2 runtime types/provenance, audit evidence,
+target taxonomy, namespace-version binding, provenance taxonomy, target-version
+authorisation, ambiguity evidence, deep immutability, expanded-QName binding,
+extension source scope, mandatory extension prefix binding, explicit source-version
+scope, and independent source/target versions — remain enforced.
+
+## FIX5 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the FIX5 tests, and M3/agent-state
+documentation. No M4/M5, no production valuation integration, no SOLVED change, no
+PR, no force, no reset. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
+independent review.

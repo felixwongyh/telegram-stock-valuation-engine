@@ -159,3 +159,39 @@ byte-identically, sha256 `1748a79d10ca398e9fda3530745c281b5381258ec80021810aa6f4
 `tests/audit/test_t18_a03_m3_fix4_*.py`). On approval, begin T18-A03-M4 (PIT cutoff
 resolver) only. Do NOT start M4–M5 in the same batch; stop after M3-FIX4 until
 reviewed.
+
+---
+
+## Update — Session 18 (T18-A03-M3-FIX5 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX5 ConceptIdentity evidence immutability & QName binding
+evidence — **DONE**, awaiting independent review. M3 remains **NOT VERIFIED**;
+only findings R1, R2 fixed. No M4/M5, no production-valuation integration, no
+SOLVED change, no PR.
+
+- **FIX-R1** — `ConceptIdentity` snapshots `prefix_bindings` at construction into a
+  deep-frozen `MappingProxyType` over a fresh dict; the caller's dict is never
+  retained, so post-construction mutation cannot change the identity, its binding
+  evidence, its fingerprint, or any decision. Malformed bindings are stored as an
+  invalid sentinel and fail closed (`PREFIX_BINDING_INVALID`), never raised.
+  `as_dict()` returns a fresh JSON-safe copy; `__eq__`/`__hash__` are content-based.
+- **FIX-R2** — `qname_binding_evidence()` records the namespace the resolver actually
+  used and its source (`standard_registry` / `explicit_prefix_binding` /
+  `expanded_qname`), plus `registry_namespace`, `effective_namespace`, `prefix`,
+  `local_name`, `explicit_corroboration`, `explicit_conflict` — derived from the
+  immutable identity, never re-read from caller data.
+
+Tests: 26 new adversarial + 3 new mutation. M3 total **288 passed**; M1+M2 184
+passed. Full suite **3402 passed, 7 skipped, 1 error** — the error is the
+pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+(`fixture 'ticker' not found`). Three real source-level mutants were each killed
+(remove snapshot/freeze → 12 fail; drop registry evidence → 3 fail; leak internal
+mapping from as_dict → 4 fail); module restored byte-identically (sha256
+`477937e717f60fe92df599ca3058161c1d282730db52e9f7db9f1c1610470d66`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX5
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX5, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix5_*.py`). Do NOT begin FIX6 or M4/M5 until reviewed.

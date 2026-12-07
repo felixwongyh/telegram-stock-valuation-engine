@@ -359,3 +359,33 @@ edited → targeted test failed → module restored byte-identically (sha256
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test` (tip via
 `git ls-remote`). No PR, `main` untouched at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+---
+
+## Session 18 — T18-A03-M3-FIX5 (ConceptIdentity evidence immutability & QName binding evidence, R1/R2)
+
+Fourth independent-review remediation of M3. **M3 remains NOT VERIFIED**; only
+findings R1, R2 were fixed. No M4/M5, no production-valuation integration, no
+SOLVED change, no PR.
+
+- **FIX-R1** — `ConceptIdentity.prefix_bindings` was stored by reference; the frozen
+  dataclass blocked rebinding but not mutation of the referenced dict, so an ACCEPTED
+  decision's evidence/fingerprint could drift. Now `__post_init__` snapshots through
+  `_freeze_prefix_bindings` into a read-only `MappingProxyType` over a fresh dict;
+  malformed bindings become an invalid sentinel that `issues()` refuses with
+  `PREFIX_BINDING_INVALID` (never raised). `as_dict()` returns a fresh JSON-safe copy;
+  `__eq__`/`__hash__` normalise the frozen mapping.
+- **FIX-R2** — `qname_binding_evidence()` now records `effective_namespace` and
+  `binding_source` (`standard_registry` / `explicit_prefix_binding` /
+  `expanded_qname`) plus `registry_namespace`, `prefix`, `local_name`,
+  `explicit_corroboration`, `explicit_conflict` — derived from the immutable identity.
+
+Tests: 26 new adversarial (`test_t18_a03_m3_fix5_integrity.py`) + 3 new mutation
+(`test_t18_a03_m3_fix5_mutations.py`). M3 total **288 passed**; M1+M2 184 passed.
+Full suite **3402 passed, 7 skipped, 1 error** (pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count`, `fixture 'ticker' not
+found`). Three real source-level mutants each killed; module restored byte-identically
+(sha256 `477937e717f60fe92df599ca3058161c1d282730db52e9f7db9f1c1610470d66`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.

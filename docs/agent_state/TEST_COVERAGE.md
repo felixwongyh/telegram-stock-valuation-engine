@@ -54,3 +54,4 @@ actually run and produced a report under `reports/stress_tests/`.
 - Docs commit = this documentation commit (actual branch tip = `git ls-remote origin refs/heads/agent/reverse-dcf-stress-test`, verified after push)
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 | T18-A03-M3-FIX4 | Extension prefix binding + explicit source-version scope + independent source/target versions (O, P, Q) | PASS (32 new adversarial + 4 new mutation; M3 total 259; all 3 guards source-mutation-verified, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX4 |
+| T18-A03-M3-FIX5 | ConceptIdentity evidence immutability + real QName binding evidence (R1, R2) | PASS (26 new adversarial + 3 new mutation; M3 total 288; 3 source-level mutants killed, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX5 |
