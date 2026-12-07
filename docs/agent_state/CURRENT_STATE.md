@@ -389,3 +389,36 @@ found`). Three real source-level mutants each killed; module restored byte-ident
 
 **GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
 untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+---
+
+## Session 19 — T18-A03-M3-FIX6 (complete ConceptIdentity runtime immutability, finding S)
+
+Fifth independent-review remediation of M3. **M3 remains NOT VERIFIED**; only
+finding S was fixed. No M4/M5, no production-valuation integration, no SOLVED
+change, no PR.
+
+- **Root cause** — FIX5 froze `prefix_bindings`, but the other fields (declared
+  `str`/`bool`) were stored by reference, and the FIX-H year check used
+  `str(declared_version).strip()`, so a non-string `taxonomy_version` (e.g. `2023`)
+  passed validation (fail-open). `hash()` raised `TypeError` for unhashable fields.
+- **Fix** — `ConceptIdentity.__post_init__` snapshots every field to an immutable
+  validated value or the `_INVALID` sentinel: strings normalised to exact `str`
+  via `str.__str__` (hostile subclasses neutralised), `is_extension` strictly an
+  exact `bool` (no truthiness), bindings keys/values normalised to plain `str`.
+  `issues()` refuses sentinels with existing stable codes; `as_dict()` /
+  `qname_binding_evidence()` serialise sentinels to `null` (JSON-safe);
+  `__eq__`/`__hash__` operate on an all-immutable tuple and never raise;
+  `MappingDecision` keeps the exact immutable source identity and deep-freezes
+  caller evidence.
+
+Tests: 41 new adversarial (groups A–I) + 12 new mutation (5 patch-based). M3 total
+**341 passed**; M1+M2 184 passed. Full suite **3455 passed, 7 skipped, 1 error**
+(pre-existing unrelated `scripts/test_phase1_refactoring.py::test_share_count`,
+`fixture 'ticker' not found`). Three real source-level mutants each killed (string
+snapshot off → 26 fail; is_extension truthiness → 10 fail; MappingDecision
+deep-freeze off → 2 fail); module restored byte-identically (sha256
+`f12f0c4cb62c8121e65a0208ded00bfbfe927b692906a09ef78ed8d96e70ad67`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.

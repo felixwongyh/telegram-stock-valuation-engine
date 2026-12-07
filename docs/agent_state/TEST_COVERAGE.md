@@ -55,3 +55,4 @@ actually run and produced a report under `reports/stress_tests/`.
 - Main remains = `730702d772c56c3ec1150dce4a79f58e9afcb76d`
 | T18-A03-M3-FIX4 | Extension prefix binding + explicit source-version scope + independent source/target versions (O, P, Q) | PASS (32 new adversarial + 4 new mutation; M3 total 259; all 3 guards source-mutation-verified, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX4 |
 | T18-A03-M3-FIX5 | ConceptIdentity evidence immutability + real QName binding evidence (R1, R2) | PASS (26 new adversarial + 3 new mutation; M3 total 288; 3 source-level mutants killed, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX5 |
+| T18-A03-M3-FIX6 | Complete ConceptIdentity runtime immutability (S) | PASS (41 new adversarial A–I + 12 new mutation; M3 total 341; 3 source-level mutants killed, module restored byte-identical) | T18_A03_M3_CONCEPT_RESOLVER §FIX6 |

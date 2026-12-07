@@ -195,3 +195,29 @@ untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 **NEXT ACTION:** independent review of T18-A03-M3-FIX5
 (`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX5, `data/sec_concept_resolver.py`,
 `tests/audit/test_t18_a03_m3_fix5_*.py`). Do NOT begin FIX6 or M4/M5 until reviewed.
+
+---
+
+## Update — Session 19 (T18-A03-M3-FIX6 complete, awaiting review)
+
+**TASK:** T18-A03-M3-FIX6 complete ConceptIdentity runtime immutability (finding S)
+— **DONE**, awaiting independent review. M3 remains **NOT VERIFIED**; only finding S
+fixed. No M4/M5, no production-valuation integration, no SOLVED change, no PR.
+
+- Every `ConceptIdentity` field is snapshotted at construction to an immutable
+  validated value or `_INVALID`; malformed runtime values fail closed with stable
+  codes and never raise; `as_dict`/`qname_binding_evidence` are JSON-safe;
+  `__eq__`/`__hash__` never raise; `MappingDecision` keeps the exact immutable
+  source identity and deep-freezes caller evidence.
+
+Tests: 41 adversarial (A–I) + 12 mutation. M3 total **341 passed**; M1+M2 184;
+full suite **3455 passed, 7 skipped, 1 error** (pre-existing unrelated
+`scripts/test_phase1_refactoring.py::test_share_count`). Three real source-level
+mutants killed; module restored byte-identically (sha256 `f12f0c4c…`).
+
+**GITHUB STATUS:** pushed to `agent/reverse-dcf-stress-test`. No PR, `main`
+untouched at `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+**NEXT ACTION:** independent review of T18-A03-M3-FIX6
+(`docs/audit/T18_A03_M3_CONCEPT_RESOLVER.md` §FIX6, `data/sec_concept_resolver.py`,
+`tests/audit/test_t18_a03_m3_fix6_*.py`). Do NOT begin FIX7 or M4/M5 until reviewed.

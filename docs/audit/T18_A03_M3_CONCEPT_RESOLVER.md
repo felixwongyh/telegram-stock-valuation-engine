@@ -771,3 +771,117 @@ documentation. No M4/M5, no production valuation integration, no SOLVED change, 
 PR, no force, no reset. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
 independent review.
+
+# FIX6 — Complete ConceptIdentity runtime immutability (finding S)
+
+Fifth independent-review remediation of M3. Only finding S was in scope; M4/M5,
+production-valuation integration, SOLVED status and a PR remain out of scope. M3
+remains **NOT VERIFIED**. `main` stays at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX6-S — ConceptIdentity was only partially immutable
+
+**Root cause.** FIX5 froze `prefix_bindings`, but the other fields (`qname`,
+`namespace`, `taxonomy`, `taxonomy_version`, `source_evidence_id`,
+`source_sha256`, `is_extension`) were declared `str`/`bool` yet stored **whatever
+runtime object the caller passed, by reference**. `@dataclass(frozen=True)` only
+blocks rebinding; it does not copy or type-check a field. Two concrete defects
+followed:
+
+1. **Mutable reference retained.** A caller could pass a list/dict/object in a
+   string field, mutate it after a decision was returned, and change that already
+   returned REFUSED decision's evidence and fingerprint (`MappingDecision.source`
+   is the same identity object).
+2. **Silent coercion.** The FIX-H year-binding check compared
+   `str(declared_version).strip()`, so a non-string `taxonomy_version` such as the
+   integer `2023` passed validation (`str(2023).strip() == "2023"`) — a fail-open
+   coercion. It also meant `hash(identity)` raised `TypeError` for unhashable
+   fields, and `__eq__`/`as_dict()` could raise on hostile subclasses.
+
+**Fix — strict validation + immutable snapshots.** `ConceptIdentity.__post_init__`
+now snapshots every field:
+
+- `_freeze_optional_str` — `None` stays `None`; a `str` (including a subclass) is
+  normalised to an **exact** `str` via `str.__str__` (which copies the C-level
+  representation without invoking an overridable `__str__`/`__eq__`/`__hash__`);
+  any other runtime value (list, dict, int, bool, float, arbitrary object) becomes
+  the `_INVALID` sentinel — **never coerced**.
+- `_freeze_extension_flag` — an **exact** `bool` only; no truthiness coercion
+  (`0`/`1`/`"true"`/`[]`/`{}`/a `bool` subclass all → `_INVALID`).
+- `_freeze_prefix_bindings` — keys and values normalised to plain `str` as well.
+
+`issues()` refuses a sentinel field with its existing stable code and never passes a
+sentinel to a string parser:
+
+| field | sentinel reason code |
+| --- | --- |
+| `qname` | `CONCEPT_QNAME_MALFORMED` |
+| `namespace` | `NAMESPACE_INVALID` |
+| `taxonomy` | `TAXONOMY_IDENTITY_MISSING` |
+| `taxonomy_version` | `TAXONOMY_VERSION_MISMATCH` |
+| `is_extension`, `source_evidence_id`, `source_sha256` | `MAPPING_PROVENANCE_INVALID` |
+
+`__eq__`/`__hash__` operate on `_identity_field_tuple`, which is all-immutable by
+construction, so they never raise (comparing to a non-identity returns
+`NotImplemented`, i.e. `False`). `as_dict()` and `qname_binding_evidence()`
+serialise sentinels to `null` and guard the (unhashable) sentinel in the taxonomy
+lookup, so both are always JSON-safe. `MappingDecision` keeps the exact immutable
+source identity used during validation and continues to deep-freeze caller-owned
+nested evidence (FIX-L). No reason code was added; only existing codes are reused.
+
+## FIX6 test coverage
+
+- `tests/audit/test_t18_a03_m3_fix6_integrity.py` — 41 adversarial tests, groups
+  A–I (mutable qname; mutable namespace; taxonomy/version independently, incl.
+  non-string version never coerced; mutable provenance with no leaked reference;
+  invalid `is_extension` with no truthiness and real bools still accepted;
+  hash/equality never raise and are deterministic; accepted + refused decisions
+  stable after mutating every input; serialization independence; hostile `str`
+  subclasses normalised; `MappingDecision` source identity preserved).
+- `tests/audit/test_t18_a03_m3_fix6_mutations.py` — 12 tests (5 patch-based, each
+  disabling one guard).
+
+## FIX6 mutation verification (real source-level)
+
+Each mutant was applied to the real `data/sec_concept_resolver.py`, the targeted
+FIX6 tests failed, and the module was restored byte-identically (sha256
+`f12f0c4cb62c8121e65a0208ded00bfbfe927b692906a09ef78ed8d96e70ad67`):
+
+- **Disable the string-field snapshot** (`_freeze_optional_str` → identity) →
+  **26** FIX6 tests fail (mutable qname/namespace/taxonomy/version/provenance leak;
+  non-string version coerced).
+- **Coerce `is_extension` by truthiness** (`_freeze_extension_flag` → `bool`) →
+  **10** FIX6 tests fail (`"false"`, `1`, `[]` … silently accepted).
+- **Disable `MappingDecision` deep-freeze** (`__post_init__` → no-op) → **2** FIX6
+  tests fail (caller-owned rule/evidence mutation changes a returned decision).
+
+This is recorded separately from the patch/mock mutation suite; the two are not
+conflated.
+
+## FIX6 results
+
+- M3 total: **341 passed** (288 after FIX5 + 41 FIX6 adversarial + 12 FIX6 mutation).
+- M1 + M2: **184 passed**.
+- Full suite: **3455 passed, 7 skipped, 1 error** — the error is the pre-existing,
+  unrelated `scripts/test_phase1_refactoring.py::test_share_count`
+  (`fixture 'ticker' not found`), untouched by FIX6. (Delta vs FIX5's 3402 is +53,
+  exactly the new FIX6 tests.)
+
+## FIX6 regression confirmation (A–R intact)
+
+No prior rejection condition was weakened. All M3/FIX1–FIX5 suites pass unchanged
+(341 = 288 + 53). The A–R guarantees — identity/definition binding, per-field
+status, strict namespace/taxonomy, source+target version authorisation, M2 runtime
+types/provenance, ambiguity evidence, deep-immutable decision evidence, expanded
+QName binding, extension prefix + source scope, independent source/target versions,
+prefix-binding snapshot and real QName binding source — remain enforced. Real
+`bool` values for `is_extension` and all valid string fields are still accepted
+(regression guards in group E and the M3 suites).
+
+## FIX6 scope confirmation
+
+Touches only `data/sec_concept_resolver.py`, the FIX6 tests, and M3/agent-state
+documentation. No M4/M5, no production valuation integration, no SOLVED change, no
+PR, no force, no reset. `main` remains unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
+independent review of the complete A–S guarantee.
