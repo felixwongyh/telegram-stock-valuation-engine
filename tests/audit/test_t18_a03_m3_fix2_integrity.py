@@ -91,6 +91,7 @@ def ext_rule(**kw) -> MappingRule:
         rationale="issuer maps per 10-K note",
         target_taxonomy_version="2023",
         source_namespace=ACME_NS,
+        source_version_independent=True,
     )
     base.update(kw)
     return MappingRule(**base)
@@ -285,7 +286,8 @@ def test_i_prefixed_concept_inconsistent_with_taxonomy_refused():
 # ===========================================================================
 def _ext_src():
     src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
-                taxonomy_version=None, is_extension=True)
+                taxonomy_version=None, is_extension=True,
+                prefix_bindings={"acme": ACME_NS})
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
                    taxonomy_version=None)
     return src, src_def

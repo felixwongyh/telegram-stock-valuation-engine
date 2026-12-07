@@ -203,18 +203,21 @@ def test_extension_fail_closed_guard_is_load_bearing():
     (b) A rule whose rationale is blank -> EXTENSION_TO_STANDARD_UNPROVEN.
     """
     src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
-                taxonomy_version=None, is_extension=True)
+                taxonomy_version=None, is_extension=True,
+                prefix_bindings={"acme": ACME_NS})
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
                    taxonomy_version=None)
     tgt = defn()  # us-gaap:Revenues in a standard namespace
     good_rule = rule(rule_id="ext", source_qname="acme:TotalRevenue",
                      target_qname="us-gaap:Revenues", taxonomy="acme",
                      taxonomy_version=None, target_taxonomy_version="2023",
-                     source_namespace=ACME_NS, rationale="issuer maps per 10-K note")
+                     source_namespace=ACME_NS, source_version_independent=True,
+                     rationale="issuer maps per 10-K note")
     blank_rationale_rule = rule(rule_id="ext", source_qname="acme:TotalRevenue",
                                 target_qname="us-gaap:Revenues", taxonomy="acme",
                                 taxonomy_version=None, target_taxonomy_version="2023",
-                                source_namespace=ACME_NS, rationale="")
+                                source_namespace=ACME_NS, source_version_independent=True,
+                                rationale="")
 
     # (a) No rule -> refused by the extension guard.
     d0 = decide(src, src_def, [tgt], [])

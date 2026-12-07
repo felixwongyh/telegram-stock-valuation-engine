@@ -117,13 +117,13 @@ def test_supported_mapping_to_different_standard_qname_is_accepted():
 
 
 def test_extension_mapping_with_rationale_is_accepted():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True, prefix_bindings={"acme": ACME_NS})
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     tgt_def = defn()  # us-gaap:Revenues, standard namespace
     r = rule(rule_id="ext-1", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme",
              taxonomy_version=None, target_taxonomy_version="2023",
-             source_namespace=ACME_NS,
+             source_namespace=ACME_NS, source_version_independent=True,
              rationale="issuer maps TotalRevenue to us-gaap:Revenues per 10-K note")
     d = decide(src, src_def, [tgt_def], [r])
     assert d.status is MappingStatus.ACCEPTED
@@ -195,7 +195,7 @@ def test_target_in_extension_namespace_refused():
 
 
 def test_extension_without_rule_is_refused():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True, prefix_bindings={"acme": ACME_NS})
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     d = decide(src, src_def, [defn()], [])
     assert d.status is MappingStatus.REFUSED
@@ -203,12 +203,12 @@ def test_extension_without_rule_is_refused():
 
 
 def test_extension_rule_without_rationale_refused():
-    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True)
+    src = ident(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None, is_extension=True, prefix_bindings={"acme": ACME_NS})
     src_def = defn(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme", taxonomy_version=None)
     r = rule(rule_id="ext-2", source_qname="acme:TotalRevenue",
              target_qname="us-gaap:Revenues", taxonomy="acme",
              taxonomy_version=None, target_taxonomy_version="2023",
-             source_namespace=ACME_NS, rationale="")
+             source_namespace=ACME_NS, source_version_independent=True, rationale="")
     d = decide(src, src_def, [defn()], [r])
     assert d.status is MappingStatus.REFUSED
     assert "EXTENSION_TO_STANDARD_UNPROVEN" in codes(d)

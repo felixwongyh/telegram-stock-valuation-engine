@@ -57,7 +57,8 @@ def rule(**kw) -> MappingRule:
 
 def ext_src(**kw):
     base = dict(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
-                taxonomy_version=None, is_extension=True)
+                taxonomy_version=None, is_extension=True,
+                prefix_bindings={"acme": ACME_NS})
     base.update(kw)
     return ident(**base)
 
@@ -73,7 +74,8 @@ def ext_rule(**kw) -> MappingRule:
     base = dict(rule_id="ext", version="1", source_qname="acme:TotalRevenue",
                 target_qname="us-gaap:Revenues", taxonomy="acme",
                 taxonomy_version=None, target_taxonomy_version="2023",
-                source_namespace=ACME_NS, rationale="issuer maps per 10-K note")
+                source_namespace=ACME_NS, source_version_independent=True,
+                rationale="issuer maps per 10-K note")
     base.update(kw)
     return MappingRule(**base)
 
@@ -162,7 +164,8 @@ def test_n_missing_source_scope_guard_is_load_bearing():
 def test_n_source_version_scope_guard_is_load_bearing():
     src = ext_src(taxonomy_version="2023")
     src_def = ext_def(taxonomy_version="2023")
-    bad_rule = ext_rule(taxonomy_version="2022", source_namespace=ACME_NS)
+    bad_rule = ext_rule(taxonomy_version="2022", source_namespace=ACME_NS,
+                        source_version_independent=False)
     d = decide(src, src_def, [defn()], [bad_rule])
     assert d.status is MappingStatus.REFUSED
     assert "RULE_SOURCE_VERSION_MISMATCH" in codes(d)

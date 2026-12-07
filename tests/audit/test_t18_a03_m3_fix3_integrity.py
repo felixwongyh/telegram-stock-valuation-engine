@@ -54,7 +54,8 @@ def rule(**kw) -> MappingRule:
 
 def ext_src(**kw):
     base = dict(qname="acme:TotalRevenue", namespace=ACME_NS, taxonomy="acme",
-                taxonomy_version=None, is_extension=True)
+                taxonomy_version=None, is_extension=True,
+                prefix_bindings={"acme": ACME_NS})
     base.update(kw)
     return ident(**base)
 
@@ -70,7 +71,8 @@ def ext_rule(**kw) -> MappingRule:
     base = dict(rule_id="ext", version="1", source_qname="acme:TotalRevenue",
                 target_qname="us-gaap:Revenues", taxonomy="acme",
                 taxonomy_version=None, target_taxonomy_version="2023",
-                source_namespace=ACME_NS, rationale="issuer maps per 10-K note")
+                source_namespace=ACME_NS, source_version_independent=True,
+                rationale="issuer maps per 10-K note")
     base.update(kw)
     return MappingRule(**base)
 
@@ -285,7 +287,8 @@ def test_n_source_version_mismatch_refused():
     src = ext_src(taxonomy_version="2023")
     src_def = ext_def(taxonomy_version="2023")
     d = decide(src, src_def, [defn()],
-               [ext_rule(taxonomy_version="2022", source_namespace=ACME_NS)])
+               [ext_rule(taxonomy_version="2022", source_namespace=ACME_NS,
+                         source_version_independent=False)])
     assert d.status is MappingStatus.REFUSED
     assert "RULE_SOURCE_VERSION_MISMATCH" in codes(d)
 
@@ -294,7 +297,8 @@ def test_n_versioned_rule_matches_versioned_source_accepted():
     src = ext_src(taxonomy_version="2023")
     src_def = ext_def(taxonomy_version="2023")
     d = decide(src, src_def, [defn()],
-               [ext_rule(taxonomy_version="2023", source_namespace=ACME_NS)])
+               [ext_rule(taxonomy_version="2023", source_namespace=ACME_NS,
+                         source_version_independent=False)])
     assert d.status is MappingStatus.ACCEPTED
 
 
@@ -343,12 +347,18 @@ def test_n_conflicting_source_scopes_refused():
 
 
 def test_n_source_and_target_versions_need_not_be_equal():
-    # Extension source version 2023, target standard version 2023 — distinct
-    # taxonomies, each side independently bound.
-    d = decide(ext_src(taxonomy_version="2023"), ext_def(taxonomy_version="2023"),
-               [defn()], [ext_rule(taxonomy_version="2023", source_namespace=ACME_NS,
-                                   target_taxonomy_version="2023")])
+    # FIX-Q: the source is an extension taxonomy versioned 2022, the target is a
+    # *standard* taxonomy versioned 2023. Distinct taxonomy identities, so the two
+    # version strings must NOT be forced equal: the source version is authorised by
+    # the source-side rule scope (exact 2022) and the target version by
+    # target_taxonomy_version (2023).
+    d = decide(ext_src(taxonomy_version="2022"), ext_def(taxonomy_version="2022"),
+               [defn(taxonomy_version="2023")],
+               [ext_rule(taxonomy_version="2022", source_namespace=ACME_NS,
+                         source_version_independent=False,
+                         target_taxonomy_version="2023")])
     assert d.status is MappingStatus.ACCEPTED
+    assert d.accepted
 
 
 def test_n_scope_evidence_recorded_in_decision():
