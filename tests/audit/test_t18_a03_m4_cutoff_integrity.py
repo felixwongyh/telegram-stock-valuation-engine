@@ -2026,3 +2026,418 @@ def test_r_fingerprint_reason_codes_drop_mutation_killed():
 
     with patch.object(m4.PitObservationVerdict, "_payload", stripped):
         assert v.fingerprint() == with_m2.fingerprint()
+
+
+# ===========================================================================
+# S. REM-M4-A — exact-type observation/provenance trust boundary
+#    A subclass may override issues()/availability/value. The resolver must
+#    refuse ANY subclass (no overridable method may authorize) and never emit
+#    ELIGIBLE for untrusted input. Genuine exact-type observations still pass.
+# ===========================================================================
+class _HidingProv(SecProvenance):
+    """Provenance subclass that hides a genuine defect by overriding issues()."""
+    def issues(self):  # noqa: D401 - intentional override
+        return ()
+
+
+class _ObsAvailabilityOverride(FilingFactObservation):
+    def __getattribute__(self, name):
+        if name == "availability":
+            return datetime(1999, 1, 1, tzinfo=UTC)  # before any floor
+        return super().__getattribute__(name)
+
+
+class _ObsValueOverride(FilingFactObservation):
+    def __getattribute__(self, name):
+        if name == "value":
+            return 999.0
+        return super().__getattribute__(name)
+
+
+def _hiding_prov_bad_fields():
+    return _HidingProv(cik="bad", accession_number="BAD-ACC", form="",
+                       filed=date(2024, 2, 15), period_end=date(2023, 12, 31),
+                       concept="Revenues", unit="USD", source_evidence_id="",
+                       source_sha256="", taxonomy="us-gaap")
+
+
+def test_s_a_provenance_subclass_hiding_issues_refused_both_apis():
+    o = FilingFactObservation(provenance=_hiding_prov_bad_fields(), value=1.0,
+                              availability=FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.REFUSED
+    assert "OBSERVATION_INVALID" in v.codes()
+    assert s.status is CutoffStatus.REFUSED
+    assert "OBSERVATION_INVALID" in s.codes()
+    # zero false ELIGIBLE
+    assert v.status is not CutoffStatus.ELIGIBLE
+    assert s.status is not CutoffStatus.ELIGIBLE
+
+
+def test_s_a_provenance_subclass_invalid_cik_form_hash_refused():
+    # even with individually-invalid fields, the subclass itself is untrusted
+    for field, bad in (("cik", "bad"), ("form", ""), ("source_sha256", "")):
+        kw = dict(cik="0000320193", accession_number=ACCN, form="10-K",
+                  filed=date(2024, 2, 15), period_end=date(2023, 12, 31),
+                  concept="Revenues", unit="USD", source_evidence_id="e",
+                  source_sha256=SHA, taxonomy="us-gaap")
+        kw[field] = bad
+        hp = _HidingProv(**kw)
+        o = FilingFactObservation(provenance=hp, value=1.0, availability=FLOOR)
+        assert resolve_cutoff_eligibility(o, CUT).status is CutoffStatus.REFUSED
+        assert resolve_cutoff_snapshot([o], CUT).status is CutoffStatus.REFUSED
+
+
+def test_s_a_observation_subclass_availability_override_refused():
+    o = _ObsAvailabilityOverride(provenance=prov(), value=1.0, availability=FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.REFUSED and "OBSERVATION_INVALID" in v.codes()
+    assert s.status is CutoffStatus.REFUSED and "OBSERVATION_INVALID" in s.codes()
+
+
+def test_s_a_observation_subclass_value_override_refused():
+    o = _ObsValueOverride(provenance=prov(), value=1.0, availability=FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.REFUSED and "OBSERVATION_INVALID" in v.codes()
+    assert s.status is CutoffStatus.REFUSED and "OBSERVATION_INVALID" in s.codes()
+
+
+def test_s_a_genuine_exact_type_observation_still_eligible():
+    # Control: the fix must not reject the trusted exact type.
+    o = obs(FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert s.status is CutoffStatus.ELIGIBLE
+
+
+# ===========================================================================
+# T. REM-M4-B — availability floor arithmetic must fail closed
+# ===========================================================================
+def test_t_a_extreme_filed_date_max_refused_both_apis():
+    o = obs(datetime(9999, 12, 30, tzinfo=UTC), filed=date.max)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.REFUSED
+    assert "AVAILABILITY_UNRESOLVABLE" in v.codes()
+    assert s.status is CutoffStatus.REFUSED
+    assert "AVAILABILITY_UNRESOLVABLE" in s.codes()
+
+
+def test_t_b_floor_raising_overflowerror_refused():
+    o = obs(FLOOR)
+
+    def _boom(*a, **k):
+        raise OverflowError("floor overflow")
+
+    with patch.object(m4._ff, "availability_for", _boom):
+        v = resolve_cutoff_eligibility(o, CUT)
+        s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.REFUSED and "AVAILABILITY_UNRESOLVABLE" in v.codes()
+    assert s.status is CutoffStatus.REFUSED and "AVAILABILITY_UNRESOLVABLE" in s.codes()
+
+
+def test_t_c_floor_raising_generic_exception_refused():
+    o = obs(FLOOR)
+
+    def _boom(*a, **k):
+        raise ValueError("ordinary floor failure")
+
+    with patch.object(m4._ff, "availability_for", _boom):
+        v = resolve_cutoff_eligibility(o, CUT)
+    assert v.status is CutoffStatus.REFUSED and "AVAILABILITY_UNRESOLVABLE" in v.codes()
+
+
+def test_t_d_extreme_filed_fingerprint_stable():
+    o = obs(datetime(9999, 12, 30, tzinfo=UTC), filed=date.max)
+    a = resolve_cutoff_eligibility(o, CUT)
+    b = resolve_cutoff_eligibility(o, CUT)
+    assert a.fingerprint() == b.fingerprint()
+    assert a.status is CutoffStatus.REFUSED
+
+
+def test_t_e_valid_filed_date_unchanged():
+    o = obs(FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT)
+    s = resolve_cutoff_snapshot([o], CUT)
+    assert v.status is CutoffStatus.ELIGIBLE
+    assert s.status is CutoffStatus.ELIGIBLE
+
+
+# ===========================================================================
+# U. REM-M4-C — deterministic duplicate/conflict semantics.
+#    Every permutation of a fixed evidence set must yield identical status,
+#    codes, candidate ordering and fingerprint. No material difference is
+#    silently dropped; conflicting evidence never increases eligibility.
+# ===========================================================================
+import itertools as _itertools  # noqa: E402
+
+
+def _perm_invariants(items):
+    fps, stats, codes, cand_orders, selected = set(), set(), set(), set(), set()
+    for perm in _itertools.permutations(items):
+        s = resolve_cutoff_snapshot(list(perm), CUT)
+        fps.add(s.fingerprint())
+        stats.add(s.status)
+        codes.add(s.codes())
+        d = s.decisions[0]
+        cand_orders.add(tuple(c.accession_number for c in d.candidates))
+        sel = d.selected
+        selected.add(None if sel is None else (sel.accession_number, sel.value, sel.availability_utc))
+    return fps, stats, codes, cand_orders, selected
+
+
+def test_u_a_same_accn_same_value_diff_availability_deterministic():
+    items = [obs(FLOOR), obs(FLOOR + timedelta(days=10))]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.REFUSED}
+    assert codes == {("MULTIPLE_OBSERVATIONS",)}
+
+
+def test_u_b_same_accn_same_value_diff_filed_deterministic():
+    items = [obs(FLOOR, filed=date(2024, 2, 15)), obs(FLOOR, filed=date(2024, 2, 14))]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.REFUSED}
+
+
+def test_u_c_same_accn_same_value_diff_form_deterministic():
+    items = [obs(FLOOR, form="10-K"), obs(FLOOR, form="10-Q")]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.REFUSED}
+
+
+def test_u_d_exact_duplicate_deterministic_and_eligible():
+    items = [obs(FLOOR), obs(FLOOR)]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.ELIGIBLE}
+    assert codes == {()}
+
+
+def test_u_e_same_accn_diff_value_conflict_deterministic():
+    items = [obs(FLOOR, value=1.0), obs(FLOOR, value=2.0)]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.REFUSED}
+    assert codes == {("DUPLICATE_ACCESSION_CONFLICT",)}
+
+
+def test_u_f_diff_accn_diff_value_conflict_deterministic():
+    items = [obs(FLOOR, accn=ACCN, value=1.0), obs(FLOOR, accn=ACCN2, value=2.0)]
+    fps, stats, codes, cands, _ = _perm_invariants(items)
+    assert len(fps) == 1 and len(cands) == 1
+    assert stats == {CutoffStatus.REFUSED}
+    assert codes == {("CONFLICTING_FILINGS",)}
+
+
+def test_u_g_no_material_observation_disappears():
+    # Two materially-distinct same-accession observations: neither is dropped —
+    # both remain candidates, and the group is refused (never silently picks one).
+    items = [obs(FLOOR), obs(FLOOR + timedelta(days=10))]
+    s = resolve_cutoff_snapshot(items, CUT)
+    assert len(s.decisions[0].candidates) == 2
+    assert s.decisions[0].selected is None
+
+
+def test_u_h_conflicting_evidence_never_increases_eligibility():
+    # Baseline single eligible; adding a conflicting sibling must not stay eligible.
+    single = resolve_cutoff_snapshot([obs(FLOOR)], CUT)
+    assert single.status is CutoffStatus.ELIGIBLE
+    both = resolve_cutoff_snapshot([obs(FLOOR), obs(FLOOR + timedelta(days=10))], CUT)
+    assert both.status is CutoffStatus.REFUSED
+
+
+# ===========================================================================
+# V. REM-M4-D — M2 evidence preservation on downstream refusal paths.
+#    The three historical surviving mutants (M2D mapping-invalid, M2C closure
+#    refuse(), M3N not-accepted) must be killed: M2 evidence supplied and
+#    validated before a downstream refusal must survive into the verdict,
+#    as_dict(), the snapshot decision candidate, and the snapshot fingerprint.
+# ===========================================================================
+def test_v_a_mapping_invalid_preserves_m2_evidence():
+    o = obs(FLOOR)
+    v = resolve_cutoff_eligibility(o, CUT, m2_eligibility=_m2_eligible(),
+                                   mapping_decision=object())
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_INVALID" in v.codes()
+    assert v.m2_eligible is True
+    assert v.as_dict()["m2_eligible"] is True
+
+
+def test_v_b_closure_downstream_refusal_preserves_m2_evidence():
+    # availability missing -> post-authorization closure refusal
+    o = obs(None)
+    v = resolve_cutoff_eligibility(o, CUT, m2_eligibility=_m2_eligible())
+    assert v.status is CutoffStatus.REFUSED
+    assert "AVAILABILITY_MISSING" in v.codes()
+    assert v.m2_eligible is True
+    assert v.as_dict()["m2_eligible"] is True
+
+
+def test_v_c_mapping_not_accepted_preserves_m2_evidence():
+    # AMBIGUOUS mapping -> CONCEPT_MAPPING_NOT_ACCEPTED (M3N branch)
+    from data.sec_concept_resolver import resolve_concept as _rc, MappingEvidence as _ME
+    dec = _rc(_ME(source_identity=_m3_ident(), source_definition=_m3_def(),
+                  target_candidates=(_m3_def("us-gaap:Revenues"), _m3_def("us-gaap:Sales")),
+                  rules=()))
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=_m2_eligible(),
+                                   mapping_decision=dec)
+    assert v.status is CutoffStatus.REFUSED
+    assert "CONCEPT_MAPPING_NOT_ACCEPTED" in v.codes()
+    assert v.m2_eligible is True
+    assert v.as_dict()["m2_eligible"] is True
+
+
+def test_v_d_m2_ineligible_false_and_codes_preserved():
+    v = resolve_cutoff_eligibility(obs(FLOOR), CUT, m2_eligibility=_m2_ineligible())
+    assert v.status is CutoffStatus.REFUSED
+    assert "M2_REFUSED" in v.codes()
+    assert v.m2_eligible is False
+    assert v.m2_codes == ("CIK_MISSING",)
+    d = v.as_dict()
+    assert d["m2_eligible"] is False
+    assert d["m2_codes"] == ["CIK_MISSING"]
+
+
+def test_v_e_m2_none_vs_true_vs_false_distinct_in_fingerprint():
+    base = obs(FLOOR)
+    v_none = resolve_cutoff_eligibility(base, CUT)
+    v_true = resolve_cutoff_eligibility(base, CUT, m2_eligibility=_m2_eligible())
+    v_false = resolve_cutoff_eligibility(base, CUT, m2_eligibility=_m2_ineligible())
+    assert v_none.m2_eligible is None
+    assert v_true.m2_eligible is True
+    assert v_false.m2_eligible is False
+    fps = {v_none.fingerprint(), v_true.fingerprint(), v_false.fingerprint()}
+    assert len(fps) == 3  # missing / success / failure are distinct
+
+
+def test_v_f_snapshot_decision_and_fingerprint_preserve_m2_evidence():
+    # mapping-invalid path through the snapshot API
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], CUT,
+                                   m2_eligibility={ACCN: _m2_eligible()},
+                                   mapping_decisions={ACCN: object()})
+    assert snap.status is CutoffStatus.REFUSED
+    cand = snap.decisions[0].candidates[0]
+    assert cand.m2_eligible is True
+    assert "CONCEPT_MAPPING_INVALID" in cand.codes()
+    # fingerprint must change if M2 evidence were dropped from the candidate
+    with_m2 = snap.fingerprint()
+    no_m2_snap = resolve_cutoff_snapshot([obs(FLOOR)], CUT,
+                                         mapping_decisions={ACCN: object()})
+    assert with_m2 != no_m2_snap.fingerprint()
+
+
+# ===========================================================================
+# W. REM-M4-E — iteration fail-closed (F2) and aggregate-gated eligible_facts() (F6).
+# ===========================================================================
+from collections.abc import Sequence as _Seq  # noqa: E402
+
+
+class _MidIterBoom(_Seq):
+    def __init__(self, items):
+        self._items = items
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, i):
+        if i == 1:
+            raise RuntimeError("mid-iteration failure")
+        return self._items[i]
+
+
+class _IterBoom(_Seq):
+    def __len__(self):
+        return 2
+
+    def __getitem__(self, i):
+        return obs(FLOOR)
+
+    def __iter__(self):
+        raise RuntimeError("iter() failure")
+
+
+class _LenBoom:
+    def __len__(self):
+        raise RuntimeError("len() failure")
+
+    def __getitem__(self, i):
+        return obs(FLOOR)
+
+
+def test_w_a_mid_iteration_failure_fail_closed():
+    s = resolve_cutoff_snapshot(_MidIterBoom([obs(FLOOR), obs(FLOOR)]), CUT)
+    assert s.status is CutoffStatus.REFUSED
+    assert "OBSERVATION_INVALID" in s.codes()
+    assert s.eligible_facts() == ()
+
+
+def test_w_b_iter_raising_fail_closed():
+    s = resolve_cutoff_snapshot(_IterBoom(), CUT)
+    assert s.status is CutoffStatus.REFUSED
+    assert "OBSERVATION_INVALID" in s.codes()
+
+
+def test_w_c_len_raising_fail_closed():
+    s = resolve_cutoff_snapshot(_LenBoom(), CUT)
+    assert s.status is CutoffStatus.REFUSED
+    assert "OBSERVATION_INVALID" in s.codes()
+
+
+def test_w_d_keyboard_interrupt_propagates():
+    class _KISeq(_Seq):
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, i):
+            raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        resolve_cutoff_snapshot(_KISeq(), CUT)
+
+
+def test_w_e_eligible_facts_all_eligible_available():
+    s = resolve_cutoff_snapshot([obs(FLOOR)], CUT)
+    assert s.status is CutoffStatus.ELIGIBLE
+    assert len(s.eligible_facts()) == 1
+
+
+def test_w_f_eligible_facts_eligible_plus_refused_is_empty():
+    m2 = {ACCN2: EligibilityResult(eligible=False,
+                                   issues=(FilingFactIssue(code=FilingFactReasonCode.CIK_MISSING,
+                                                           detail="x"),))}
+    s = resolve_cutoff_snapshot([obs(FLOOR, accn=ACCN, concept="Revenues"),
+                                 obs(FLOOR, accn=ACCN2, concept="Assets")],
+                                CUT, m2_eligibility=m2)
+    assert s.status is CutoffStatus.REFUSED
+    assert s.eligible_facts() == ()
+    # the per-decision evidence is still inspectable via decisions
+    assert any(d.status is CutoffStatus.ELIGIBLE for d in s.decisions)
+
+
+def test_w_g_eligible_facts_eligible_plus_ineligible():
+    # one eligible (period A) + one future/ineligible (period B) -> aggregate ELIGIBLE,
+    # only the eligible fact is surfaced (documented aggregate policy).
+    s = resolve_cutoff_snapshot([obs(FLOOR, accn=ACCN, period_end=date(2023, 12, 31)),
+                                 obs(CUT + timedelta(days=1), accn=ACCN2, period_end=date(2023, 9, 30))],
+                                CUT)
+    assert s.status is CutoffStatus.ELIGIBLE
+    assert len(s.eligible_facts()) == 1
+
+
+def test_w_h_eligible_facts_empty_snapshot_empty():
+    s = resolve_cutoff_snapshot([], CUT)
+    assert s.status is CutoffStatus.REFUSED
+    assert s.eligible_facts() == ()
+
+
+def test_w_i_eligible_facts_invalid_cutoff_empty():
+    s = resolve_cutoff_snapshot([obs(FLOOR)], None)
+    assert s.status is CutoffStatus.REFUSED
+    assert s.eligible_facts() == ()
