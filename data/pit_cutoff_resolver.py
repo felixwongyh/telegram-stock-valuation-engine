@@ -876,6 +876,94 @@ def _bind_mapping_identity(
     return True, PitCutoffReasonCode.CONCEPT_MAPPING_IDENTITY_MISMATCH, "", ev
 
 
+def _refuse_invalid_cutoff(
+    observation: Any,
+    *,
+    m2_eligibility: Any,
+    mapping_decision: Any,
+    checks: Dict[str, str],
+) -> PitObservationVerdict:
+    """REFUSED verdict for an invalid cutoff that still preserves any M2/M3
+    evidence that can be independently validated.
+
+    The invalid cutoff forbids any temporal conclusion (never ELIGIBLE /
+    INELIGIBLE), but it does not make already-supplied M2 eligibility or M3
+    mapping evidence unverifiable: those checks depend on the observation and the
+    decision, not on the cutoff. So we run them and record their real outcome —
+    without ever claiming an authorization that was not executed, and without
+    claiming an identity binding that was not proven.
+
+    Semantics preserved exactly (never collapsed):
+    * ``m2_eligible`` is the genuine bool M2 carried (only if M2 validated).
+    * ``mapping_authorized`` is ``True`` only after a successful M3 replay;
+      ``False`` only when the replay actually ran and failed; ``None`` when it
+      was not executed or could not be established (non-genuine / non-accepted).
+    * ``identity_bound`` is ``True`` only after a successful bind; ``False`` when
+      a bind was attempted and failed; ``None`` when binding could not be run.
+    """
+    codes: List[PitCutoffReasonCode] = [PitCutoffReasonCode.CUTOFF_INVALID]
+
+    # --- M2 eligibility (independent of the cutoff) -----------------------
+    m2_eligible: Optional[bool] = None
+    m2_codes: Tuple[str, ...] = ()
+    if m2_eligibility is not None:
+        m2_ok, m2_eligible_val, m2_codes_val, _m2_detail = _strict_m2_verdict(m2_eligibility)
+        if not m2_ok:
+            checks["m2_eligibility"] = "invalid"
+            codes.append(PitCutoffReasonCode.M2_INVALID)
+        else:
+            m2_eligible = m2_eligible_val
+            m2_codes = m2_codes_val
+            checks["m2_eligibility"] = "ok" if m2_eligible else "refused"
+
+    # --- M3 concept mapping (independent of the cutoff) -------------------
+    mapping_status: Optional[str] = None
+    mapping_identity: Optional[Dict[str, Any]] = None
+    if mapping_decision is not None:
+        m3_ok, mapping_status_val, _m3_detail = _strict_m3_status(mapping_decision)
+        mapping_identity = _mapping_identity_evidence(mapping_decision)
+        if not m3_ok:
+            checks["concept_mapping"] = "invalid"
+            codes.append(PitCutoffReasonCode.CONCEPT_MAPPING_INVALID)
+        else:
+            mapping_status = mapping_status_val
+            if mapping_status not in ("exact", "accepted"):
+                checks["concept_mapping"] = "not_accepted"
+            else:
+                # Authorization depends only on the decision evidence, not the
+                # cutoff — run it so the real result is preserved (never faked).
+                try:
+                    auth_ok, auth_detail = _authorize_mapping_evidence(
+                        mapping_decision, mapping_status)
+                except Exception as exc:  # noqa: BLE001 - untrustworthy evidence is refused
+                    auth_ok, auth_detail = False, f"authorization evidence validation raised: {exc!r}"
+                mapping_identity["mapping_authorized"] = bool(auth_ok)
+                mapping_identity["mapping_authorization_detail"] = "" if auth_ok else auth_detail
+                checks["mapping_authorization"] = "authorized" if auth_ok else "unauthorized"
+                if not auth_ok:
+                    codes.append(PitCutoffReasonCode.CONCEPT_MAPPING_UNAUTHORIZED)
+                elif _is_genuine_observation(observation):
+                    # Binding needs the observation's provenance; run it so a
+                    # proven bind is recorded as True and a failed one as False.
+                    bind_ok, bind_code, _bind_detail, mapping_identity = _bind_mapping_identity(
+                        mapping_decision, observation.provenance, mapping_identity)
+                    checks["mapping_identity"] = "bound" if bind_ok else "unbound"
+                    if not bind_ok:
+                        codes.append(bind_code)
+
+    return _refuse_verdict(
+        codes=codes,
+        cutoff_utc=None,
+        detail="cutoff is missing, not a datetime, naive, or not convertible to UTC",
+        observation=observation,
+        checks=checks,
+        m2_eligible=m2_eligible,
+        m2_codes=m2_codes,
+        concept_mapping_status=mapping_status,
+        mapping_identity=mapping_identity,
+    )
+
+
 def resolve_cutoff_eligibility(
     observation: Any,
     cutoff: Any,
@@ -897,11 +985,14 @@ def resolve_cutoff_eligibility(
     cutoff_utc = _to_utc(cutoff)
     if cutoff_utc is None:
         checks["cutoff"] = "invalid"
-        return _refuse_verdict(
-            codes=[PitCutoffReasonCode.CUTOFF_INVALID],
-            cutoff_utc=None,
-            detail="cutoff is missing, not a datetime, naive, or not convertible to UTC",
-            observation=observation, checks=checks,
+        # An invalid cutoff forbids any temporal conclusion, but M2/M3 evidence
+        # that can be independently validated must still be preserved rather than
+        # discarded (FIX4-FIX2-FIX1). No ELIGIBLE/INELIGIBLE is ever produced here.
+        return _refuse_invalid_cutoff(
+            observation,
+            m2_eligibility=m2_eligibility,
+            mapping_decision=mapping_decision,
+            checks=checks,
         )
     checks["cutoff"] = "ok"
 
