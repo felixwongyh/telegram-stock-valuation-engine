@@ -272,11 +272,19 @@ class SensitivityAnalyzer:
            did not authorize DCF for this business, the grid is a DCF valuation
            by another name and must be withheld like one. ``profile`` is optional
            so pre-routing callers keep their existing share-basis-only behaviour.
+
+        A third refusal (T18-A05) withholds the grid when the market snapshot's
+        *temporal* basis is invalid (a stale/future quote or a future share count):
+        the grid is a per-share valuation, and comparing it to a price from the
+        wrong instant is exactly the look-ahead the price-basis gate forbids.
         """
-        from models.base import share_basis_gate
+        from models.base import price_basis_gate, share_basis_gate
 
         assessment = share_basis_gate(data)
         reason = assessment.note() if assessment.blocks_per_share else None
+        if reason is None:
+            price = price_basis_gate(data)
+            reason = price.note() if price.blocks_per_share else None
         if reason is None and profile is not None:
             from analysis.model_eligibility import block_reason_for
 

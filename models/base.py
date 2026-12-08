@@ -1247,6 +1247,7 @@ _CONSUMED_FIELDS = (
     "breakdown",
     "comparability",
     "share_basis",
+    "price_basis",
     "assumptions",
     "notes",
     "share_count",
@@ -1471,6 +1472,7 @@ _FINGERPRINT_FIELDS = (
     "share_count",
     "comparability",
     "share_basis",
+    "price_basis",
     "evidence_authority",
 )
 
@@ -1906,6 +1908,14 @@ class ValuationResult:
     #: means the gate was never consulted for this result.
     share_basis: Optional[Dict[str, Any]] = None
 
+    #: Structured price-basis gate verdict (T18-A05). Populated when the gate was
+    #: consulted — including the consistent case — so a consumer can show
+    #: "price basis verified" rather than inferring it from an absent note. None
+    #: means the gate was never consulted for this result. ``breakdown`` is the
+    #: JSON-safe reporting payload; this is a typed field for the same reason as
+    #: ``share_basis``.
+    price_basis: Optional[Dict[str, Any]] = None
+
     #: Authoritative segment-provenance assessment (T12.1.2). Deliberately a
     #: field, not a ``breakdown`` key: ``breakdown`` is the public, JSON-safe
     #: reporting payload, and a frozen object there breaks ``json.dumps``. Kept
@@ -2178,6 +2188,13 @@ class ValuationResult:
         unsound. Distinguishes a data-identity block from a math outcome."""
         return self.status is SolverStatus.SHARE_BASIS_UNVERIFIED
 
+    @property
+    def is_price_basis_blocked(self) -> bool:
+        """True when a per-share figure was withheld because the market (price)
+        basis is invalid — a future/stale quote or a future share count. A
+        data-identity block, distinct from a math outcome."""
+        return self.status is SolverStatus.PRICE_BASIS_UNVERIFIED
+
     def summary(self) -> str:
         status_text = _status_label(self.status)
         if not self.is_success():
@@ -2201,6 +2218,22 @@ def share_basis_gate(data: Any, *, share_profile: Any = None):
     from data.share_class import assess_share_basis
 
     return assess_share_basis(data, profile=share_profile)
+
+
+def price_basis_gate(data: Any, *, valuation_cutoff: Any = None):
+    """Return the :class:`PriceBasisAssessment` for ``data`` (single gate logic).
+
+    The ONE place the price-basis temporal decision is made. ``ValuationModel.run``
+    and every scenario/sensitivity entry point call it, so there is never a second
+    copy of the rule. Defaults the cutoff to the real clock for a live valuation.
+    """
+    from datetime import datetime, timezone
+
+    from analysis.price_basis_qualification import assess_price_basis
+
+    if valuation_cutoff is None:
+        valuation_cutoff = datetime.now(timezone.utc)
+    return assess_price_basis(data, valuation_cutoff=valuation_cutoff)
 
 
 def apply_share_basis_gate(
@@ -2231,6 +2264,37 @@ def apply_share_basis_gate(
     # A wrong per-share number must not survive as SOLVED *or* Approximate: both
     # are "usable valuation" promises. Withhold the value entirely.
     result.status = SolverStatus.SHARE_BASIS_UNVERIFIED
+    result.value_per_share = None
+    return result
+
+
+def apply_price_basis_gate(
+    data: Any, result: ValuationResult, *, valuation_cutoff: Any = None
+) -> ValuationResult:
+    """Fail-closed: withhold a per-share figure whose market basis is invalid.
+
+    The share-class gate refuses a per-share figure when price and count are in
+    different *classes* or units. This gate closes the *temporal* gap it cannot
+    see: a quote dated after the valuation cutoff (look-ahead), a quote older than
+    the freshness window (stale), or a share count whose effective date is after
+    the cutoff (future shares). A live quote carries no quote timestamp in this
+    repo, so absence is recorded as ``UNVERIFIABLE`` on ``result.price_basis`` but
+    does **not** block — only a *definite* temporal violation does.
+
+    A result that produced no per-share figure is returned untouched: a model that
+    legitimately declines is not relabelled. The gate never upgrades a status, and
+    never assigns SOLVED — it can only withhold a number.
+    """
+    assessment = price_basis_gate(data, valuation_cutoff=valuation_cutoff)
+    result.price_basis = assessment.describe()
+    if result.value_per_share is None:
+        return result
+    if not assessment.blocks_per_share:
+        return result
+    result.notes = list(result.notes or []) + [assessment.note()]
+    # A future/stale quote or future share count is a data-identity defect, not a
+    # math outcome. Withhold the value and report it as an unverified market basis.
+    result.status = SolverStatus.PRICE_BASIS_UNVERIFIED
     result.value_per_share = None
     return result
 
@@ -2422,6 +2486,7 @@ class ValuationModel(ABC):
             result = self.calculate(data, profile, **kwargs)
             result = self._validate(result)
             result = apply_share_basis_gate(data, result)
+            result = apply_price_basis_gate(data, result)
             return _authorize_result(
                 _stamp_identity(result, _trusted_identity_of(self))
             )

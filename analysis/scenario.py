@@ -45,6 +45,9 @@ class ScenarioValuation:
     blocked: bool = False
     #: Structured share-basis verdict (Phase 5), so a report can say WHY.
     share_basis: Optional[Dict[str, Any]] = None
+    #: Structured price-basis verdict (T18-A05): a stale/future quote or future
+    #: share count withholds the value for the same data-identity reason.
+    price_basis: Optional[Dict[str, Any]] = None
 
     @property
     def is_usable(self) -> bool:
@@ -107,14 +110,23 @@ class ScenarioAnalyzer:
         this, BRK-B emits ~$495k–$562k per share straight into the report. The
         gate is the same implementation ``run`` uses — never a second copy.
         """
-        from models.base import share_basis_gate
+        from models.base import price_basis_gate, share_basis_gate
 
         assessment = share_basis_gate(data)
         verdict = assessment.describe()
+        price = price_basis_gate(data)
+        price_verdict = price.describe()
         for sv in results.values():
             sv.share_basis = verdict
-            if sv.value_per_share is not None and assessment.blocks_per_share:
+            sv.price_basis = price_verdict
+            if sv.value_per_share is None:
+                continue
+            if assessment.blocks_per_share:
                 sv.notes = list(sv.notes or []) + [assessment.note()]
+                sv.value_per_share = None
+                sv.blocked = True
+            elif price.blocks_per_share:
+                sv.notes = list(sv.notes or []) + [price.note()]
                 sv.value_per_share = None
                 sv.blocked = True
         return results

@@ -715,6 +715,11 @@ class ModelAgreementAnalyzer:
             _basis_blocked = bool(_basis_verdict.get("blocks_per_share")) or (
                 r.status is SolverStatus.SHARE_BASIS_UNVERIFIED
             )
+            # A price-basis block is the same class of verdict (a data-identity
+            # defect withholding the per-share number), so it is bucketed with
+            # the share-basis block rather than as a math failure.
+            if r.is_price_basis_blocked:
+                _basis_blocked = True
             if r.is_success() and value_per_share is not None:
                 values_all[name] = value_per_share
                 if name in _EXCLUDED_FROM_MEDIAN:

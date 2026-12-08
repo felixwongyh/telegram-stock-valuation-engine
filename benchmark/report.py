@@ -66,6 +66,10 @@ _STATUS_MAP = {
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,
     "Share Basis Unverified": SHARE_BASIS_BLOCKED,
+    # A market snapshot dated after the cutoff, stale, or with a future share
+    # count: a data-identity block on the price basis (T18-A05), same class as a
+    # share-basis block — never SOLVED, never "no root".
+    "Price Basis Unverified": SHARE_BASIS_BLOCKED,
     # A converged solve that failed the SOLVED eligibility gate, or a diagnostic
     # figure the model itself declined to stand behind. It must never be reported
     # as SOLVED, but it is also not a fetch failure or a "no root" verdict, so it

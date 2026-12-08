@@ -1217,6 +1217,29 @@ class ReverseDCFModel(ValuationModel):
                     else SolverStatus.APPROXIMATE
                 )
 
+        # T18-A05 (D1): make the evidence gap explicit rather than silent. When a
+        # SOLVED / APPROXIMATE reverse-DCF result is produced WITHOUT a
+        # qualification context (the production path today — the provider carries
+        # no M1–M4 evidence), record that the evidence boundary was not engaged.
+        # This never changes the status: qualification is a precondition, not an
+        # outcome, and fabricating a context to "pass" is forbidden. It makes the
+        # omission auditable and means the moment real evidence is wired in, a
+        # supplied context will gate the same result automatically.
+        if (
+            qualification_breakdown is None
+            and (
+                status is SolverStatus.SOLVED
+                or status is SolverStatus.APPROXIMATE
+            )
+        ):
+            breakdown["evidence_qualification"] = {
+                "status": "UNAVAILABLE_NO_EVIDENCE",
+                "note": (
+                    "T18-A05: 未提供 qualification_context，M1–M4 证据资格门禁未参与本次"
+                    "估值。结果数值为未经证据授权的估算（状态未被改变）。"
+                ),
+            }
+
         return ValuationResult(
             model_name=self.model_name,
             status=status,

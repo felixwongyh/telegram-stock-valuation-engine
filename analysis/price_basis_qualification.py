@@ -1,0 +1,293 @@
+"""analysis/price_basis_qualification.py — Price-Basis Qualification (T18-A05).
+
+A per-share valuation divides an equity value by a share count and compares the
+quotient to a market price. That comparison is only meaningful when the price and
+the share count describe the *same company at the same instant*. The share-class
+gate (:mod:`data.share_class`) already refuses a per-share figure when the count
+and the price are in different *classes* or units. This module closes the
+*remaining* gap the share-class gate cannot see: **temporal** validity.
+
+Governing principle: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED. This gate
+never upgrades a status and never assigns SOLVED. It can only **withhold** a
+per-share figure whose market basis cannot be shown to be valid for the
+valuation snapshot.
+
+Scope, stated plainly
+---------------------
+This is NOT SEC filing evidence and must not be forced through the M1–M4 chain.
+A market observation is a different kind of fact. The checks here are only the
+ones a market snapshot can actually answer:
+
+* **future price** — the quote is dated after the valuation cutoff (look-ahead);
+* **stale price** — the quote is older than the documented freshness window;
+* **future share count** — the share count's effective date is after the cutoff.
+
+When the required timestamp is *absent* (the Yahoo client in this repo exposes no
+reliable quote timestamp, and the market-implied share count carries no date),
+the gate does not silently pass: it records ``UNVERIFIABLE`` so the omission is
+explicit and auditable. Absence is *recorded*, not *blocking*: a live quote is
+legitimately timestamp-less here, and blocking every live valuation would be a
+regression, not a safeguard. The gate blocks only on a **definite** violation
+(a dated future/stale quote, a dated future share count). A gate that fabricated
+a timestamp would defeat its own purpose, so absence is surfaced, never invented.
+
+The currency (price vs cash-flow) and mixed-currency checks already live in the
+T16-03/T17 guard (``quality.mixed_currencies`` -> eligibility clause -> report),
+so they are deliberately NOT re-implemented here. Market-cap ``= price x shares``
+is *computed* internally in the provider and so is tautologically consistent;
+re-checking it would only mis-fire on synthetic test fixtures, so it is out of
+scope.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from typing import Any, Dict, List, Optional
+
+
+class PriceBasisStatus(str, Enum):
+    """Whether a market snapshot may support a per-share figure."""
+
+    CONSISTENT = "consistent"           # basis verified (timestamps present & valid)
+    UNVERIFIABLE = "unverifiable"       # a required timestamp is missing (recorded, not blocking)
+    PRICE_FUTURE = "price_future"       # quote dated after the cutoff (look-ahead)
+    PRICE_STALE = "price_stale"         # quote older than the freshness window
+    SHARE_FUTURE = "share_future"       # share-count date after the cutoff
+
+
+class PriceBasisReason(str, Enum):
+    """Machine-readable reason code. Every blocking code is distinct."""
+
+    CONSISTENT = "consistent"
+    PRICE_TIMESTAMP_MISSING = "price_timestamp_missing"
+    SHARE_DATE_MISSING = "share_count_date_missing"
+    PRICE_AFTER_CUTOFF = "price_after_cutoff"
+    PRICE_BEFORE_STALE_WINDOW = "price_before_stale_window"
+    SHARE_AFTER_CUTOFF = "share_after_cutoff"
+    PRICE_OR_SHARES_INVALID = "price_or_shares_invalid"
+
+
+#: Default freshness window. Generous on purpose: the gate must fire on a clearly
+#: stale snapshot, never on a normal market holiday. Overridable per call.
+DEFAULT_STALE_WINDOW = timedelta(days=7)
+
+#: Tolerance for a future-dated quote: clock skew between the provider's stamp
+#: and our cutoff is not look-ahead. Only a quote meaningfully past the cutoff is
+#: treated as future information.
+DEFAULT_FUTURE_TOLERANCE = timedelta(hours=1)
+
+
+@dataclass
+class PriceBasisAssessment:
+    """Outcome of qualifying a market snapshot for a valuation."""
+
+    status: PriceBasisStatus
+    reason_code: PriceBasisReason = PriceBasisReason.CONSISTENT
+    reasons: List[str] = field(default_factory=list)
+    #: True when a per-share figure must be withheld for this snapshot.
+    blocks_per_share: bool = False
+    #: Timestamp the assessment was made against. None means "live" (no cutoff
+    #: supplied); temporal checks then only fire on clearly future quotes.
+    valuation_cutoff: Optional[datetime] = None
+    price_timestamp: Optional[datetime] = None
+    share_effective_date: Optional[datetime] = None
+    stale_window: timedelta = DEFAULT_STALE_WINDOW
+
+    def note(self) -> Optional[str]:
+        if not self.blocks_per_share:
+            return None
+        return "price-basis gate: " + "；".join(self.reasons)
+
+    def describe(self) -> Dict[str, Any]:
+        """JSON-safe, machine-readable verdict for consumers and audit."""
+        return {
+            "gate_status": self.status.value,
+            "reason_code": self.reason_code.value,
+            "blocks_per_share": self.blocks_per_share,
+            "reason": self.note(),
+            "reasons": list(self.reasons),
+            "valuation_cutoff": _iso(self.valuation_cutoff),
+            "price_timestamp": _iso(self.price_timestamp),
+            "share_effective_date": _iso(self.share_effective_date),
+            "stale_window_days": self.stale_window.total_seconds() / 86400.0,
+        }
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def _as_utc(value: Any) -> Optional[datetime]:
+    """Coerce to a timezone-aware UTC datetime, or None.
+
+    A naive datetime is assumed UTC (the codebase stores ``utcnow()`` throughout).
+    A string is parsed as ISO-8601 when possible. Anything else is None — the gate
+    treats an unparseable timestamp as *absent*, never as "now".
+    """
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _finite_positive(value: Any) -> bool:
+    import math
+
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(f) and f > 0.0
+
+
+def assess_price_basis(
+    data: Any,
+    *,
+    valuation_cutoff: Optional[datetime] = None,
+    stale_window: timedelta = DEFAULT_STALE_WINDOW,
+    future_tolerance: timedelta = DEFAULT_FUTURE_TOLERANCE,
+) -> PriceBasisAssessment:
+    """Qualify the market snapshot in ``data`` for a per-share valuation.
+
+    Fail-closed on definite violations (a dated future/stale quote, a dated future
+    share count). Explicitly ``UNVERIFIABLE`` when a required timestamp is absent.
+    Never fabricates a timestamp, never upgrades a status.
+
+    ``data`` is a :class:`data.models.FinancialData`. Only ``data.market`` is read.
+
+    The gate blocks only on a *definite* temporal violation. A model that does not
+    use a market price at all (``data`` has no market snapshot, or the snapshot
+    lacks a usable price/shares) is **not** blocked here: that is a missing-input
+    case the model's own applicability/eligibility check already owns, and this
+    gate must never relabel a non-price model's result. Such a case is recorded as
+    ``UNVERIFIABLE`` for audit but left non-blocking.
+    """
+    market = getattr(data, "market", None)
+    if market is None:
+        return PriceBasisAssessment(
+            status=PriceBasisStatus.UNVERIFIABLE,
+            reason_code=PriceBasisReason.PRICE_OR_SHARES_INVALID,
+            reasons=["no market snapshot on data (price basis not applicable)"],
+            blocks_per_share=False,
+            valuation_cutoff=valuation_cutoff,
+            stale_window=stale_window,
+        )
+
+    price = getattr(market, "current_price", None)
+    shares = getattr(market, "shares_outstanding", None)
+
+    reasons: List[str] = []
+    reason_code = PriceBasisReason.CONSISTENT
+    status = PriceBasisStatus.CONSISTENT
+    blocks = False
+
+    # --- 0. Basic validity: no usable price/shares => nothing to qualify. ----
+    # Non-blocking: absence is the model's applicability concern, not a temporal
+    # defect this gate may act on. (The reverse DCF already refuses on a
+    # non-finite price/shares before this gate is ever reached.)
+    if not _finite_positive(price) or not _finite_positive(shares):
+        return PriceBasisAssessment(
+            status=PriceBasisStatus.UNVERIFIABLE,
+            reason_code=PriceBasisReason.PRICE_OR_SHARES_INVALID,
+            reasons=["price or shares missing / non-finite / non-positive"],
+            blocks_per_share=False,
+            valuation_cutoff=valuation_cutoff,
+            stale_window=stale_window,
+        )
+
+    # --- 1. Price timestamp: future / stale. ---------------------------------
+    # The temporal checks apply ONLY to a genuine quote timestamp. ``market.as_of``
+    # is fetch time (utcnow) in this repo, NOT the quote time; judging staleness on
+    # it would be tautological (it is "now" at fetch). So when no genuine quote
+    # timestamp exists, the price's as-of validity is *unverifiable* — recorded,
+    # not silently trusted, and not blocked (a live quote is legitimately
+    # timestamp-less here). A future-dated fetch proxy is still a real look-ahead
+    # signal and is caught.
+    genuine_ts = _as_utc(
+        getattr(market, "price_timestamp", None)
+        or getattr(market, "quote_timestamp", None)
+    )
+    proxy_ts = _as_utc(getattr(market, "as_of", None))
+
+    cutoff = _as_utc(valuation_cutoff)
+
+    if genuine_ts is not None and cutoff is not None:
+        if genuine_ts > cutoff + future_tolerance:
+            blocks = True
+            status = PriceBasisStatus.PRICE_FUTURE
+            reason_code = PriceBasisReason.PRICE_AFTER_CUTOFF
+            reasons.append(
+                f"price timestamp {genuine_ts.isoformat()} is after valuation "
+                f"cutoff {cutoff.isoformat()} (look-ahead)"
+            )
+        elif cutoff - genuine_ts > stale_window:
+            blocks = True
+            status = PriceBasisStatus.PRICE_STALE
+            reason_code = PriceBasisReason.PRICE_BEFORE_STALE_WINDOW
+            reasons.append(
+                f"price timestamp {genuine_ts.isoformat()} is older than the "
+                f"{stale_window.total_seconds() / 86400.0:.0f}-day freshness window"
+            )
+
+    # A future-dated fetch proxy is a definite look-ahead even though it is not a
+    # verified quote time.
+    if not blocks and proxy_ts is not None and cutoff is not None:
+        if proxy_ts > cutoff + future_tolerance:
+            blocks = True
+            status = PriceBasisStatus.PRICE_FUTURE
+            reason_code = PriceBasisReason.PRICE_AFTER_CUTOFF
+            reasons.append(
+                f"market snapshot timestamp {proxy_ts.isoformat()} is after "
+                f"valuation cutoff {cutoff.isoformat()} (look-ahead)"
+            )
+
+    if not blocks:
+        if genuine_ts is None:
+            status = PriceBasisStatus.UNVERIFIABLE
+            reason_code = PriceBasisReason.PRICE_TIMESTAMP_MISSING
+            reasons.append(
+                "price carries no quote timestamp (market.as_of is fetch time, "
+                "not quote time); price as-of validity cannot be verified"
+            )
+
+    # --- 2. Share-count effective date: future. ------------------------------
+    share_date = _as_utc(getattr(market, "sec_shares_period_end", None))
+    if share_date is not None and cutoff is not None:
+        if share_date > cutoff + future_tolerance:
+            blocks = True
+            status = PriceBasisStatus.SHARE_FUTURE
+            reason_code = PriceBasisReason.SHARE_AFTER_CUTOFF
+            reasons.append(
+                f"share-count effective date {share_date.isoformat()} is after "
+                f"valuation cutoff {cutoff.isoformat()} (future shares)"
+            )
+
+    return PriceBasisAssessment(
+        status=status,
+        reason_code=reason_code,
+        reasons=reasons,
+        blocks_per_share=blocks,
+        valuation_cutoff=cutoff,
+        price_timestamp=genuine_ts or proxy_ts,
+        share_effective_date=share_date,
+        stale_window=stale_window,
+    )
+
+
+__all__ = [
+    "PriceBasisStatus",
+    "PriceBasisReason",
+    "PriceBasisAssessment",
+    "assess_price_basis",
+    "DEFAULT_STALE_WINDOW",
+    "DEFAULT_FUTURE_TOLERANCE",
+]
