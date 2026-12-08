@@ -200,6 +200,9 @@ class DataQualityFlags:
     missing_fields: List[str] = field(default_factory=list)
     inconsistent_periods: bool = False
     mixed_currencies: bool = False
+    #: The distinct currencies found across statements when ``mixed_currencies``
+    #: is set, so the reason can name them. Empty when consistent.
+    currency_mismatch: List[str] = field(default_factory=list)
     data_quality_score: int = 100
     raw_source_timestamp: datetime = field(default_factory=datetime.utcnow)
     restatement_notes: List[str] = field(default_factory=list)

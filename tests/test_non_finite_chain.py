@@ -264,7 +264,7 @@ def _gate(**over) -> "object":
         },
         implied_revenue_cagr=0.08,
         value_per_share=100.0,
-        growth_band_verdict="SOLVED_WITHIN_BAND",
+        growth_band_verdict="SOLVED_WITHIN_BASE_BAND",
         recompute_ev=lambda g: 1e11,
     )
     kw.update(over)

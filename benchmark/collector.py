@@ -101,6 +101,16 @@ class TickerFacts:
     rd_projection_vs_reported_fcf: dict = field(default_factory=dict)
     rd_base_fcf: Optional[float] = None
     rd_base_revenue: Optional[float] = None
+    #: WACC clamp disclosure: True when the raw cost of capital sat outside the
+    #: guard-rail band and the reported WACC is the clamp, not a model result.
+    rd_wacc_clamped: bool = False
+    rd_wacc_raw: Optional[float] = None
+    rd_wacc_clamp_reason: Optional[str] = None
+    #: Evidence behind a DATA_QUALITY_WARNING: why the cash-flow base is
+    #: unreliable (negative FCF / heavy capex) plus the inputs that decided it.
+    rd_fcf_base_quality: dict = field(default_factory=dict)
+    #: Which FCF convention produced the base (reported / derived / +sbc).
+    rd_fcf_source: Optional[str] = None
 
     # ---- beta chain (Stage 3): raw -> adjusted -> used, never collapsed ----
     beta_raw: Optional[float] = None
@@ -142,6 +152,10 @@ class TickerFacts:
 
     # ---- data quality ----
     data_quality_score: Optional[int] = None
+    #: Distinct currencies found across statements when they disagree. Non-empty
+    #: means the price and the cash flows are in different units, so no per-share
+    #: valuation is meaningful (T16-03).
+    currency_mismatch: list[str] = field(default_factory=list)
     reconciliation_mismatches: list[str] = field(default_factory=list)
     validation_warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -310,6 +324,12 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
         facts.rd_projection_vs_reported_fcf = bd.get("projection_vs_reported_fcf") or {}
         facts.rd_base_fcf = _num(bd.get("base_fcf"))
         facts.rd_base_revenue = _num(bd.get("base_revenue"))
+        facts.rd_wacc_clamped = bool(bd.get("wacc_clamped"))
+        facts.rd_wacc_raw = _num(bd.get("wacc_raw"))
+        facts.rd_wacc_clamp_reason = bd.get("wacc_clamp_reason")
+        facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}
+        facts.rd_fcf_source = bd.get("fcf_source")
+        facts.currency_mismatch = list(bd.get("currency_mismatch") or [])
 
     dcf = results.get("DCF")
     if dcf is not None:
