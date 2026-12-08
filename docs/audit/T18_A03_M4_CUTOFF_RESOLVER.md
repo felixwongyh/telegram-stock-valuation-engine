@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2-FIX1)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -810,6 +810,88 @@ module restored byte-identically (sha256
 FIX4-FIX2 changes only `data/pit_cutoff_resolver.py` + the M4 integrity test file +
 M4 docs. No M1/M2/M3 change, no production valuation/SOLVED/Telegram/backtest
 change, no M5, no PIT snapshot builder. `main` unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation
+
+**Source:** independent review of FIX4-FIX2 found that
+`resolve_cutoff_eligibility()` returned early on an invalid cutoff **before**
+M2/M3 validation, so a snapshot given genuine M2/M3 inputs preserved no real
+authorization evidence — only the field names. The old group-P test only checked
+key presence and its comment mis-stated `mapping_authorized=False` (it was
+`None`).
+
+### Fix
+
+`resolve_cutoff_eligibility()`'s invalid-cutoff branch now calls a new
+`_refuse_invalid_cutoff()` helper that validates and records the M2/M3 evidence
+that is **independent of the cutoff**:
+
+- **M2 eligibility** (`_strict_m2_verdict`): a valid result preserves its real
+  `m2_eligible` bool and `m2_codes`; an invalid/contradictory result adds
+  `M2_INVALID` and leaves `m2_eligible=None`.
+- **M3 mapping** (`_strict_m3_status` → `_authorize_mapping_evidence` →
+  `_bind_mapping_identity`): a genuine EXACT/ACCEPTED decision runs the real
+  authorization replay; success is recorded as `mapping_authorized=True`, an
+  executed-and-failed replay as `False` (+ detail + `CONCEPT_MAPPING_UNAUTHORIZED`),
+  and a proven bind as `identity_bound=True` / failed bind `False`
+  (+ identity code).
+
+The valid-cutoff path is **byte-for-byte unchanged** (zero regression risk);
+only the invalid-cutoff branch was rewired.
+
+### Semantics preserved (never collapsed)
+
+| State | `mapping_authorized` | `identity_bound` |
+|---|---|---|
+| replay ran, succeeded, bind proven | `True` | `True` |
+| replay ran, succeeded, bind failed | `True` | `False` |
+| replay ran, failed | `False` | `None` (bind not attempted) |
+| genuine non-EXACT/ACCEPTED (auth not run) | `None` | `None` |
+| no mapping supplied | `None` | `None` |
+| invalid/non-genuine mapping input | `None` | `None` |
+
+An invalid cutoff still yields `REFUSED` with `CUTOFF_INVALID`; it can never
+produce `ELIGIBLE`/`INELIGIBLE`. Exceptions remain fail-closed (REFUSED). A
+source identity is only marked bound after `_bind_mapping_identity` proves it.
+
+### Tests (group Q, 15 public-API tests, plus updated group P)
+
+A (valid mapping → real identity + auth True + bind True), B (incomplete decision
+→ replay runs and fails, `mapping_authorized=False` + detail, not `None`/`True`),
+B2 (authorized but concept-mismatch → `True` + `identity_bound=False` +
+`IDENTITY_MISMATCH`), C/C2 (valid M2 eligible/ineligible values preserved), D/D2
+(invalid + contradictory M2 → `M2_INVALID` not hidden), E/E2 (no inputs and
+genuine-non-accepted → `None`, nothing fabricated), F (multi-observation evidence
+kept separate, no cross-reuse). Fingerprint: changing mapping auth / identity /
+M2 evidence changes the fingerprint; identical inputs are stable; a
+payload-drop negative control collapses the isolated variants (proving the fields
+are load-bearing in the fingerprint).
+
+### Mutations (M1–M5, real source-level, public path)
+
+Module edited directly, public integrity suite run, restored byte-identically
+(sha256 `125a4f2767f9303c323fd072560c8f67a4a65b4e4f711589f59459d1a89d1612`):
+
+| # | mutant | killed by |
+|---|---|---|
+| M1 | drop M2 evidence preservation | `test_q_c*`, `test_q_f*` |
+| M2 | drop M3 identity evidence preservation | `test_p_invalid_cutoff_preserves_authorization_evidence`, `test_q_a/b/b2/f` |
+| M3 | executed-failure auth wrongly constant `False` (breaks True path) | `test_p_...`, `test_q_a/b2/f` |
+| M4 | unexecuted (non-accepted) auth wrongly `True` | `test_q_e2` |
+| M5 | fingerprint payload drops M2/M3 evidence | `test_q_c/c2/d/e/f` |
+
+### Results
+
+- M4 suite → **203 passed** (180 integrity + 23 mutation; was 188; +15).
+- M2+M3 → **508 passed**.
+- Full suite → **3721 passed, 7 skipped, 1 error** (was 3706; +15). Error is the
+  same pre-existing `scripts/test_phase1_refactoring.py::test_share_count`
+  (`fixture 'ticker' not found`); not counted as a pass; not zero-error.
+
+FIX4-FIX2-FIX1 changes only `data/pit_cutoff_resolver.py` + the M4 integrity test
+file + M4 docs. No M1/M2/M3 change, no production valuation/SOLVED/Telegram/
+backtest change, no M5. `main` unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 ## FIX4 scope

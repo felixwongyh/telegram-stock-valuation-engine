@@ -397,3 +397,27 @@ blockers found by the T18-A03-M4 final independent audit.
 `data/pit_cutoff_resolver.py`, group P in
 `tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
 VERIFIED until review passes.
+
+---
+
+## Update — Session 28 (T18-A03-M4-FIX4-FIX2-FIX1 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation.
+**FIX4-FIX2-FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- `_refuse_invalid_cutoff()` now preserves real M2/M3 evidence on the invalid-
+  cutoff path (previously returned before M2/M3 validation). Real `m2_eligible`
+  and `m2_codes`; M3 authorization replay (True/False/None = success/executed-
+  failure/not-run) and identity binding (True/False/None). Valid-cutoff path
+  unchanged.
+- Group Q (15 public-API tests incl. fingerprint change + negative control) +
+  updated group P auth test. Mutations M1–M5 real source-level, all killed,
+  module restored byte-identical (`125a4f27…`).
+- M4 **203 passed**; M2+M3 **508 passed**; full **3721 passed / 7 skipped / 1
+  pre-existing error**.
+
+**NEXT ACTION:** independent review of FIX4-FIX2-FIX1
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX2-FIX1,
+`data/pit_cutoff_resolver.py` `_refuse_invalid_cutoff`, group Q in
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
+VERIFIED until review passes.

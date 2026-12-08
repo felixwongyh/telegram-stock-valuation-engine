@@ -525,6 +525,34 @@ contract change, no M5.
 
 ---
 
+## Session 28 — T18-A03-M4-FIX4-FIX2-FIX1 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation.
+**IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5; M4 not claimed
+VERIFIED.
+
+- **Problem:** `resolve_cutoff_eligibility()` returned early on an invalid cutoff
+  before M2/M3 validation, so snapshot preserved only M2/M3 field names, not real
+  evidence; the old group-P test checked keys only and mis-stated
+  `mapping_authorized=False` (it was `None`).
+- **Fix:** new `_refuse_invalid_cutoff()` validates the cutoff-independent M2/M3
+  evidence: real `m2_eligible`/`m2_codes`; M3 `_authorize_mapping_evidence` replay
+  (True on success, False on executed failure, None when not run) and
+  `_bind_mapping_identity` (True proven, False failed, None not run). Valid-cutoff
+  path byte-identical (no regression).
+- Semantics: True = executed success; False = executed failure; None = not run /
+  unprovable. Invalid cutoff stays REFUSED, never ELIGIBLE/INELIGIBLE; exceptions
+  fail closed.
+- Tests: group Q (15 public-API incl. fingerprint change/negative control) +
+  updated group P auth test. Mutations M1–M5 real source-level, all killed, module
+  restored byte-identical (sha256 `125a4f27…`).
+- Results: M4 **203 passed**; M2+M3 **508 passed**; full **3721 passed / 7 skipped
+  / 1 pre-existing error** (`test_share_count`, `fixture 'ticker' not found`).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 27 — T18-A03-M4-FIX4-FIX2 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX4-FIX2 — snapshot fail-closed remediation for the two
