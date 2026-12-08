@@ -402,6 +402,17 @@ class PitCutoffSnapshot:
         return tuple(c.value for c in self.reason_codes)
 
     def eligible_facts(self) -> Tuple[PitObservationVerdict, ...]:
+        """The selected eligible verdicts, but only when the WHOLE snapshot is
+        ELIGIBLE.
+
+        REM-M4-E (F6): a snapshot whose aggregate status is REFUSED/INELIGIBLE
+        must never surface a partial set of "eligible" facts — a REFUSED sibling
+        means the fact set is not established, so returning a subset would let a
+        consumer mistake partial evidence for a valid snapshot. Aggregate status
+        is the single gate; use ``decisions`` for per-decision inspection.
+        """
+        if self.status is not CutoffStatus.ELIGIBLE:
+            return ()
         return tuple(d.selected for d in self.decisions
                      if d.status is CutoffStatus.ELIGIBLE and d.selected is not None)
 
@@ -496,9 +507,20 @@ def _refuse_verdict(
 
 def _is_genuine_observation(obj: Any) -> bool:
     """True only for a genuine M2 ``FilingFactObservation`` with genuine
-    ``SecProvenance``. No duck typing."""
-    return (isinstance(obj, _ff.FilingFactObservation)
-            and isinstance(obj.provenance, _ff.SecProvenance))
+    ``SecProvenance``. No duck typing.
+
+    Trust boundary (REM-M4-A): the resolver's eligibility decision relies on
+    methods/properties that are overridable on a subclass — ``provenance.issues()``
+    (validation), and ``observation.availability`` / ``observation.value`` (the
+    temporal and value inputs). A subclass could override ``issues()`` to hide a
+    genuine provenance defect and force a false ELIGIBLE. We therefore require the
+    *exact* trusted types and reject any subclass, mirroring the exact-type checks
+    already applied to ``bool`` / ``MappingStatus`` / ``ConceptIdentity`` /
+    ``EligibilityResult`` / ``MappingDecision``. There is no supported use case
+    for a subclass here, so none is trusted.
+    """
+    return (type(obj) is _ff.FilingFactObservation
+            and type(obj.provenance) is _ff.SecProvenance)
 
 
 def _is_genuine_m2_eligibility(obj: Any) -> bool:
@@ -1254,8 +1276,15 @@ def resolve_cutoff_eligibility(
             m2_eligible=m2_eligible, m2_codes=m2_codes,
             concept_mapping_status=mapping_status,
         )
-    floor = _ff.availability_for(filed, policy=norm_policy)
-    floor_utc = _to_utc(floor)
+    # REM-M4-B: a type-valid but extreme `filed` (e.g. date.max) can make the
+    # floor arithmetic raise (OverflowError). Any exception while computing the
+    # floor must fail closed as unresolvable — never escape the public API and
+    # never be treated as eligibility. Narrowly scoped to the floor computation.
+    try:
+        floor = _ff.availability_for(filed, policy=norm_policy)
+        floor_utc = _to_utc(floor)
+    except Exception:  # noqa: BLE001 - untrustworthy floor is refused, not fatal
+        floor_utc = None
     if floor_utc is None:
         checks["availability_floor"] = "unresolvable"
         return refuse(
@@ -1387,10 +1416,19 @@ def _decision_key(v: PitObservationVerdict) -> Tuple[str, str, date]:
     return (v.concept or "", v.unit or "", v.period_end or date.min)
 
 
-def _candidate_sort_key(v: PitObservationVerdict) -> Tuple[str, str, str, str]:
+def _candidate_sort_key(v: PitObservationVerdict) -> Tuple[str, str, str, str, str]:
+    """Total, input-order-independent ordering for candidate verdicts.
+
+    REM-M4-C: the four identity fields alone are not a total order — two
+    observations can share (concept, unit, period_end, accession) yet differ in
+    availability/filed/form/value. Appending the verdict fingerprint makes the
+    ordering total and stable regardless of input order, so candidate ordering
+    and any downstream fingerprint never depend on iteration order.
+    """
     return (v.concept or "", v.unit or "",
             v.period_end.isoformat() if _is_real_date(v.period_end) else "",
-            v.accession_number or "")
+            v.accession_number or "",
+            v.fingerprint())
 
 
 def _resolve_group(
@@ -1453,11 +1491,18 @@ def _resolve_group(
                 selected=None, candidates=ordered, cutoff_utc=cutoff_utc,
             )
 
-    # Collapse identical (accession, value) duplicates.
+    # REM-M4-C: identical observations (same accession, value AND all other
+    # material evidence) collapse. A same-accession set whose members differ in
+    # any material evidence (availability/filed/form/authorization/...) is
+    # ambiguous evidence for one accession and is refused deterministically,
+    # independent of input order. The signature is the full verdict fingerprint,
+    # so it captures every eligibility-relevant field — no material difference is
+    # silently collapsed, and the choice of representative can never be
+    # order-dependent.
     deduped: List[PitObservationVerdict] = []
     seen: set = set()
     for v in eligible:
-        sig = (v.accession_number or "", v.value)
+        sig = v.fingerprint()
         if sig in seen:
             continue
         seen.add(sig)
@@ -1537,7 +1582,27 @@ def resolve_cutoff_snapshot(
                                  "snapshot requires at least one observation")
 
     verdicts: List[PitObservationVerdict] = []
-    for obs in observations:
+    iteration_failed = False
+    # REM-M4-E (F2): a hostile/malformed sequence can raise mid-iteration. Any
+    # ordinary exception must fail closed — never escape the public API and never
+    # let a partial pass masquerade as a complete snapshot. We retain the verdicts
+    # already observed (audit evidence) but force the aggregate status to REFUSED
+    # via an explicit OBSERVATION_INVALID code. BaseException (KeyboardInterrupt,
+    # SystemExit) is deliberately NOT caught.
+    iterator = None
+    try:
+        iterator = iter(observations)
+    except Exception:  # noqa: BLE001 - a hostile __iter__ must not crash us
+        return _refused_snapshot(cutoff_utc, [PitCutoffReasonCode.OBSERVATION_INVALID],
+                                 "observations iteration could not be started")
+    while True:
+        try:
+            obs = next(iterator)
+        except StopIteration:
+            break
+        except Exception:  # noqa: BLE001 - incomplete iteration must fail closed
+            iteration_failed = True
+            break
         accn = None
         if _is_genuine_observation(obs):
             accn = obs.provenance.accession_number
@@ -1590,6 +1655,9 @@ def resolve_cutoff_snapshot(
     if cutoff_utc is None:
         status = CutoffStatus.REFUSED
         aggregate_codes.append(PitCutoffReasonCode.CUTOFF_INVALID)
+    elif iteration_failed:
+        status = CutoffStatus.REFUSED
+        aggregate_codes.append(PitCutoffReasonCode.OBSERVATION_INVALID)
     elif any(d.status is CutoffStatus.REFUSED for d in decisions):
         status = CutoffStatus.REFUSED
     elif any(d.status is CutoffStatus.ELIGIBLE for d in decisions):
