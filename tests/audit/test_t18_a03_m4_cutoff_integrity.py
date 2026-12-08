@@ -1878,3 +1878,151 @@ def test_q_fingerprint_payload_drop_m2_m3_evidence_must_fail():
         assert v.fingerprint() == m2_changed.fingerprint()
         assert v.fingerprint() == auth_changed.fingerprint()
         assert v.fingerprint() == ident_changed.fingerprint()
+
+
+# ===========================================================================
+# R. T18-A03-M4-FIX4-FIX2-FIX1-FIX1 — invalid-cutoff rejection-code completeness
+#    The invalid-cutoff path must emit the SAME M2/M3 rejection codes the
+#    valid-cutoff path would, so identical inputs never yield inconsistent codes.
+# ===========================================================================
+def _codes(snap):
+    return set(snap.decisions[0].codes())
+
+
+def test_r_a_m2_ineligible_invalid_cutoff_keeps_refused_and_codes():
+    m2 = _M2Result(eligible=False, issues=(_M2Issue(code=_M2Reason.CIK_MISSING, detail="x"),))
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None, m2_eligibility={ACCN: m2})
+    d = _one_verdict(snap).as_dict()
+    assert "M2_REFUSED" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["m2_eligible"] is False
+    assert d["m2_codes"] == ["CIK_MISSING"]
+    assert dict(d["checks"])["m2_eligibility"] == "refused"
+    # identical code to the valid-cutoff path for the same M2 input
+    valid = resolve_cutoff_eligibility(obs(FLOOR), datetime(2025, 1, 1, tzinfo=timezone.utc),
+                                       m2_eligibility=m2)
+    assert "M2_REFUSED" in valid.codes()
+
+
+def test_r_b_m2_eligible_invalid_cutoff_no_refusal_codes():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None, m2_eligibility={ACCN: _m2_eligible()})
+    d = _one_verdict(snap).as_dict()
+    assert d["m2_eligible"] is True
+    assert "M2_REFUSED" not in d["reason_codes"]
+    assert "M2_INVALID" not in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+
+
+def test_r_c_m3_ambiguous_invalid_cutoff_not_accepted_code():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("ambiguous")})
+    d = _one_verdict(snap).as_dict()
+    assert "CONCEPT_MAPPING_NOT_ACCEPTED" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["mapping_authorized"] is None
+    assert d["mapping_identity"]["identity_bound"] is None
+    assert d["concept_mapping_status"] == "ambiguous"
+
+
+def test_r_d_m3_refused_invalid_cutoff_not_accepted_code():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("refused")})
+    d = _one_verdict(snap).as_dict()
+    assert "CONCEPT_MAPPING_NOT_ACCEPTED" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["mapping_authorized"] is None
+    assert d["concept_mapping_status"] == "refused"
+    valid = resolve_cutoff_eligibility(obs(FLOOR), datetime(2025, 1, 1, tzinfo=timezone.utc),
+                                       mapping_decision=real_decision("refused"))
+    assert "CONCEPT_MAPPING_NOT_ACCEPTED" in valid.codes()
+
+
+def test_r_e_m3_malformed_invalid_cutoff_invalid_code():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: object()})
+    d = _one_verdict(snap).as_dict()
+    assert "CONCEPT_MAPPING_INVALID" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    # unverified semantics: no fabricated authorization / binding
+    assert d["mapping_authorized"] is None
+    assert d["mapping_identity"]["identity_bound"] is None
+
+
+def test_r_f_require_mapping_missing_invalid_cutoff_missing_code():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None, require_concept_mapping=True)
+    d = _one_verdict(snap).as_dict()
+    assert "CONCEPT_MAPPING_MISSING" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["mapping_authorized"] is None
+    assert d["mapping_identity"]["identity_bound"] is None
+    assert dict(d["checks"])["concept_mapping"] == "missing"
+    valid = resolve_cutoff_eligibility(obs(FLOOR), datetime(2025, 1, 1, tzinfo=timezone.utc),
+                                       require_concept_mapping=True)
+    assert "CONCEPT_MAPPING_MISSING" in valid.codes()
+
+
+def test_r_g_no_mapping_not_required_invalid_cutoff_no_m3_code():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None)
+    d = _one_verdict(snap).as_dict()
+    assert d["reason_codes"] == ["CUTOFF_INVALID"]
+    assert "CONCEPT_MAPPING_MISSING" not in d["reason_codes"]
+    assert d["mapping_authorized"] is None
+    assert d["concept_mapping_status"] is None
+
+
+def test_r_h_valid_cutoff_regression_controls_unchanged():
+    # The invalid-cutoff fix must not alter any valid-cutoff verdict/reason code.
+    utc = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    m2_bad = _M2Result(eligible=False, issues=(_M2Issue(code=_M2Reason.CIK_MISSING, detail="x"),))
+    assert resolve_cutoff_eligibility(obs(FLOOR), utc, m2_eligibility=m2_bad).codes() == ("M2_REFUSED",)
+    assert resolve_cutoff_eligibility(obs(FLOOR), utc,
+                                      mapping_decision=real_decision("ambiguous")).codes() == (
+        "CONCEPT_MAPPING_NOT_ACCEPTED",)
+    assert resolve_cutoff_eligibility(obs(FLOOR), utc,
+                                      require_concept_mapping=True).codes() == ("CONCEPT_MAPPING_MISSING",)
+    assert resolve_cutoff_eligibility(obs(FLOOR), utc,
+                                      mapping_decision=real_decision("exact")).status is CutoffStatus.ELIGIBLE
+
+
+# --- Fingerprint: the new rejection codes are load-bearing -----------------
+def test_r_fingerprint_changes_with_m2_refused_code():
+    inelig = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                     m2_eligibility={ACCN: _m2_ineligible()})
+    elig = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _m2_eligible()})
+    assert inelig.fingerprint() != elig.fingerprint()
+
+
+def test_r_fingerprint_changes_with_not_accepted_vs_missing():
+    not_accepted = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                           mapping_decisions={ACCN: real_decision("ambiguous")})
+    missing = resolve_cutoff_snapshot([obs(FLOOR)], None, require_concept_mapping=True)
+    assert not_accepted.fingerprint() != missing.fingerprint()
+
+
+def test_r_fingerprint_stable_for_identical_inputs():
+    a = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                mapping_decisions={ACCN: real_decision("ambiguous")})
+    b = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                mapping_decisions={ACCN: real_decision("ambiguous")})
+    assert a.fingerprint() == b.fingerprint()
+
+
+def test_r_fingerprint_reason_codes_drop_mutation_killed():
+    # Isolated twin: same verdict, only the reason-code set differs, so the
+    # reason codes are the sole driver. Dropping them from the payload must
+    # collapse the fingerprints (otherwise the codes are not fingerprinted).
+    v = _one_verdict(resolve_cutoff_snapshot(
+        [obs(FLOOR)], None, require_concept_mapping=True))
+    with_m2 = dataclasses.replace(v, reason_codes=tuple(sorted(
+        set(v.reason_codes) | {m4.PitCutoffReasonCode.M2_REFUSED}, key=lambda c: c.value)))
+    assert v.fingerprint() != with_m2.fingerprint()
+    real_payload = m4.PitObservationVerdict._payload
+
+    def stripped(self):
+        p = dict(real_payload(self))
+        p.pop("reason_codes", None)
+        return p
+
+    with patch.object(m4.PitObservationVerdict, "_payload", stripped):
+        assert v.fingerprint() == with_m2.fingerprint()
