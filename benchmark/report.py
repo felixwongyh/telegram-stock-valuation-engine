@@ -108,6 +108,12 @@ class TickerReport:
     nwc_estimator_method: Optional[str] = None
     nwc_confidence: Optional[str] = None
     growth_band: Optional[str] = None
+    #: T18-A07: the price-basis qualification of the ticker's quote
+    #: (qualified / unverifiable / blocked / not_applicable) and the genuine
+    #: quote instant, so a §14 row states whether its price basis was verified
+    #: instead of implying a verified price that was never checked.
+    price_qualification: Optional[str] = None
+    price_timestamp: Optional[str] = None
     #: True when the reported WACC is a guard-rail clamp, not a model output.
     #: A clamp means the cost of capital was forced into [min_wacc, max_wacc];
     #: the valuation is then driven by the band edge, which the reader must know.
@@ -214,6 +220,19 @@ def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
             "statements are not in the same unit, so no per-share valuation is valid"
         )
 
+    # T18-A07: a reverse DCF solves for the growth that justifies the price, so a
+    # provably future/stale quote (price_qualification == "blocked") makes the
+    # implied growth — and any SOLVED built on it — invalid. The solver already
+    # demotes this, but the report is the last line of defence: never report
+    # SOLVED for a price basis we refused to trust, whatever the upstream status
+    # says. (UNVERIFIABLE is not a proven violation, so it is carried on the row
+    # for transparency but does not by itself demote a solve.)
+    if facts.get("price_qualification") == "blocked":
+        return DATA_ERROR, (
+            "price basis is a definite violation (future/stale quote); "
+            "a reverse-DCF solve against it is not a valid valuation"
+        )
+
     if mapped == SOLVED:
         if meta.get("multiple_roots"):
             return MULTIPLE_ROOTS, "multiple roots detected in range"
@@ -308,6 +327,8 @@ def build_entry(ticker: str, facts: dict[str, Any]) -> TickerReport:
         nwc_estimator_method=nwc.get("method") or facts.get("nwc_estimator_method"),
         nwc_confidence=nwc.get("confidence") or facts.get("nwc_confidence"),
         growth_band=facts.get("rd_growth_band_verdict"),
+        price_qualification=facts.get("price_qualification"),
+        price_timestamp=facts.get("price_timestamp"),
     )
 
 

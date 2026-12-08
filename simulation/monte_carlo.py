@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -85,6 +86,14 @@ class MonteCarloResult:
     prob_above_price: Optional[float] = None      # P(intrinsic > current price)
     prob_overvalued_30: Optional[float] = None    # P(intrinsic < 0.70 × price)
     prob_equity_zero: Optional[float] = None      # P(intrinsic <= 0)
+    # ---- T18-A07: price-basis qualification of ``current_price`` -----------
+    # Every probability above is measured against ``current_price``. When that
+    # price's basis is not QUALIFIED, the probability must not be presented as
+    # verified. ``qualification`` carries the four-state output contract
+    # (qualified / unverifiable / blocked / not_applicable) so the report can
+    # annotate or withhold; ``price_timestamp`` records the quote instant used.
+    qualification: Optional[str] = None
+    price_timestamp: Optional[str] = None
 
     # ---- Reproducibility / audit metadata (Phase 2) -----------------------
     mode: str = MODE_BASE_CASE
@@ -318,6 +327,30 @@ class MonteCarloSimulator:
             is_bank=is_bank,
         )
 
+    def _price_basis(self, data: FinancialData):
+        """Return ``(OutputQualification, price_timestamp_iso)`` for ``data``.
+
+        The Monte Carlo's probability statements are measured against
+        ``current_price``; this resolves that price's temporal qualification once
+        (reusing the single gate) so the caller can annotate or withhold the
+        probability without re-deriving any rule. A failure to qualify is treated
+        as ``None`` (no claim), never as "verified".
+        """
+        from analysis.price_basis_qualification import output_qualification_now
+
+        try:
+            q = output_qualification_now(data)
+        except Exception:
+            q = None
+        ts = getattr(getattr(data, "market", None), "price_timestamp", None)
+        if isinstance(ts, datetime):
+            ts_iso = ts.isoformat()
+        elif isinstance(ts, str):
+            ts_iso = ts
+        else:
+            ts_iso = None
+        return q, ts_iso
+
     def run(
         self,
         data: FinancialData,
@@ -330,6 +363,20 @@ class MonteCarloSimulator:
         refusal = self._eligibility_refusal(data, profile, "DCF", is_bank=False)
         if refusal is not None:
             return refusal
+        # T18-A07: a definite price-basis violation (future/stale quote) makes
+        # every price-relative probability meaningless, so refuse the whole
+        # simulation — the same fail-closed shape as the share-basis refusal.
+        _pq, _price_ts = self._price_basis(data)
+        from analysis.price_basis_qualification import OutputQualification
+        if _pq is OutputQualification.BLOCKED:
+            return MonteCarloResult(
+                n_simulations=0, values=[], percentiles={},
+                mean_value=0.0, median_value=0.0, std_dev=0.0,
+                current_price=data.market.current_price,
+                qualification=_pq.value if _pq is not None else None,
+                price_timestamp=_price_ts,
+                notes=["价格基准异常（未来/过期报价）：价格相关概率已撤下，蒙特卡洛未运行"],
+            )
         ttm = data.ttm
         if ttm is None or ttm.revenue is None or ttm.shares_outstanding is None or ttm.shares_outstanding <= 0:
             return MonteCarloResult(
@@ -591,10 +638,15 @@ class MonteCarloSimulator:
             else:
                 notes.append(f"对账：零扰动锚点 ${anchor_value:.2f}（未提供 DCF 基准）")
         if prob_above_price is not None:
+            _pmk = ""
+            if _pq is OutputQualification.UNVERIFIABLE:
+                _pmk = "  ⚠️（价格基准未核实，概率仅供参考）"
+            elif _pq is None:
+                _pmk = "  ⚠️（价格基准无法确认，概率仅供参考）"
             notes.append(
-                f"P(内在价值 > 当前价 ${price:.2f}) = {prob_above_price:.1%}"
+                f"P(内在价值 > 当前价 ${price:.2f}) = {prob_above_price:.1%}{_pmk}"
             )
-            notes.append(f"P(高估 > 30%) = {prob_overvalued_30:.1%}")
+            notes.append(f"P(高估 > 30%) = {prob_overvalued_30:.1%}{_pmk}")
             if prob_equity_zero and prob_equity_zero > 0:
                 notes.append(
                     f"模拟下的 Equity Value Wipeout Probability = {prob_equity_zero:.1%}"
@@ -614,6 +666,8 @@ class MonteCarloSimulator:
             prob_above_price=prob_above_price,
             prob_overvalued_30=prob_overvalued_30,
             prob_equity_zero=prob_equity_zero,
+            qualification=_pq.value if _pq is not None else None,
+            price_timestamp=_price_ts,
             mode=run_mode,
             random_seed=self.cfg.random_seed,
             n_requested=n,
@@ -764,6 +818,20 @@ class MonteCarloSimulator:
         refusal = self._eligibility_refusal(data, profile, "Bank RIM", is_bank=True)
         if refusal is not None:
             return refusal
+        # T18-A07: same price-basis fail-closed rule as the DCF MC — a definite
+        # future/stale quote invalidates every price-relative bank probability.
+        _pq, _price_ts = self._price_basis(data)
+        from analysis.price_basis_qualification import OutputQualification
+        if _pq is OutputQualification.BLOCKED:
+            return MonteCarloResult(
+                n_simulations=0, values=[], percentiles={},
+                mean_value=0.0, median_value=0.0, std_dev=0.0,
+                current_price=data.market.current_price,
+                qualification=_pq.value if _pq is not None else None,
+                price_timestamp=_price_ts,
+                is_bank=True,
+                notes=["价格基准异常（未来/过期报价）：价格相关概率已撤下，蒙特卡洛未运行"],
+            )
 
         ttm = data.ttm
         price = data.market.current_price
@@ -994,11 +1062,16 @@ class MonteCarloSimulator:
         if ke_note:
             notes.append(ke_note)
         if prob_above_price is not None:
+            _pmk = ""
+            if _pq is OutputQualification.UNVERIFIABLE:
+                _pmk = "  ⚠️（价格基准未核实，概率仅供参考）"
+            elif _pq is None:
+                _pmk = "  ⚠️（价格基准无法确认，概率仅供参考）"
             notes.append(
-                f"P(内在价值 > 市场价 ${price:.2f}) = {prob_above_price:.1%}"
+                f"P(内在价值 > 市场价 ${price:.2f}) = {prob_above_price:.1%}{_pmk}"
             )
-            notes.append(f"P(高估 > 20%) = {prob_overvalued_20:.1%}")
-            notes.append(f"P(低估 > 20%) = {prob_undervalued_20:.1%}")
+            notes.append(f"P(高估 > 20%) = {prob_overvalued_20:.1%}{_pmk}")
+            notes.append(f"P(低估 > 20%) = {prob_undervalued_20:.1%}{_pmk}")
             notes.append(f"P(内在价值 < 每股账面价值) = {prob_below_book:.1%}")
             notes.append(f"P(ROE < Ke) = {prob_roe_below_ke:.1%}")
 
@@ -1020,6 +1093,8 @@ class MonteCarloSimulator:
             },
             current_price=price,
             prob_above_price=prob_above_price,
+            qualification=_pq.value if _pq is not None else None,
+            price_timestamp=_price_ts,
             is_bank=True,
             book_value_per_share=b0,
             prob_overvalued_20=prob_overvalued_20,

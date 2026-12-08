@@ -326,6 +326,36 @@ def output_qualification(
     return OutputQualification.UNVERIFIABLE
 
 
+def output_qualification_now(data: Any) -> "OutputQualification":
+    """Four-state qualification with the cutoff defaulted to the real clock.
+
+    A live output surface has no caller-supplied valuation cutoff. Calling
+    :func:`output_qualification` with ``valuation_cutoff=None`` skips every
+    temporal check (there is no "now" to compare against), so a future/stale
+    quote would silently pass as QUALIFIED. This helper pins the cutoff to the
+    real clock — the same default ``models.base.price_basis_gate`` uses — so the
+    gate actually bites. Never fabricates evidence; never upgrades a status.
+    """
+    from datetime import datetime, timezone
+
+    return output_qualification(data, valuation_cutoff=datetime.now(timezone.utc))
+
+
+def qualification_marker(q: OutputQualification) -> str:
+    """Short marker appended to a *price-relative comparison* label.
+
+    Presentation only — carries no decision logic and never changes the four
+    states. A QUALIFIED basis adds nothing; an UNVERIFIABLE one is flagged so a
+    reader cannot read the comparison as verified; BLOCKED is handled by the
+    caller *withholding* the comparison (a marker on a number we refused to
+    compare would be misleading), so it adds nothing here. NOT_APPLICABLE (no
+    price at all) also adds nothing — there is no comparison to qualify.
+    """
+    if q is OutputQualification.UNVERIFIABLE:
+        return " ⚠️（价格基准未核实）"
+    return ""
+
+
 __all__ = [
     "PriceBasisStatus",
     "PriceBasisReason",
@@ -333,6 +363,8 @@ __all__ = [
     "OutputQualification",
     "assess_price_basis",
     "output_qualification",
+    "output_qualification_now",
+    "qualification_marker",
     "DEFAULT_STALE_WINDOW",
     "DEFAULT_FUTURE_TOLERANCE",
 ]

@@ -25,6 +25,14 @@ class TickerFacts:
 
     # ---- raw inputs ----
     price: Optional[float] = None
+    #: Genuine quote instant behind ``price`` (``market.price_timestamp``), ISO-8601
+    #: or None. ``fetched_at`` elsewhere is fetch time, not the quote time; this is
+    #: the only field that records WHEN the price was taken (T18-A07).
+    price_timestamp: Optional[str] = None
+    #: Price-basis qualification of ``price`` for this fact: one of
+    #: qualified / unverifiable / blocked / not_applicable. A benchmark row must
+    #: never imply a verified price without this (T18-A07).
+    price_qualification: Optional[str] = None
     market_cap: Optional[float] = None
     total_debt: Optional[float] = None
     cash: Optional[float] = None
@@ -215,6 +223,22 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     mkt = _g(data, "market")
 
     facts.price = _num(_g(mkt, "current_price"))
+    # T18-A07: capture the genuine quote instant and the price-basis
+    # qualification of this fact, so a benchmark row can state whether its price
+    # is verified instead of implying it always is. ``fetched_at`` is fetch time,
+    # never the quote time.
+    _pts = _g(mkt, "price_timestamp")
+    if hasattr(_pts, "isoformat"):
+        facts.price_timestamp = _pts.isoformat()
+    elif isinstance(_pts, str):
+        facts.price_timestamp = _pts
+    try:
+        from analysis.price_basis_qualification import output_qualification_now
+
+        _q = output_qualification_now(data)
+        facts.price_qualification = getattr(_q, "value", None)
+    except Exception:  # noqa: BLE001 - a qualification failure must not abort collection
+        facts.price_qualification = None
     facts.market_cap = _num(_g(mkt, "market_cap"))
     facts.total_debt = _num(_g(mkt, "total_debt"))
     facts.cash = _num(_g(mkt, "cash"))

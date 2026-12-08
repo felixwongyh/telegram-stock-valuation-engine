@@ -139,6 +139,22 @@ class ExpectationAnalyzer:
                     "股数口径不可用：每股估值与隐含解已撤下（share-basis gate）"
                 ],
             )
+        # T18-A07: mirror the share-basis refusal for the price basis. The
+        # reverse DCF inverts price × shares into an implied growth/margin/WACC;
+        # a future/stale quote corrupts that target exactly as a wrong share
+        # count does. ``run`` already demotes such a result to
+        # PRICE_BASIS_UNVERIFIED, so consult the verdict and withhold the implied
+        # numbers rather than publish expectations derived from a bad price.
+        if getattr(result, "is_price_basis_blocked", False) or (
+            result.price_basis or {}
+        ).get("blocks_per_share"):
+            return ImpliedExpectations(
+                current_price=data.market.current_price,
+                reverse_dcf_status=result.status.value,
+                notes=list(result.notes) + [
+                    "价格基准不可用：每股估值与隐含解已撤下（price-basis gate）"
+                ],
+            )
         ie = result.breakdown.get("implied_expectations") or {}
 
         def _val(key: str) -> Optional[float]:

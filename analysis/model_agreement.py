@@ -632,9 +632,18 @@ class ModelAgreementAnalyzer:
         is dimension 1 and is handled by the P0-3 reconciliation above.)
         """
         mkt = getattr(data, "market", None) if data is not None else None
+        # T18-A07: the comparability reference date must be the genuine quote
+        # instant when known, never the fetch time. ``market.as_of`` is
+        # ``utcnow()`` at fetch, so using it as the valuation date let a stale
+        # quote masquerade as "today" and slip past the date-gap check.
+        _quote_ts = getattr(mkt, "price_timestamp", None) if mkt is not None else None
+        _fetch_ts = getattr(mkt, "as_of", None) if mkt is not None else None
         ref: Dict[str, Any] = {
             "currency": (getattr(mkt, "currency", None) or None) if mkt is not None else None,
-            "valuation_date": _as_iso_date(getattr(mkt, "as_of", None)) if mkt is not None else None,
+            "valuation_date": (
+                _as_iso_date(_quote_ts if _quote_ts is not None else _fetch_ts)
+                if mkt is not None else None
+            ),
             "financial_period": _COMPARABLE_FINANCIAL_PERIOD,
             "value_basis": _COMPARABLE_VALUE_BASIS,
         }
@@ -1244,8 +1253,22 @@ class ModelAgreementAnalyzer:
             )
 
         if current_price and ma.median_value is not None and ma.median_value > 0:
-            pct = (current_price - ma.median_value) / ma.median_value
-            ma.notes.append(f"当前价格 ${current_price:.2f} vs 中位估值 ${ma.median_value:.2f} ({pct:+.1%})")
+            # T18-A07: this is a price-relative statement. Flag it when the
+            # price basis cannot be verified, and omit it entirely when the price
+            # basis is a definite violation (the price must not be compared).
+            from analysis.price_basis_qualification import (
+                OutputQualification, output_qualification_now, qualification_marker,
+            )
+            try:
+                _pq = output_qualification_now(data) if data is not None else None
+            except Exception:
+                _pq = None
+            if _pq is not OutputQualification.BLOCKED:
+                pct = (current_price - ma.median_value) / ma.median_value
+                _mk = qualification_marker(_pq) if _pq is not None else ""
+                ma.notes.append(
+                    f"当前价格 ${current_price:.2f} vs 中位估值 ${ma.median_value:.2f} ({pct:+.1%}){_mk}"
+                )
 
         # ---- Phase 1.2: forced DCF-vs-multiple divergence diagnostic --------
         # Built whenever we have the underlying data, so a material disagreement

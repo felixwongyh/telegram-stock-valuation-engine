@@ -297,6 +297,73 @@ def build_valuation_verdict(
     """Build ValuationVerdictCard from multiple upstream analysis outputs."""
     v = ValuationVerdictCard()
     price = getattr(getattr(data, "market", None), "current_price", None)
+    # ---- T18-A07: price-basis qualification of the comparison anchor --------
+    # Every "当前价 vs …" statement on this card is measured against
+    # data.market.current_price. Resolve its temporal qualification once and
+    # apply it to the card before it is returned, so an unqualified price can
+    # never drive a verified-looking 高估/低估 headline (the first thing a user
+    # reads). Never upgrades a verdict; only annotates or withholds a comparison.
+    from analysis.price_basis_qualification import (
+        OutputQualification, output_qualification_now, qualification_marker,
+    )
+    try:
+        _pq = output_qualification_now(data)
+    except Exception:
+        _pq = None
+
+    def _apply_price_qualification() -> None:
+        if _pq is None or _pq is OutputQualification.NOT_APPLICABLE:
+            return
+        if _pq is OutputQualification.QUALIFIED:
+            return
+        marker = qualification_marker(_pq)
+        if _pq is OutputQualification.BLOCKED:
+            # A comparison against a price we already refused to trust must not
+            # be printed as a verdict. Withhold the price-relative statements;
+            # keep the model-derived ranges (they are model output, not the price).
+            v.median_vs_price_label = "价格基准异常"
+            v.median_vs_price_detail = (
+                "当前价基准不可信（未来/过期报价），未与中位估值对比"
+            )
+            # Rebuild the scenario line as a span-only statement (no 当前价 …).
+            _bear = scenarios.get("Bear") if scenarios else None
+            _base = scenarios.get("Base") if scenarios else None
+            _bull = scenarios.get("Bull") if scenarios else None
+            _bv = getattr(_bear, "value_per_share", None) if _bear else None
+            _sv = getattr(_base, "value_per_share", None) if _base else None
+            _uv = getattr(_bull, "value_per_share", None) if _bull else None
+            if _bv is not None and _sv is not None and _uv is not None:
+                v.scenario_summary = (
+                    f"三档跨度 {_bv:.2f} → {_sv:.2f} → {_uv:.2f}"
+                    "（当前价基准异常，未与市价对比）"
+                )
+            if v.fair_value_estimate_label:
+                v.fair_value_estimate_label = "当前价基准异常，未与市价对比"
+            # A headline of 高估/低估 is a price comparison; cap it.
+            if v.headline_label not in ("数据不足", ""):
+                v.headline_label = "价格基准异常"
+                v.headline_emoji = "🟠"
+            if v.headline_summary:
+                v.headline_summary = (
+                    "⚠️ 当前价基准不可信（未来/过期报价），未与市价对比；"
+                    "以下仅为模型自身估值｜" + v.headline_summary
+                )
+            else:
+                v.headline_summary = "⚠️ 当前价基准不可信（未来/过期报价），未与市价对比。"
+            return
+        # UNVERIFIABLE: keep the numbers (model output) but flag every
+        # price-relative comparison so none reads as verified.
+        if v.median_vs_price_detail:
+            v.median_vs_price_detail += marker
+        if v.scenario_summary:
+            v.scenario_summary += marker
+        if v.fair_value_estimate_label:
+            v.fair_value_estimate_label += marker
+        if v.headline_summary:
+            v.headline_summary = (
+                "⚠️ 价格基准未核实（估值结论仅供参考）｜" + v.headline_summary
+            )
+
     median = getattr(agreement, "median_value", None)
     n_applicable = getattr(agreement, "n_applicable", 0)
     n_solved = getattr(agreement, "n_solved", 0)
@@ -440,6 +507,7 @@ def build_valuation_verdict(
         v.headline_label = "数据不足"
         v.headline_emoji = "⚪"
         v.headline_summary = "可用估值模型 < 2 个，不给出明确高估/低估结论（以上中位对比仅作参考）"
+        _apply_price_qualification()
         _attach_math_audit(v, price, effective_median, scenarios, agreement)
         return v
 
@@ -616,6 +684,7 @@ def build_valuation_verdict(
     # If we're clearly under-covered (2/4 models), append a caution even when not weak agreement
     if n_solved < n_applicable - 1 and not caveats:
         v.headline_summary += f"｜⚠️ {n_applicable - n_solved} 个模型失败未参与（需注意数据质量）"
+    _apply_price_qualification()
     _attach_math_audit(v, price, effective_median, scenarios, agreement)
     return v
 
