@@ -1592,18 +1592,20 @@ def test_p_invalid_cutoff_preserves_all_identifiable_verdicts():
 
 def test_p_invalid_cutoff_preserves_authorization_evidence():
     # A genuine mapping is supplied; even though the cutoff is invalid, the
-    # per-observation verdict must retain the authorization outcome + identity.
+    # per-observation verdict must retain the *real* authorization outcome and
+    # the captured source identity (not merely the field names).
     snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
                                    mapping_decisions={ACCN: real_decision("exact")})
     assert snap.status is CutoffStatus.REFUSED
     verdict = snap.decisions[0].candidates[0]
     assert verdict.status is CutoffStatus.REFUSED
     assert "CUTOFF_INVALID" in verdict.codes()
-    # The mapping evidence is preserved (authorized=False here because cutoff is
-    # checked first, but the identity is captured and never fabricated).
     d = verdict.as_dict()
-    assert "mapping_identity" in d
-    assert "mapping_authorized" in d
+    # Real values, not just keys: a genuine EXACT decision re-authorizes and binds.
+    assert d["mapping_identity"]["source_qname"] == "us-gaap:Revenues"
+    assert d["mapping_identity"]["source_taxonomy"] == "us-gaap"
+    assert d["mapping_authorized"] is True
+    assert d["mapping_identity"]["identity_bound"] is True
 
 
 def test_p_invalid_cutoff_no_duplicate_or_overwritten_verdicts():
@@ -1628,3 +1630,251 @@ def test_p_valid_cutoff_single_observation_still_eligible():
     assert snap.codes() == ()
     assert len(snap.decisions) == 1
     assert snap.decisions[0].status is CutoffStatus.ELIGIBLE
+
+
+# ===========================================================================
+# Q. T18-A03-M4-FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation
+#    An invalid cutoff forbids any temporal conclusion but must not discard
+#    M2/M3 evidence that is independently verifiable. True/False/None keep
+#    distinct meanings (executed-and-succeeded / executed-and-failed / not run).
+# ===========================================================================
+from data.filing_facts import (  # noqa: E402
+    EligibilityResult as _M2Result,
+    FilingFactIssue as _M2Issue,
+    FilingFactReasonCode as _M2Reason,
+)
+from data.sec_concept_resolver import (  # noqa: E402
+    ConceptIdentity as _Q3Ident,
+    MappingDecision as _Q3Decision,
+    MappingStatus as _Q3Status,
+)
+
+
+def _m2_eligible():
+    return _M2Result(eligible=True, issues=())
+
+
+def _m2_ineligible(code=_M2Reason.CIK_MISSING):
+    return _M2Result(eligible=False, issues=(_M2Issue(code=code, detail="x"),))
+
+
+def _handbuilt_exact():
+    """A status-only EXACT decision with no replayable evidence (must fail auth)."""
+    ident = _Q3Ident(qname="us-gaap:Revenues", namespace=USGAAP_NS, taxonomy="us-gaap",
+                     taxonomy_version="2023", source_evidence_id="sec:cf:0000320193",
+                     source_sha256=SHA)
+    return _Q3Decision(source=ident, status=_Q3Status.EXACT, target_qname="us-gaap:Revenues")
+
+
+def _one_verdict(snap):
+    assert len(snap.decisions) == 1
+    assert len(snap.decisions[0].candidates) == 1
+    return snap.decisions[0].candidates[0]
+
+
+def test_q_a_valid_mapping_invalid_cutoff_preserves_identity_and_auth():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    assert snap.status is CutoffStatus.REFUSED
+    d = _one_verdict(snap).as_dict()
+    # aggregate + cutoff preserved
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    # real M3 source identity values (not just keys)
+    assert d["mapping_identity"]["source_qname"] == "us-gaap:Revenues"
+    assert d["mapping_identity"]["source_taxonomy"] == "us-gaap"
+    assert d["mapping_identity"]["source_namespace"] == USGAAP_NS
+    assert d["concept_mapping_status"] == "exact"
+    # accurate binding + authorization outcomes
+    assert d["mapping_identity"]["identity_bound"] is True
+    assert d["mapping_authorized"] is True
+    # invalid cutoff never becomes ELIGIBLE
+    assert d["status"] == "refused"
+
+
+def test_q_b_incomplete_mapping_replay_runs_and_fails_false_not_none():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: _handbuilt_exact()})
+    assert snap.status is CutoffStatus.REFUSED
+    d = _one_verdict(snap).as_dict()
+    # authorization actually executed and failed -> False (never True/None)
+    assert d["mapping_authorized"] is False
+    assert d["mapping_authorization_detail"] != ""
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    # binding was not claimed after an authorization failure
+    assert d["mapping_identity"]["identity_bound"] is None
+
+
+def test_q_b2_authorized_but_unbound_mapping_is_false_bound():
+    # Genuine EXACT decision, but the observation concept differs -> bind fails.
+    snap = resolve_cutoff_snapshot([obs(FLOOR, concept="Assets")], None,
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    d = _one_verdict(snap).as_dict()
+    assert d["mapping_authorized"] is True          # replay succeeded
+    assert d["mapping_identity"]["identity_bound"] is False  # bind executed & failed
+    assert "CONCEPT_MAPPING_IDENTITY_MISMATCH" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+
+
+def test_q_c_valid_m2_eligible_preserved_values_not_names():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _m2_eligible()})
+    assert snap.status is CutoffStatus.REFUSED
+    d = _one_verdict(snap).as_dict()
+    assert d["m2_eligible"] is True
+    assert d["m2_codes"] == []
+    assert dict(d["checks"])["m2_eligibility"] == "ok"
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["status"] == "refused"
+
+
+def test_q_c2_valid_m2_ineligible_preserved_values():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _m2_ineligible()})
+    d = _one_verdict(snap).as_dict()
+    assert d["m2_eligible"] is False
+    assert d["m2_codes"] == ["CIK_MISSING"]
+    assert dict(d["checks"])["m2_eligibility"] == "refused"
+
+
+def test_q_d_invalid_m2_not_hidden_by_invalid_cutoff():
+    class _BadM2:
+        eligible = "true"  # not an actual bool
+        def codes(self):
+            return ()
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _BadM2()})
+    d = _one_verdict(snap).as_dict()
+    assert "M2_INVALID" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert d["m2_eligible"] is None
+    assert dict(d["checks"])["m2_eligibility"] == "invalid"
+
+
+def test_q_d2_contradictory_m2_not_hidden_by_invalid_cutoff():
+    # eligible=True but carries a refusal code -> contradiction -> M2_INVALID.
+    contradiction = _M2Result(eligible=True, issues=(_M2Issue(code=_M2Reason.CIK_MISSING, detail="x"),))
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: contradiction})
+    d = _one_verdict(snap).as_dict()
+    assert "M2_INVALID" in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+    assert dict(d["checks"])["m2_eligibility"] == "invalid"
+
+
+def test_q_e_no_m2_m3_supplied_does_not_fabricate_evidence():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None)
+    d = _one_verdict(snap).as_dict()
+    assert d["reason_codes"] == ["CUTOFF_INVALID"]
+    assert d["m2_eligible"] is None
+    assert d["m2_codes"] == []
+    assert d["mapping_authorized"] is None
+    assert d["mapping_identity"]["identity_bound"] is None
+    assert d["concept_mapping_status"] is None
+    assert "M2_INVALID" not in d["reason_codes"]
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" not in d["reason_codes"]
+
+
+def test_q_e2_genuine_non_accepted_mapping_authorization_not_run():
+    # A genuine but AMBIGUOUS decision: authorization cannot run (status not
+    # EXACT/ACCEPTED), so mapping_authorized must stay None — never True/False.
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("ambiguous")})
+    d = _one_verdict(snap).as_dict()
+    assert d["concept_mapping_status"] == "ambiguous"
+    assert d["mapping_authorized"] is None
+    assert d["mapping_identity"]["identity_bound"] is None
+    assert dict(d["checks"])["concept_mapping"] == "not_accepted"
+    assert "CONCEPT_MAPPING_UNAUTHORIZED" not in d["reason_codes"]
+    assert "CUTOFF_INVALID" in d["reason_codes"]
+
+
+def test_q_f_multi_observation_keeps_evidence_separate():
+    a = obs(FLOOR, accn=ACCN, concept="Revenues", value=100.0)
+    b = obs(FLOOR, accn=ACCN2, concept="Assets", value=2.0)
+    snap = resolve_cutoff_snapshot(
+        [a, b], None,
+        m2_eligibility={ACCN: _m2_eligible(), ACCN2: _m2_ineligible()},
+        mapping_decisions={ACCN: real_decision("exact")},  # only A gets a mapping
+    )
+    assert snap.status is CutoffStatus.REFUSED
+    by_accn = {v.accession_number: v for d in snap.decisions for v in d.candidates}
+    assert set(by_accn) == {ACCN, ACCN2}
+    a_d = by_accn[ACCN].as_dict()
+    b_d = by_accn[ACCN2].as_dict()
+    # A: eligible M2 + authorized mapping
+    assert a_d["m2_eligible"] is True
+    assert a_d["mapping_authorized"] is True
+    # B: ineligible M2 + no mapping -> not reused from A
+    assert b_d["m2_eligible"] is False
+    assert b_d["mapping_authorized"] is None
+    assert b_d["concept_mapping_status"] is None
+
+
+# --- Fingerprint coverage: the above evidence must be committed ------------
+def test_q_fingerprint_changes_with_mapping_authorization():
+    good = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    bad = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                  mapping_decisions={ACCN: _handbuilt_exact()})
+    assert good.fingerprint() != bad.fingerprint()
+
+
+def test_q_fingerprint_changes_with_mapping_identity():
+    good = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    # Same observation, but a genuine ACCEPTED decision for a different target
+    # changes the captured source/target identity evidence.
+    alt = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                  mapping_decisions={ACCN: real_decision("accepted")})
+    assert good.fingerprint() != alt.fingerprint()
+
+
+def test_q_fingerprint_changes_with_m2_evidence():
+    elig = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _m2_eligible()})
+    inelig = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                     m2_eligibility={ACCN: _m2_ineligible()})
+    assert elig.fingerprint() != inelig.fingerprint()
+
+
+def test_q_fingerprint_negative_control_irrelevant_field_stable():
+    # Two runs with identical inputs must fingerprint identically.
+    a = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                mapping_decisions={ACCN: real_decision("exact")})
+    b = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                mapping_decisions={ACCN: real_decision("exact")})
+    assert a.fingerprint() == b.fingerprint()
+
+
+def test_q_fingerprint_payload_drop_m2_m3_evidence_must_fail():
+    # Isolate a SINGLE evidence field at a time so the only difference is that
+    # field. Each isolated change must move the fingerprint on the real payload;
+    # if the production payload drops the field, the two collapse -> test fails.
+    base = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   m2_eligibility={ACCN: _m2_eligible()},
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    v = _one_verdict(base)
+    m2_changed = dataclasses.replace(v, m2_eligible=False)
+    auth_changed = dataclasses.replace(v, mapping_authorized=None)
+    ident_changed = dataclasses.replace(v, mapping_source_qname="us-gaap:Other")
+
+    # Real production payload commits to each field.
+    assert v.fingerprint() != m2_changed.fingerprint()
+    assert v.fingerprint() != auth_changed.fingerprint()
+    assert v.fingerprint() != ident_changed.fingerprint()
+
+    real_payload = m4.PitObservationVerdict._payload
+
+    def stripped(self):
+        p = dict(real_payload(self))
+        for k in ("m2_eligible", "m2_codes", "mapping_authorized",
+                  "mapping_authorization_detail", "mapping_identity"):
+            p.pop(k, None)
+        return p
+
+    # Negative control: with those fields gone the variants are indistinguishable.
+    with patch.object(m4.PitObservationVerdict, "_payload", stripped):
+        assert v.fingerprint() == m2_changed.fingerprint()
+        assert v.fingerprint() == auth_changed.fingerprint()
+        assert v.fingerprint() == ident_changed.fingerprint()
