@@ -421,3 +421,29 @@ VERIFIED until review passes.
 `data/pit_cutoff_resolver.py` `_refuse_invalid_cutoff`, group Q in
 `tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
 VERIFIED until review passes.
+
+---
+
+## Update — Session 29 (T18-A03-M4-FIX4-FIX2-FIX1-FIX1 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX4-FIX2-FIX1-FIX1 — invalid-cutoff rejection-code
+completeness. **FIX4-FIX2-FIX1-FIX1 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT
+REVIEW.** No M5.
+
+- `_refuse_invalid_cutoff()` now emits the same M2/M3 rejection codes as the
+  valid-cutoff path: `M2_REFUSED` (M2 ineligible), `CONCEPT_MAPPING_NOT_ACCEPTED`
+  (M3 AMBIGUOUS/REFUSED), and `CONCEPT_MAPPING_MISSING` (no mapping when
+  `require_concept_mapping`). New `require_concept_mapping` param wired from the
+  call site. True/False/None, identity binding, strict validation, and the
+  valid-cutoff path unchanged.
+- Group R (12 public-API incl. fingerprint change + negative control). Mutations
+  M1–M4 real source-level, all killed, module restored byte-identical
+  (`046784f8…`).
+- M4 **215 passed**; M2+M3 **508 passed**; full **3733 passed / 7 skipped / 1
+  pre-existing error**.
+
+**NEXT ACTION:** independent review of FIX4-FIX2-FIX1-FIX1
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX2-FIX1-FIX1,
+`data/pit_cutoff_resolver.py` `_refuse_invalid_cutoff`, group R in
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
+VERIFIED until review passes.

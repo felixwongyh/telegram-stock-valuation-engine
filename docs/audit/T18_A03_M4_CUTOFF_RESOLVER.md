@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2-FIX1)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2-FIX1-FIX1)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -810,6 +810,82 @@ module restored byte-identically (sha256
 FIX4-FIX2 changes only `data/pit_cutoff_resolver.py` + the M4 integrity test file +
 M4 docs. No M1/M2/M3 change, no production valuation/SOLVED/Telegram/backtest
 change, no M5, no PIT snapshot builder. `main` unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX4-FIX2-FIX1-FIX1 — invalid-cutoff rejection-code completeness
+
+**Source:** independent review of FIX4-FIX2-FIX1 found the invalid-cutoff helper
+preserved M2/M3 *evidence* but emitted an incomplete set of *rejection codes*:
+`M2_REFUSED`, `CONCEPT_MAPPING_NOT_ACCEPTED`, and `CONCEPT_MAPPING_MISSING` were
+missing. The same M2/M3 inputs therefore produced different reason codes at an
+invalid cutoff than at a valid cutoff.
+
+### Fix
+
+`_refuse_invalid_cutoff()` now emits the same M2/M3 rejection codes the valid-cutoff
+path would, and accepts `require_concept_mapping`:
+
+- **M2** eligible=True → keep `True`, no M2 code. eligible=False → keep `False` +
+  original `m2_codes` + **`M2_REFUSED`**. malformed/contradictory →
+  `m2_eligible=None` + `M2_INVALID`. not supplied → `None`, no fabricated code.
+- **M3** EXACT/ACCEPTED → replay+bind (True/False + detail, or True +
+  `identity_bound=False` + identity code). AMBIGUOUS/REFUSED →
+  `mapping_authorized=None` + **`CONCEPT_MAPPING_NOT_ACCEPTED`**. malformed →
+  unverified + `CONCEPT_MAPPING_INVALID`. no mapping + `require_concept_mapping` →
+  **`CONCEPT_MAPPING_MISSING`**. no mapping, not required → no M3 code.
+
+True/False/None semantics, identity binding, strict validation, and the
+valid-cutoff path are all unchanged. Invalid cutoff stays REFUSED (never
+ELIGIBLE/INELIGIBLE).
+
+### Code parity table (invalid cutoff)
+
+| Input | reason codes added (besides `CUTOFF_INVALID`) | `m2_eligible` | `mapping_authorized` |
+|---|---|---|---|
+| M2 eligible | — | `True` | — |
+| M2 ineligible | `M2_REFUSED` (+ codes kept) | `False` | — |
+| M2 malformed/contradictory | `M2_INVALID` | `None` | — |
+| M3 EXACT/ACCEPTED, replay fail | `CONCEPT_MAPPING_UNAUTHORIZED` | — | `False` |
+| M3 EXACT/ACCEPTED, bind fail | identity code | — | `True` |
+| M3 AMBIGUOUS/REFUSED | `CONCEPT_MAPPING_NOT_ACCEPTED` | — | `None` |
+| M3 malformed | `CONCEPT_MAPPING_INVALID` | — | `None` |
+| no mapping, required | `CONCEPT_MAPPING_MISSING` | — | `None` |
+| no mapping, not required | — | — | `None` |
+
+### Tests (group R, 12 public-API tests) + fingerprint
+
+A (M2 ineligible → `M2_REFUSED` + original codes + `False`), B (M2 eligible → no
+`M2_REFUSED`/`M2_INVALID`), C (M3 ambiguous → `NOT_ACCEPTED`, auth/bind `None`),
+D (M3 refused → `NOT_ACCEPTED`), E (M3 malformed → `CONCEPT_MAPPING_INVALID`, no
+fabricated auth), F (`require_concept_mapping=True` → `CONCEPT_MAPPING_MISSING`),
+G (not required → no M3 code), H (valid-cutoff regression controls: identical codes
+unchanged). Fingerprint: M2-eligible vs M2-ineligible differ; NOT_ACCEPTED vs
+MISSING differ; identical inputs stable; a `reason_codes`-drop payload mutation
+collapses an isolated twin (codes are load-bearing).
+
+### Mutations (M1–M4, real source-level, public path)
+
+Module edited directly, public integrity suite run, restored byte-identically
+(sha256 `046784f8a80fffa43d9f414a691659af6b029053ae4c9601e1a21216b5710f6e`):
+
+| # | mutant | killed by |
+|---|---|---|
+| M1 | delete `M2_REFUSED` | `test_r_a` |
+| M2 | delete `CONCEPT_MAPPING_NOT_ACCEPTED` | `test_r_c`, `test_r_d` |
+| M3 | ignore `require_concept_mapping` | `test_r_f` |
+| M4 | fingerprint payload drops `reason_codes` | 16 tests incl. `test_q_*`, `test_r_*` |
+
+### Results
+
+- M4 suite → **215 passed** (192 integrity + 23 mutation; was 203; +12).
+- M2+M3 → **508 passed**.
+- Full suite → **3733 passed, 7 skipped, 1 error** (was 3721; +12). Error is the
+  same pre-existing `scripts/test_phase1_refactoring.py::test_share_count`
+  (`fixture 'ticker' not found`); not counted as a pass; not zero-error.
+
+FIX4-FIX2-FIX1-FIX1 changes only `data/pit_cutoff_resolver.py` + the M4 integrity
+test file + M4 docs. No M1/M2/M3 change, no production valuation/SOLVED/Telegram/
+backtest change, no M5. `main` unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 ## FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation

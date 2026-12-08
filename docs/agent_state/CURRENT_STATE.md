@@ -525,6 +525,31 @@ contract change, no M5.
 
 ---
 
+## Session 29 — T18-A03-M4-FIX4-FIX2-FIX1-FIX1 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX4-FIX2-FIX1-FIX1 — invalid-cutoff rejection-code
+completeness. **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5; M4
+not claimed VERIFIED.
+
+- **Problem:** the invalid-cutoff helper preserved M2/M3 evidence but omitted the
+  rejection codes (`M2_REFUSED`, `CONCEPT_MAPPING_NOT_ACCEPTED`,
+  `CONCEPT_MAPPING_MISSING`), so identical inputs gave different codes at invalid
+  vs valid cutoff.
+- **Fix:** `_refuse_invalid_cutoff()` now appends `M2_REFUSED` (M2 ineligible),
+  `CONCEPT_MAPPING_NOT_ACCEPTED` (M3 AMBIGUOUS/REFUSED), and, when
+  `require_concept_mapping` and no mapping is supplied, `CONCEPT_MAPPING_MISSING`.
+  New `require_concept_mapping` param passed from the call site. True/False/None,
+  identity binding, strict validation, and valid-cutoff path unchanged.
+- Tests: group R (12 public-API incl. fingerprint change/negative control).
+  Mutations M1–M4 real source-level, all killed, module restored byte-identical
+  (sha256 `046784f8…`).
+- Results: M4 **215 passed**; M2+M3 **508 passed**; full **3733 passed / 7 skipped
+  / 1 pre-existing error** (`test_share_count`, `fixture 'ticker' not found`).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 28 — T18-A03-M4-FIX4-FIX2-FIX1 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX4-FIX2-FIX1 — invalid-cutoff M2/M3 evidence preservation.
