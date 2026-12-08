@@ -98,6 +98,7 @@ class PitCutoffReasonCode(str, Enum):
 
     # --- new M4 codes ----------------------------------------------------
     CUTOFF_INVALID = "CUTOFF_INVALID"
+    NO_OBSERVATIONS = "NO_OBSERVATIONS"
     OBSERVATION_INVALID = "OBSERVATION_INVALID"
     POLICY_INVALID = "POLICY_INVALID"
     M2_REFUSED = "M2_REFUSED"
@@ -1281,7 +1282,7 @@ def _candidate_sort_key(v: PitObservationVerdict) -> Tuple[str, str, str, str]:
 def _resolve_group(
     key: Tuple[str, str, date],
     verdicts: Sequence[PitObservationVerdict],
-    cutoff_utc: datetime,
+    cutoff_utc: Optional[datetime],
 ) -> PitCutoffDecision:
     """Resolve one (concept, unit, period_end) group at the cutoff.
 
@@ -1289,6 +1290,10 @@ def _resolve_group(
     resolution. Future amendments are INELIGIBLE and excluded, so they cannot
     leak. Any REFUSED verdict poisons the group (a sibling we cannot trust means
     the fact is not established).
+
+    ``cutoff_utc`` may be ``None`` (invalid cutoff): every per-observation verdict
+    is then REFUSED, so the group resolves to REFUSED while retaining the
+    evidence — it is never silently dropped.
     """
     concept, unit, period_end = key
     ordered = tuple(sorted(verdicts, key=_candidate_sort_key))
@@ -1405,6 +1410,18 @@ def resolve_cutoff_snapshot(
         return _refused_snapshot(cutoff_utc, [PitCutoffReasonCode.OBSERVATION_INVALID],
                                  "observations must be a sequence of FilingFactObservation")
 
+    # B1 (FIX4-FIX2): zero observations proves nothing and must fail closed. An
+    # empty input is NEVER "all facts proven unavailable" (INELIGIBLE) and never
+    # ELIGIBLE — it is REFUSED with an explicit code.
+    try:
+        n_observations = len(observations)
+    except Exception:  # noqa: BLE001 - a hostile sequence must not crash us
+        return _refused_snapshot(cutoff_utc, [PitCutoffReasonCode.OBSERVATION_INVALID],
+                                 "observations length could not be determined")
+    if n_observations == 0:
+        return _refused_snapshot(cutoff_utc, [PitCutoffReasonCode.NO_OBSERVATIONS],
+                                 "snapshot requires at least one observation")
+
     verdicts: List[PitObservationVerdict] = []
     for obs in observations:
         accn = None
@@ -1431,9 +1448,12 @@ def resolve_cutoff_snapshot(
         groups.setdefault(_decision_key(v), []).append(v)
 
     decisions: List[PitCutoffDecision] = []
-    if cutoff_utc is not None:
-        for key in sorted(groups.keys(), key=lambda k: (k[0], k[1], k[2].isoformat())):
-            decisions.append(_resolve_group(key, groups[key], cutoff_utc))
+    # B2 (FIX4-FIX2): resolve every group regardless of cutoff validity. When the
+    # cutoff is invalid each verdict is REFUSED, so the group resolves to REFUSED
+    # and its keyed evidence is preserved. Gating this on `cutoff_utc is not None`
+    # silently dropped keyed verdicts (only unkeyed ones survived).
+    for key in sorted(groups.keys(), key=lambda k: (k[0], k[1], k[2].isoformat())):
+        decisions.append(_resolve_group(key, groups[key], cutoff_utc))
 
     # Unkeyed (identity-less) verdicts are surfaced as their own refused decision
     # so they are never silently dropped.
