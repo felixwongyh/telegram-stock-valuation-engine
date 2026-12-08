@@ -882,6 +882,7 @@ def _refuse_invalid_cutoff(
     m2_eligibility: Any,
     mapping_decision: Any,
     checks: Dict[str, str],
+    require_concept_mapping: bool = False,
 ) -> PitObservationVerdict:
     """REFUSED verdict for an invalid cutoff that still preserves any M2/M3
     evidence that can be independently validated.
@@ -892,6 +893,21 @@ def _refuse_invalid_cutoff(
     decision, not on the cutoff. So we run them and record their real outcome —
     without ever claiming an authorization that was not executed, and without
     claiming an identity binding that was not proven.
+
+    Reason codes mirror the valid-cutoff path so the same M2/M3 inputs never
+    yield inconsistent codes across cutoffs:
+
+    * M2 eligible=True  → keep True (no M2 code).
+    * M2 eligible=False → keep False + original codes + ``M2_REFUSED``.
+    * M2 malformed/contradictory → ``m2_eligible=None`` + ``M2_INVALID``.
+    * M2 not supplied → ``None``, no fabricated M2 code.
+    * M3 EXACT/ACCEPTED → run replay+bind: ``True``/``False`` + detail, or
+      ``True`` + ``identity_bound=False`` + identity code.
+    * M3 AMBIGUOUS/REFUSED → ``mapping_authorized=None`` +
+      ``CONCEPT_MAPPING_NOT_ACCEPTED``.
+    * M3 malformed → unverified semantics + ``CONCEPT_MAPPING_INVALID``.
+    * no mapping + ``require_concept_mapping`` → ``CONCEPT_MAPPING_MISSING``.
+    * no mapping, not required → no M3 evidence, no fabricated M3 code.
 
     Semantics preserved exactly (never collapsed):
     * ``m2_eligible`` is the genuine bool M2 carried (only if M2 validated).
@@ -915,6 +931,8 @@ def _refuse_invalid_cutoff(
             m2_eligible = m2_eligible_val
             m2_codes = m2_codes_val
             checks["m2_eligibility"] = "ok" if m2_eligible else "refused"
+            if not m2_eligible:
+                codes.append(PitCutoffReasonCode.M2_REFUSED)
 
     # --- M3 concept mapping (independent of the cutoff) -------------------
     mapping_status: Optional[str] = None
@@ -929,6 +947,7 @@ def _refuse_invalid_cutoff(
             mapping_status = mapping_status_val
             if mapping_status not in ("exact", "accepted"):
                 checks["concept_mapping"] = "not_accepted"
+                codes.append(PitCutoffReasonCode.CONCEPT_MAPPING_NOT_ACCEPTED)
             else:
                 # Authorization depends only on the decision evidence, not the
                 # cutoff — run it so the real result is preserved (never faked).
@@ -950,6 +969,9 @@ def _refuse_invalid_cutoff(
                     checks["mapping_identity"] = "bound" if bind_ok else "unbound"
                     if not bind_ok:
                         codes.append(bind_code)
+    elif require_concept_mapping:
+        checks["concept_mapping"] = "missing"
+        codes.append(PitCutoffReasonCode.CONCEPT_MAPPING_MISSING)
 
     return _refuse_verdict(
         codes=codes,
@@ -993,6 +1015,7 @@ def resolve_cutoff_eligibility(
             m2_eligibility=m2_eligibility,
             mapping_decision=mapping_decision,
             checks=checks,
+            require_concept_mapping=require_concept_mapping,
         )
     checks["cutoff"] = "ok"
 
