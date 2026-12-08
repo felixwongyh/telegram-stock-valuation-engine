@@ -525,6 +525,35 @@ contract change, no M5.
 
 ---
 
+## Session 27 — T18-A03-M4-FIX4-FIX2 (2026-12-03)
+
+**TASK:** T18-A03-M4-FIX4-FIX2 — snapshot fail-closed remediation for the two
+blockers the T18-A03-M4 final independent audit found. **IMPLEMENTATION COMPLETE —
+AWAITING INDEPENDENT REVIEW.** No M5; M4 not claimed VERIFIED.
+
+- **B1 (empty snapshot → INELIGIBLE):** now `resolve_cutoff_snapshot([], cutoff)`
+  → `REFUSED` `NO_OBSERVATIONS` (valid or `None` cutoff). New
+  `PitCutoffReasonCode.NO_OBSERVATIONS`. Empty input proves nothing; never
+  INELIGIBLE/ELIGIBLE.
+- **B2 (invalid cutoff dropped keyed verdicts):** removed the
+  `if cutoff_utc is not None:` grouping gate; every group resolves, so an invalid
+  cutoff yields REFUSED per-observation verdicts that RETAIN identity, reason
+  codes, provenance, cutoff=None and fingerprint. `_resolve_group` cutoff widened
+  to `Optional[datetime]`.
+- Aggregate contract unchanged (0→REFUSED; any REFUSED→REFUSED; all-INELIGIBLE→
+  INELIGIBLE; any-ELIGIBLE→ELIGIBLE; invalid cutoff→REFUSED). Not redefined.
+- Tests: group P (10 public-API snapshot tests). Mutations S1–S6 real
+  source-level, all killed, module restored byte-identical
+  (sha256 `aec42e2cb98a485b06aaa62197f2088931ac2737a8289134f574a08cf8db5c69`).
+- Results: M4 **188 passed** (165 integrity + 23 mutation); M2+M3 **508 passed**;
+  full **3706 passed, 7 skipped, 1 pre-existing error**
+  (`scripts/test_phase1_refactoring.py::test_share_count`, `fixture 'ticker' not
+  found`).
+
+`main` unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No PR/force/reset.
+
+---
+
 ## Session 26 — T18-A03-M4-FIX4-FIX1 (2026-12-03)
 
 **TASK:** T18-A03-M4-FIX4-FIX1 — isolate authorization evidence in the fingerprint

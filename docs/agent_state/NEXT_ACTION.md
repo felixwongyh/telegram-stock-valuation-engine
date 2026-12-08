@@ -374,3 +374,26 @@ Test-only.
 (`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX1,
 `tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
 VERIFIED until review passes.
+
+---
+
+## Update — Session 27 (T18-A03-M4-FIX4-FIX2 complete, awaiting review)
+
+**TASK:** T18-A03-M4-FIX4-FIX2 — snapshot fail-closed remediation of the two
+blockers found by the T18-A03-M4 final independent audit.
+**FIX4-FIX2 IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW.** No M5.
+
+- B1: empty snapshot now REFUSED `NO_OBSERVATIONS` (was INELIGIBLE with no codes).
+- B2: removed the `cutoff_utc is not None` grouping gate so invalid-cutoff keyed
+  verdicts are preserved (REFUSED, evidence retained) instead of dropped.
+- Aggregate contract unchanged; not redefined.
+- Group P (10 public-API tests); mutations S1–S6 real source-level all killed,
+  module restored byte-identical (`aec42e2c…`).
+- M4 **188 passed**; M2+M3 **508 passed**; full **3706 passed / 7 skipped / 1
+  pre-existing error**.
+
+**NEXT ACTION:** independent review of FIX4-FIX2
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX2,
+`data/pit_cutoff_resolver.py`, group P in
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
+VERIFIED until review passes.

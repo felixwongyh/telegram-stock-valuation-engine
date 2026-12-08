@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX1)
+Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -724,6 +724,92 @@ static check or an agent-reported guess.
 
 FIX4-FIX1 is test-only: no production logic changed, no M1/M2/M3 change, no
 production valuation/SOLVED/Telegram/backtest change, no M5. `main` unchanged at
+`730702d772c56c3ec1150dce4a79f58e9afcb76d`.
+
+## FIX4-FIX2 — snapshot fail-closed (B1 empty snapshot, B2 invalid-cutoff evidence drop)
+
+**Source:** the T18-A03-M4 final independent audit (`NOT VERIFIED — BLOCKERS FOUND`)
+found two snapshot-level fail-closed violations. Both are fixed here; neither was
+a false-ELIGIBLE/future-leak hole — they were "unknown/degenerate input does not
+fail closed" and "evidence dropped".
+
+### B1 — empty snapshot returned INELIGIBLE
+
+- **Before:** `resolve_cutoff_snapshot([], valid_cutoff)` → `INELIGIBLE`,
+  `reason_codes=()`, `decisions=0`. An empty input proves nothing, so this
+  contradicted the status contract (INELIGIBLE means *proven* not-yet-public) and
+  invariant 3.F (empty snapshot must fail closed).
+- **After:** `resolve_cutoff_snapshot([], cutoff)` (valid or `None`) →
+  `REFUSED`, `reason_codes=("NO_OBSERVATIONS",)`, `decisions=()`. A new
+  `PitCutoffReasonCode.NO_OBSERVATIONS` was added (no existing code expressed
+  "no input" precisely; the contract has an open enum of M4 codes). The guard is
+  placed right after the sequence-type check; `len()` failure on a hostile
+  sequence is itself REFUSED (`OBSERVATION_INVALID`).
+
+### B2 — invalid cutoff dropped keyed per-observation verdicts
+
+- **Before:** the decision loop was gated on `if cutoff_utc is not None:`; with an
+  invalid cutoff every per-observation verdict was REFUSED, but because grouping
+  was skipped the keyed verdicts were discarded — only *unkeyed* verdicts
+  survived. Evidence was lost.
+- **After:** every group is resolved regardless of cutoff validity. When the
+  cutoff is invalid each verdict is REFUSED (`CUTOFF_INVALID`), so the group
+  resolves to REFUSED **retaining** its candidates (identity, reason codes,
+  provenance, cutoff=None, fingerprint). `_resolve_group`'s `cutoff_utc`
+  annotation was widened to `Optional[datetime]` (it only stores the value; it is
+  never compared against for an invalid cutoff because all verdicts are REFUSED).
+
+### Aggregate state-transition matrix (unchanged contract, now fail-closed)
+
+| Observations | Cutoff | Aggregate | Notes |
+|---|---|---|---|
+| 0 | any | **REFUSED** `NO_OBSERVATIONS` | B1 (was INELIGIBLE) |
+| ≥1, any REFUSED | any | **REFUSED** | a refused sibling is never masked |
+| ≥1, cutoff invalid | invalid | **REFUSED** `CUTOFF_INVALID` | keyed verdicts preserved (B2) |
+| all INELIGIBLE | valid | **INELIGIBLE** | only when every decision is INELIGIBLE |
+| any ELIGIBLE (none refused) | valid | **ELIGIBLE** | |
+| mixed ELIGIBLE/INELIGIBLE | valid | **ELIGIBLE** | existing contract: ≥1 eligible wins (not redefined) |
+
+No existing aggregate semantics were redefined; only the two fail-closed gaps were
+closed.
+
+### FIX4-FIX2 tests (group P, 10 public-API tests)
+
+`test_t18_a03_m4_cutoff_integrity.py` group P calls only the public
+`resolve_cutoff_snapshot`: empty snapshot (valid cutoff, `None` cutoff, not-
+INELIGIBLE, stable `as_dict`/`fingerprint`), invalid-cutoff single + multi
+verdict preservation, authorization-evidence retention, no duplicate/overwrite,
+not-become-INELIGIBLE, and valid-cutoff no-regression.
+
+### FIX4-FIX2 mutations (S1–S6, real source-level, public path)
+
+`data/pit_cutoff_resolver.py` edited directly, the public integrity suite run,
+module restored byte-identically (sha256
+`aec42e2cb98a485b06aaa62197f2088931ac2737a8289134f574a08cf8db5c69`). All killed:
+
+| # | mutant | result |
+|---|---|---|
+| S1 | remove empty-snapshot REFUSED guard | KILLED |
+| S2 | restore empty-snapshot → INELIGIBLE (old behaviour) | KILLED |
+| S3 | re-introduce `cutoff_utc is not None` grouping gate | KILLED |
+| S4 | drop one observation's keyed verdict | KILLED |
+| S5 | aggregate ignores a REFUSED observation | KILLED |
+| S6 | duplicate key overwrites previous verdict | KILLED |
+
+### FIX4-FIX2 results
+
+- `pytest tests/audit/test_t18_a03_m4_cutoff_integrity.py
+  tests/audit/test_t18_a03_m4_cutoff_mutations.py -q` → **188 passed**
+  (165 integrity + 23 mutation; was 178; +10 group P).
+- `pytest tests/audit/test_t18_a03_m2_*.py tests/audit/test_t18_a03_m3_*.py -q`
+  → **508 passed**.
+- `pytest -q` (full) → **3706 passed, 7 skipped, 1 error** (was 3696; +10). The
+  error is the same pre-existing `scripts/test_phase1_refactoring.py::test_share_count`
+  setup error (`fixture 'ticker' not found`); not counted as a pass; not zero-error.
+
+FIX4-FIX2 changes only `data/pit_cutoff_resolver.py` + the M4 integrity test file +
+M4 docs. No M1/M2/M3 change, no production valuation/SOLVED/Telegram/backtest
+change, no M5, no PIT snapshot builder. `main` unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`.
 
 ## FIX4 scope
