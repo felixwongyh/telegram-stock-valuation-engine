@@ -488,3 +488,42 @@ BLOCKED on independent M3 review (M3 is still "DONE (awaiting review)"; no
 independent M3 audit artifact exists). Do NOT claim M5 VERIFIED until M3 has
 independent Role B + Role C PASS evidence and M5's own composed verification is
 run against the committed M1–M4 versions.
+
+---
+
+## Update — Session 31 (T18-A03-M5 entry-gate remediation: M3 independent audit PASSED)
+
+**TASK:** T18-A03-M5 entry-gate remediation, M3 independent audit, final verification.
+**RESULT: M3 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C)
+PASSED.** The M3 entry gate that blocked M5 is now satisfied. M4 was already VERIFIED
+(Role B + Role C) and is now committed.
+
+- **Phase A (M4 durability):** committed `f20e697` — the REM-M4-G-FIX2 remediation
+  (2 source + 1 test + 1 audit doc + 2 agent_state files), byte-identical to the
+  Role-C-reviewed implementation (`pit_cutoff_resolver` a72b0a8f…, `filing_facts`
+  b59622c9…, test e9d42d7a…). Not pushed.
+- **Phase B (M3 Role B):** independent 48-case probe against the real public API
+  (`.agent_tmp/t18-a03-m5/role_b_m3_probe.py`) — 48/48 pass; no BLOCKER/HIGH/MEDIUM.
+- **Phase C (M3 mutation):** 12 source-level mutations on a disposable worktree run
+  against the real M3 suite — 10 killed, 2 proven equivalent, **1 real gap (M10)**:
+  removing the `MappingEvidence.issues()` runtime-type guard let a duck-typed
+  identity be accepted as EXACT while the suite still passed. Fixed by +1 regression
+  test (no production change); M3 suite 404 → 405.
+- **Phase D (M3 Role C):** independent re-derivation of mutations (killed), 7/7
+  production-behavior audit, and a completeness check confirming M10 was the only
+  such direct-construction gap. PASSED.
+- **Phase E (M5 e2e):** 31/31 deterministic across PYTHONHASHSEED {0,1,42,12345};
+  non-vacuity proven (bypassing the real M2_REFUSED gate flips 2 checks to fail).
+- **Phase F (regression):** branch full suite **3878 passed / 7 skipped / 2 failed**
+  vs pristine origin/main **3740 / 7 / 2**; delta +138 = M4 (+137) + new M3 test (+1);
+  the 2 failures are the pre-existing T16 `test_c_f2_env_isolation.py` tests (no
+  M2/M3/M4 imports). M2+M3+M4 core 861; all `tests/audit/` 1187.
+
+**Commits:** `f20e697` (M4 durability + status), `9394e91` (M3 M10 regression test).
+M3 + M4 audit docs and `TASK_QUEUE.md:48` updated to VERIFIED. Not pushed.
+
+**NEXT ACTION:** M5 may proceed under the repo's "adversarial audit" reading. NOTE:
+the launch directive's alternative title "Evidence Integrity & Qualification Engine"
+still has **no authoritative specification in the repo** (see M5_SCOPE.md); do not
+implement an invented engine without an authoritative spec. M5's own composed
+verification has been run against the committed M1–M4 versions (31/31).
