@@ -449,3 +449,42 @@ REVIEW.** No M5.
 blockers (B1 false-ELIGIBLE subclass, B2 floor crash, B3 order-dependent
 duplicate) and risks F2/F5/F6 from the audit of `b67289d`. Do NOT begin M5 or
 claim M4 VERIFIED until that fresh audit passes.
+
+---
+
+## Update — Session 30 (T18-A03-M4-REM-G-FIX2 complete; Role B + Role C PASSED)
+
+**TASK:** T18-A03-M4-REM-M4-G-FIX2 — UTC-only eligibility boundary.
+**STATUS: M4 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C)
+PASSED.** No M5.
+
+- REM-M4-G-FIX2 enforces a canonical-UTC-only trust boundary: `_is_canonical_utc`
+  requires `dt.tzinfo is timezone.utc` (object identity, no method invocation);
+  `_to_utc_for` is the single gate both public APIs route through. Producer
+  `filing_timestamp` branch rejects any non-canonical-UTC timestamp.
+- Implementation sha256 (current checkout, reviewed by both roles):
+  `data/pit_cutoff_resolver.py` = `a72b0a8fdb9193664098cbcd00feb07f9df9307e77c18df78b6c0b6836b82c7f`;
+  `data/filing_facts.py` = `b59622c9824581fcc0959ada47a67c4a5424945357a78d025080e91089022426`;
+  `tests/audit/test_t18_a03_m4_cutoff_integrity.py` = `e9d42d7a4be3e02204dbe86d345ed4e6d05f31734fc50e307d72705d9686439f`.
+- **Role B (independent adversarial audit): M4 VERIFIED — INDEPENDENT AUDIT
+  PASSED.** No BLOCKER/HIGH/MEDIUM; 55/55 adversarial public-API cases; 12 required
+  mutations killed for intended reason or shown equivalent/diD; A–G preserved.
+  Evidence: `.agent_tmp/t18-a03-m4-g-fix2-role-b/`.
+- **Role C (final acceptance): ROLE C PASSED.** Independently re-derived 6 mutations
+  + M9/M11 on disposable copies; re-ran branch full suite (3877/7/2) and pristine
+  `58e8e12` (3740/7/2); delta +137 = M4. No BLOCKER/HIGH/MEDIUM. Evidence:
+  `.agent_tmp/t18-a03-m4-g-fix2-role-c/`.
+- Findings: F1 LOW (stale §2 doc phrasing — corrected by DOC-FIX1, documentation
+  only); F2 informational (representation ≠ authenticity; already accurate).
+- **M4 focused suite:** 352 passed. **M2+M3+M4:** 860 passed. **Full `tests/`:**
+  3877 passed / 7 skipped / 2 failed (the 2 failures are the pre-existing
+  `tests/test_c_f2_env_isolation.py` env-isolation tests, identical on pristine
+  `58e8e12`).
+- DOC-FIX1 (documentation-only, three hunks) corrected stale timezone wording; it
+  did not re-verify the implementation and did not change any source/test.
+
+**NEXT ACTION:** T18-A03-M5 adversarial audit may now proceed for M4. M5 remains
+BLOCKED on independent M3 review (M3 is still "DONE (awaiting review)"; no
+independent M3 audit artifact exists). Do NOT claim M5 VERIFIED until M3 has
+independent Role B + Role C PASS evidence and M5's own composed verification is
+run against the committed M1–M4 versions.

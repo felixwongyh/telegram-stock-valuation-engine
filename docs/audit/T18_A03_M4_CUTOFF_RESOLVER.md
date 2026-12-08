@@ -1,6 +1,6 @@
 # T18-A03-M4 — Point-in-Time Cutoff Resolver
 
-Status: **IMPLEMENTATION COMPLETE — AWAITING INDEPENDENT REVIEW** (latest: FIX4-FIX2-FIX1-FIX1)
+Status: **M4 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C) PASSED** (latest: REM-M4-G-FIX2)
 Module: `data/pit_cutoff_resolver.py`
 Tests: `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
 `tests/audit/test_t18_a03_m4_cutoff_mutations.py`
@@ -29,7 +29,7 @@ Guaranteed upstream (M4 does **not** re-invent, but re-verifies independently):
 | value finite, bool excluded | M2 `_value_issue` | re-implements locally (no private import) |
 | period_end ≠ filed; filed ≥ period_end | M2 `SecProvenance.issues()` | re-calls it |
 | conservative availability floor from `filed` | M2 `availability_for()` policy fn | **re-verifies the floor itself** |
-| availability present + aware | M2 | re-verifies |
+| availability present + canonical UTC | M2 | re-verifies |
 | amendment role classifiable | M2 `classify_form` | re-calls it |
 | concept authorization (EXACT/ACCEPTED) | M3 `MappingDecision` | consumes optionally; non-accepted → REFUSED |
 
@@ -49,7 +49,14 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 
 - `observation` must be a genuine `data.filing_facts.FilingFactObservation`
   whose `.provenance` is a genuine `SecProvenance`. No duck typing.
-- `cutoff` must be a `datetime`, timezone-aware, convertible to UTC.
+- `cutoff` **and** every observation's `availability` are accepted only when
+  they are **exact** `datetime` instances whose `tzinfo` **is** the canonical
+  `datetime.timezone.utc` singleton (object identity, not equality). Non-UTC
+  offsets, `ZoneInfo` instances (including caller-created
+  `ZoneInfo.from_file` instances), separately-constructed zero-offset `timezone`
+  objects, custom `tzinfo` implementations, naive datetimes, and `datetime`
+  subclasses are rejected. The resolver does not convert or reinterpret
+  noncanonical wall-clock timestamps (REM-M4-G-FIX2; see §3 and §13).
 - `m2_eligibility` (optional) must be a genuine M2 `EligibilityResult`.
 - `mapping_decision` (optional) must be a genuine M3 `MappingDecision`.
 - `policy` must be a genuine `FilingAvailabilityPolicy` or an exact `str` equal
@@ -59,21 +66,54 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 
 ## 3. Cutoff time semantics (the core)
 
-- Cutoff is **rejected** if it is missing, not a `datetime`, naive (no
-  `utcoffset`), a hostile subclass whose `utcoffset()` raises, or not
-  convertible to UTC. No default to UTC, no local time, no "now".
-- All instants are normalised to a **plain base `datetime` in `timezone.utc`**
-  before any comparison, so a hostile subclass cannot alter ordering. Comparison
-  is absolute-time with microsecond precision.
+- Cutoff is **rejected** if it is missing, not an **exact** `datetime` (any
+  subclass is refused outright — REM-M4-G), naive (no `tzinfo`), carries a
+  **non-canonical-UTC timezone** (`NON_UTC_TIMEZONE` — REM-M4-G-FIX2), or is not
+  already in canonical UTC. No default to UTC, no local time, no "now".
+- **Availability** must also be an exact `datetime`; a subclass (e.g. one
+  overriding `astimezone()` to claim an earlier instant) is refused, and an
+  availability carrying a **non-canonical-UTC timezone** is refused
+  (`NON_UTC_TIMEZONE`) rather than trusted. A naive availability is refused
+  (`NAIVE_TIMESTAMP`). `filed` / `period_end` must be exact `date` values; a
+  `date` subclass is refused.
+- **UTC-only boundary (REM-M4-G-FIX2).** An exact `datetime` is accepted **only**
+  if its `tzinfo` **is** the canonical `datetime.timezone.utc` object (identity,
+  not equality). Everything else is refused with `NON_UTC_TIMEZONE` *without
+  calling any of its methods*:
+
+  - any `zoneinfo.ZoneInfo` — genuine **or** forged via `ZoneInfo.from_file()`,
+    because its offset derives from TZif data the caller can supply;
+  - any non-UTC `datetime.timezone` fixed offset (e.g. `+08:00`), and any
+    separately-constructed zero-offset object (e.g. `timezone(timedelta(0), "UTC")`,
+    which is a distinct object);
+  - any custom/subclassed `tzinfo`, and any `datetime` subclass.
+
+  Trust is decided from **object identity** against the interpreter singleton;
+  no `utcoffset()` / `dst()` / `tzname()` / `astimezone()` / comparison of a
+  rejected object is ever invoked. This closes the FIX1 residual BLOCKER: FIX1
+  trusted any exact `ZoneInfo`, but `ZoneInfo.from_file(custom_TZif)` builds an
+  exact `ZoneInfo` with a forged offset that could turn a post-cutoff fact into
+  `ELIGIBLE`. (`timezone(timedelta(0))` is interned by CPython to
+  `timezone.utc`, so that object *is* canonical and is accepted.)
+- All accepted instants are **already** canonical UTC, so no conversion is
+  needed: the value is rebuilt from integer components into a plain base
+  `datetime` in `timezone.utc`, so no overridable method or subclass survives.
+  Equivalent canonical-UTC instants normalise to the same UTC value and therefore
+  the same evidence fingerprint. Comparison is absolute-time with microsecond
+  precision. (A non-UTC expression of the *same* instant is refused, not silently
+  converted — see §13.)
 - Boundary is **inclusive**: `availability <= cutoff` ⇒ time-qualified.
   `availability > cutoff` ⇒ `INELIGIBLE` (`FUTURE_INFORMATION`).
 - **Period end is never a filing date or an availability instant.** `filed ==
   period_end` is refused by provenance validation (`PERIOD_END_SUBSTITUTED`);
   M4 never substitutes `period_end` for `filed` or `availability`.
-- Availability must be present, aware, and **≥ the conservative floor**
-  recomputed from `filed` under the same policy (`availability_for`). A caller's
-  aware-but-forged early instant is refused (`AVAILABILITY_BEFORE_FILING`). If
-  the floor cannot be established (tz database unavailable) the fact is refused
+- Availability must be present, in canonical UTC (an exact `datetime` whose
+  `tzinfo` **is** `datetime.timezone.utc`), and **≥ the conservative floor**
+  recomputed from `filed` under the same policy (`availability_for`). A
+  canonical-UTC-but-forged early instant is refused
+  (`AVAILABILITY_BEFORE_FILING`); a non-canonical-UTC availability is refused
+  earlier at the boundary (`NON_UTC_TIMEZONE`). If the floor cannot be
+  established (tz database unavailable) the fact is refused
   (`AVAILABILITY_UNRESOLVABLE`) — never guessed.
 - DST is handled by the IANA rules inside `availability_for`; M4 only ever
   compares the resulting UTC instants.
@@ -82,12 +122,16 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 
 - **Exact duplicates collapse to one.** Two observations are identical only when
   they agree on *all* material evidence — same accession, value, availability,
-  filed date, form, provenance and authorization evidence. Collapse is decided
-  on the full verdict fingerprint, not on (accession, value) alone (REM-M4-C).
+  filed date, form, the full source provenance (CIK, taxonomy, source hash,
+  source evidence id, fiscal year, fiscal period, period start, frame) and
+  authorization evidence. Collapse is decided on the full verdict fingerprint,
+  not on (accession, value) alone (REM-M4-C, REM-M4-F).
 - Same accession, materially different evidence (differing availability, filed,
-  form, provenance, …) → ambiguous evidence for one accession →
+  form, value, **or any source-provenance field** such as CIK / taxonomy /
+  source hash / fiscal frame) → ambiguous evidence for one accession →
   `MULTIPLE_OBSERVATIONS` → REFUSED. It is **never** silently collapsed to one,
-  and the representative can never be chosen by input order (REM-M4-C).
+  and the representative can never be chosen by input order (REM-M4-C,
+  REM-M4-F).
 - Same accession, differing value → `DUPLICATE_ACCESSION_CONFLICT` → REFUSED.
 - Different accessions, differing value → `CONFLICTING_FILINGS` → REFUSED.
 - Different accessions, same value → `MULTIPLE_OBSERVATIONS` → REFUSED
@@ -104,9 +148,10 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 
 Conflict is decided only among observations that are **time-qualified at the
 cutoff**. Only observations identical on all material evidence (same accession,
-value, availability, filed, form, provenance, authorization) are equivalent.
-Equal value across distinct filings is **not** evidence of equivalence.
-Conflicts retain the full candidate evidence and a stable reason code.
+value, availability, filed, form, full source provenance, authorization) are
+equivalent. Equal value across distinct filings is **not** evidence of
+equivalence. Conflicts retain the full candidate evidence and a stable reason
+code.
 
 **Determinism (REM-M4-C).** Candidate ordering uses a *total* key — the four
 identity fields plus the verdict fingerprint — and duplicate detection uses the
@@ -118,9 +163,11 @@ in every permutation. This guarantee is permutation-tested (group U).
 
 `PitObservationVerdict` (one observation): status, sorted reason codes,
 identity (concept/unit/period_end/accession/form/filed/availability UTC), the
-normalised cutoff, M2 eligibility result + codes, M3 mapping status, per-check
-results, policy version; `as_dict()` is JSON-safe; `fingerprint()` hashes the
-full payload.
+full M2 source provenance (CIK, taxonomy, source hash, source evidence id, fiscal
+year/period, period start, frame — REM-M4-F), the normalised cutoff, M2
+eligibility result + codes, M3 mapping status, per-check results, policy version;
+`as_dict()` is JSON-safe; `fingerprint()` hashes the full payload, including
+every provenance field above.
 
 `PitCutoffDecision` (one concept/unit/period key): status, sorted codes,
 selected verdict (or None), all candidate verdicts (with their own statuses),
@@ -133,9 +180,9 @@ returns an empty tuple, so a consumer can never mistake a partial set of eligibl
 decisions for a valid snapshot (REM-M4-E, F6). Use `decisions` for per-decision
 inspection.
 
-`fingerprint()` covers cutoff, policy version, every decision, every candidate,
-every reason code and the selected identity — so it cannot be narrowed without
-changing the observable fingerprint.
+`fingerprint()` covers cutoff, policy version, every decision, every candidate
+(including every source-provenance field), every reason code and the selected
+identity — so it cannot be narrowed without changing the observable fingerprint.
 
 ## 7. Status semantics
 
@@ -163,7 +210,8 @@ New M4 codes (documented, each with positive+negative tests):
 
 | code | trigger |
 |---|---|
-| `CUTOFF_INVALID` | cutoff missing / not a datetime / naive / hostile / not UTC-convertible |
+| `CUTOFF_INVALID` | cutoff missing / not a datetime / naive / not canonical UTC |
+| `NON_UTC_TIMEZONE` | timestamp carries a non-canonical-UTC tzinfo: any `ZoneInfo` (genuine or forged), any non-UTC fixed offset, a separately-constructed zero-offset `timezone`, or any custom/subclassed tzinfo (REM-M4-G-FIX2) |
 | `OBSERVATION_INVALID` | input is not a genuine M2 observation/provenance |
 | `POLICY_INVALID` | `policy` argument is not a recognised policy |
 | `M2_REFUSED` | supplied M2 `EligibilityResult` is not eligible |
@@ -210,8 +258,14 @@ evidence.
 Each mutant was applied to the **real** `data/pit_cutoff_resolver.py`, the M4
 suites were run, the mutant was killed, and the module was restored
 **byte-identically** (sha256
-`4e0a2e41289b627d86490e35b9c80d2bdd0358d8a72bdd1ae7e147db25f153ac`). All eight
-mutants were killed:
+`bb01a9bb292e767ec449b982cc76fd4cc8a422624e1beedb0558699e03825e01`, the module
+state after the initial M4 implementation commit `afc9636`). All eight mutants
+were killed:
+
+> Audit-hash correction (REM-M4-H): an earlier revision of this line cited
+> `4e0a2e41…`, which matches no committed module state. The correct restore hash
+> for this mutation run is `bb01a9bb…` above. The module has since been extended
+> by REM-M4-F/G; see the "REM-M4-F-G-H" section at the end for the current hash.
 
 | # | mutant | effect | killed by |
 |---|---|---|---|
@@ -232,9 +286,11 @@ not conflated.
 - **Pre-existing, unrelated test error (disclosed, not counted as a pass):**
   `scripts/test_phase1_refactoring.py::test_share_count` raises a pytest
   collection/setup error (`fixture 'ticker' not found`) present before M4 at
-  `a588330`. M4 does not touch it. The full suite is therefore **not** "0 errors";
-  it is 3609 passed, 7 skipped, **plus** that one pre-existing error outside
-  `tests/`.
+  `a588330`. M4 does not touch it. The full suite is therefore **not** "0 errors".
+  The current full-suite result (including the pre-existing error and the two
+  pre-existing `test_c_f2_env_isolation` failures, both present on pristine
+  `main`) is recorded in the "REM-M4-F-G-H" section at the end; those pre-existing
+  items are never counted as passes.
 - **Availability precision is bounded by EDGAR's date-only `filed`.** The
   conservative floor is end-of-filing-day in US/Eastern; a fact is never treated
   as public before that. This can make a fact INELIGIBLE at a cutoff that falls
@@ -246,6 +302,19 @@ not conflated.
 - **Timezone database dependency.** If the IANA US/Eastern rules are unavailable
   at runtime, `availability_for` returns ``None`` and M4 refuses the fact
   (`AVAILABILITY_UNRESOLVABLE`); it never substitutes a fixed offset.
+- **The boundary enforces *representation*, not *authenticity* (REM-M4-G-FIX2).**
+  M4 accepts only timestamps already expressed as the canonical
+  `datetime.timezone.utc` object; every other timezone (including a legitimate
+  IANA `ZoneInfo` and any non-UTC fixed offset) is refused with
+  `NON_UTC_TIMEZONE`. This is a deliberate, strict representation policy: the
+  resolver cannot verify that a caller-supplied offset is authentic, so it
+  refuses to convert any wall time. Producers must therefore supply instants in
+  canonical UTC. A non-UTC expression of an instant that would otherwise be
+  `ELIGIBLE` is **refused**, not silently converted — a conservative failure that
+  can only *withhold* eligibility, never grant it. The policy is *representation*,
+  not provenance: a caller could still supply a canonical-UTC instant with a
+  wrong (but authentic-looking) value; proving the source instant is authentic is
+  the producer's responsibility (§14).
 - **Amendment linkage is not inferred.** M4 treats each accession independently.
   It will not claim a `/A` amends a specific earlier fact; a same-period,
   same-value multi-filing set is refused as ambiguous rather than resolved.
@@ -1109,3 +1178,333 @@ Modifies only `data/pit_cutoff_resolver.py`, the M4 integrity test file, and thi
 M4 audit doc. No M1/M2/M3 contract change. No production valuation/SOLVED/
 Telegram/backtest change. No M5. No force/reset/rebase/PR/merge. `.agent_tmp/` and
 `docs/design/` preserved.
+
+---
+
+# REM-M4-F-G-H — final findings remediation (provenance identity, datetime trust, docs)
+
+Independent audit (T18-A03-M4 final audit) confirmed REM-M4-A–E remediated
+blockers B1/B2/B3 and risks F2/F5/F6, and raised two residual findings plus a
+documentation-accuracy item. This section records their remediation.
+
+## REM-M4-F — full source-provenance evidence identity (finding F-1)
+
+**Defect.** `PitObservationVerdict._payload()` (the single canonical
+representation behind both `as_dict()` and `fingerprint()`) omitted the M2 source
+identity. Two observations that agreed on every cutoff-relevant field but
+differed only in `cik`, `taxonomy`, `source_sha256`, `source_evidence_id`,
+`fiscal_year`, `fiscal_period`, `period_start` or `frame` produced the **same**
+fingerprint and collapsed to one ELIGIBLE representative — an evidence-identity
+ambiguity that contradicted the §4 "never silently collapsed" guarantee.
+
+**Fix.**
+- Added all eight material provenance fields to `PitObservationVerdict` and to
+  its canonical `_payload()`. Because `PitCutoffDecision` and
+  `PitCutoffSnapshot` build their payloads from `verdict.as_dict()`, the fields
+  propagate automatically into every decision/snapshot `as_dict()` and
+  `fingerprint()`.
+- Populated them on every terminal path — `_refuse_verdict` (via the new
+  `_provenance_identity` helper), the INELIGIBLE verdict and the ELIGIBLE
+  verdict — so a refusal never hides provenance and an eligibility never loses it.
+- The dedup signature is still the full verdict fingerprint, which now covers the
+  complete provenance identity, so a provenance-only difference yields a distinct
+  signature → the same-accession set is ambiguous → `MULTIPLE_OBSERVATIONS` →
+  REFUSED. Deduplication can therefore never make a snapshot *more* permissive.
+- Values are copied only when their exact trusted runtime type holds
+  (`type(x) is str` / `type(x) is int` / `type(x) is date`); `bool` is excluded
+  from `fiscal_year`. A hostile/malformed field becomes `None`, never a fake.
+
+**Tests (group X, 25).** Parametrised over each of the eight fields: distinct
+fingerprint; never collapses (REFUSED, `MULTIPLE_OBSERVATIONS`, both candidates
+retained, `selected is None`); order-independent. Plus multi-field differences,
+exact-duplicate-still-ELIGIBLE, exact-duplicate order independence, payload
+coverage of every field with real values, snapshot-fingerprint distinction,
+no-permissive-dedup, `None`-vs-present distinction, and provenance surviving into
+the snapshot candidate payload.
+
+## REM-M4-G — exact-type datetime trust boundary (finding F-3)
+
+**Defect.** `_to_utc` called `dt.astimezone(...)`. A `datetime` **subclass**
+overriding `astimezone()` could report an early instant regardless of its true
+value, turning a fact genuinely available *after* the cutoff into **ELIGIBLE**
+(a false-ELIGIBLE path). Pre-existing, but within the directive's scope.
+
+**Fix.**
+- New `_is_exact_datetime(dt)` → `type(dt) is datetime`. `_is_aware` and `_to_utc`
+  require it, so **no** `datetime` subclass is trusted for either the cutoff or
+  the observation availability. A subclass is refused (`CUTOFF_INVALID` for the
+  cutoff, `NAIVE_TIMESTAMP` for availability) before any overridable method runs.
+- `_is_real_date` now requires `type(x) is date` (exact), so a `date` subclass
+  cannot distort the availability-floor arithmetic or comparisons.
+- `_to_utc` still rebuilds a plain `datetime` from integer components, so no
+  subclass survives into later comparisons. `BaseException` is still never caught.
+
+**Tests (group Y, 22).** Subclasses overriding `astimezone()` (lying and raising)
+and `utcoffset()` (raising): availability and cutoff, both public APIs — never
+ELIGIBLE; the true-future-fact-with-lying-availability and future-fact-with-lying-
+cutoff cases; genuine plain `datetime` still ELIGIBLE; genuine tz-aware `datetime`
+still ELIGIBLE; naive cutoff / naive availability refused; `date` subclass `filed`
+refused; extreme dates still fail closed.
+
+> **Correction (REM-M4-G-FIX1).** REM-M4-G closed the *datetime-subclass* vector
+> only. An **exact-type** `datetime` carrying a **custom `tzinfo`** still reached
+> `astimezone()`, so a malicious `utcoffset()` could move the instant and produce
+> a false `ELIGIBLE` (independent-audit BLOCKER). That gap is closed by
+> REM-M4-G-FIX1 (§3 above and the section at the end). This section's "no
+> overridable method can alter ordering" statement was true for the datetime
+> object but **not** for its attached timezone until REM-M4-G-FIX1.
+
+## REM-M4-H — documentation and audit-hash correction
+
+- Corrected the stale mutation-restore hash in §12 (`4e0a2e41…`, which matches no
+  committed module state) to the real restore hash `bb01a9bb…` (module state at
+  commit `afc9636`), with an explicit correction note.
+- Rewrote §2/§3/§4/§5/§6 to state the exact-type datetime/date policy and to
+  enumerate the full provenance identity now covered by the payload and
+  fingerprint. The claims now match the implementation; no requirement was
+  weakened to make the code appear compliant.
+
+## REM-M4-F-G-H real source-level mutation (production module, restored byte-identically)
+
+Each mutation was applied to the **real** `data/pit_cutoff_resolver.py` in a
+disposable git worktree, the M4 suite was run, and the module was restored
+byte-identically (SHA-256
+`c3b5d049148ec6c6a98ac65ed30d533c2d2e0f8e445d93e48ef65f100b56d8a8`). **All
+six KILLED by public-API tests for the intended invariant.**
+
+| # | mutant | intended invariant | killed by |
+|---|---|---|---|
+| F1 | remove the 8 provenance fields from the payload | fingerprint covers provenance | 22 fail (all `test_x_a`, `test_x_g_payload`, `test_x_h`) |
+| F2 | dedup by `(accession, value)` instead of the full fingerprint | provenance-only differences never collapse | 16 fail (all `test_x_b`, `test_x_c`, `test_x_d`) |
+| G1 | `type(dt) is datetime` → `isinstance` | datetime subclass rejected | 7 fail (`test_y_a`, `test_y_b`, `test_y_k`) |
+| G2 | `_is_aware` exact-type → `isinstance` | exact-type policy holds | 7 fail (`test_y_a`, `test_y_c`) |
+| G3 | remove the naive/aware guard in `_to_utc` | naive timestamp refused | 12 fail (`test_y_g`, `test_y_h`) |
+| G4 | silently coerce an invalid cutoff instead of refusing | invalid cutoff refused | 34 fail (`test_a_cutoff_*`, `test_y_c`) |
+
+## REM-M4-F-G-H results
+
+- **M4 focused suite:** **295 passed** (was 248; +47 = group X 25 + group Y 22).
+- **M2 + M3 audit:** **508 passed** (unchanged — no M1/M2/M3 contract change).
+- **Full `tests/` suite:** **3820 passed, 7 skipped, 2 failed** (`EXIT=1`). The 2
+  failures are `tests/test_c_f2_env_isolation.py::test_no_test_module_writes_env_at_import_time`
+  and `::test_nested_pins_restore_to_the_outer_value` — **pre-existing**, proven by
+  running the full `tests/` suite on a pristine `58e8e12` worktree: identical
+  **3740 passed, 7 skipped, 2 failed**. The +80 passed on this branch is exactly
+  the M4 test growth (215→295), with no non-M4 change.
+- **Pre-existing `scripts/` fixture error (disclosed, not counted):**
+  `scripts/test_phase1_refactoring.py::test_share_count` (`fixture 'ticker' not
+  found`) is a setup ERROR, identical on pristine main; `scripts/` is outside
+  `tests/` and not part of the full-suite pass count above.
+- **Determinism:** a multi-candidate, multi-provenance, multi-group snapshot
+  fingerprint is identical across `PYTHONHASHSEED` 0/1/12345/99999 and across all
+  permutations of a provenance-differing candidate set (single fingerprint, single
+  `MULTIPLE_OBSERVATIONS`).
+- **A–E adversarial suites:** all previously passing M4 tests still pass (the
+  248 pre-existing M4 tests are a subset of the 295).
+- **Lint:** `ruff check --select E4,E7,E9,F` — all checks passed (also removed a
+  pre-existing unused `MappingStatus` import in the integrity test file).
+
+## REM-M4-F-G-H scope
+
+Modifies only `data/pit_cutoff_resolver.py`, `tests/audit/test_t18_a03_m4_cutoff_integrity.py`,
+and this M4 audit doc. No M1/M2/M3 contract change. No production
+valuation/SOLVED/Telegram/backtest change. No M5. No force/reset/rebase/PR/merge.
+`.agent_tmp/` and `docs/design/` preserved.
+
+## REM-M4-G-FIX1 — trusted timezone boundary (independent-audit BLOCKER)
+
+> **SUPERSEDED by REM-M4-G-FIX2 (see the last section).** FIX1's exact-type
+> allowlist still trusted `ZoneInfo`, which `ZoneInfo.from_file()` can forge from
+> caller-supplied TZif bytes. FIX2 replaces it with a UTC-only (object-identity)
+> boundary and renames the reason code `UNTRUSTED_TIMEZONE` → `NON_UTC_TIMEZONE`.
+> The text below records FIX1's design and results for the historical record; it
+> no longer describes the live policy.
+
+**Defect (audited).** REM-M4-G refused `datetime` *subclasses* but trusted any
+`tzinfo` attached to an **exact-type** `datetime`. `_to_utc` then called
+`dt.astimezone(timezone.utc)`, which consults the tzinfo's `utcoffset()`. A custom
+`tzinfo` returning a forged offset moved the instant, so a fact genuinely public
+*after* the cutoff became `ELIGIBLE` — in **both** `resolve_cutoff_eligibility`
+and `resolve_cutoff_snapshot`. Four vectors were reproduced: lying `utcoffset`
+(+23:59), stateful `utcoffset` (None then +23:59), `dst()` raising with a forged
+offset, and a negative-offset malicious cutoff.
+
+**Fix — trusted timezone allowlist, exact-type, no untrusted method calls.**
+- New `_is_trusted_tz(tz)` → `type(tz) in _TRUSTED_TZ_TYPES`, where the allowlist
+  is exactly `datetime.timezone` and (if present) `zoneinfo.ZoneInfo`. Trust is
+  decided from the **type alone**; no `utcoffset`/`dst`/`tzname`/comparison of an
+  untrusted object is ever called to decide trust.
+- `_is_aware` now requires an exact `datetime` **and** a trusted exact tzinfo
+  **before** it calls `utcoffset` (a safe, deterministic interpreter
+  implementation for trusted types only).
+- `_to_utc` normalises only trusted input to a plain base `datetime` in
+  `timezone.utc`, rebuilt from integer components.
+- New `_to_utc_for(dt, code)` returns `(None, UNTRUSTED_TIMEZONE)` for an exact
+  `datetime` with a non-None untrusted tzinfo, and `(None, code)` otherwise
+  (naive → `NAIVE_TIMESTAMP` for availability / `CUTOFF_INVALID` for cutoff;
+  wrong types and subclasses keep their established codes). Wired into the
+  cutoff path, the availability path, and the snapshot aggregate (which surfaces
+  `UNTRUSTED_TIMEZONE` when the cutoff is untrusted).
+- New reason code `UNTRUSTED_TIMEZONE`. `BaseException` is still never caught
+  (KeyboardInterrupt / SystemExit propagate — verified).
+
+**What remains outside the trust boundary.** Only `datetime.timezone` and
+`zoneinfo.ZoneInfo` are trusted. Any other tzinfo (custom class, subclass of a
+trusted type, third-party implementation) is refused — this is a deliberate
+strict policy, not an oversight. `zoneinfo` depends on the system tz database;
+if it is absent the allowlist falls back to `datetime.timezone` only. `filed` /
+`period_end` remain exact `date`s; the availability floor still fails closed if
+the tz database is unavailable.
+
+**Tests (group Z, 29).** A: the original audit attacks (lying/stateful/raising-dst
+availability, negative-offset malicious cutoff, malicious availability and cutoff
+tz) — never ELIGIBLE in either API. B: hostile variants (None offset, raising
+utcoffset/dst/tzname, non-timedelta offset, out-of-range offset, custom subclass,
+constructible `ZoneInfo` subclass) — refused, and a call-counter proves untrusted
+methods are **not** invoked for rejection. C: trusted controls (`timezone.utc`,
+fixed-offset `timezone`, `ZoneInfo`) still ELIGIBLE; naive refused; cutoff
+equality / ±1µs boundary; UTC-vs-+08:00 equivalent instants agree; verdict
+timestamps are normalised to UTC and equivalent instants share one fingerprint.
+D: cross-API consistency across every hostile tz (both APIs agree, never
+ELIGIBLE). E: producer paths — `availability_for` rejects a naive
+`filing_timestamp`, passes a trusted one through to full resolver validation, and
+an untrusted tz on the observation is refused even when its wall clock is before
+the cutoff.
+
+**Mutation (real source, disposable worktree, restored byte-identically —
+`12b1d82b773f1624709ae43c8ccabe1ce237c0590335ad2998ea25273f6c2601`).** All seven
+KILLED by public-API tests:
+
+| # | mutant | killed by |
+|---|---|---|
+| M1 | remove the tz type allowlist | 17 fail (16 group-Z) |
+| M2 | restore acceptance of arbitrary tzinfo | 11 fail (all group-Z) |
+| M3 | `astimezone()` before tz validation | 1 fail (`test_z_b1[_CountingTZ]`) |
+| M4 | bypass cutoff tz validation | 3 fail (`test_z_a4`, `test_z_d`) |
+| M5 | bypass availability tz validation | 17 fail (13 group-Z) |
+| M6 | trust raw tzinfo / skip UTC normalisation | 2 fail (`test_z_c7`, `test_z_c8`) |
+| M7 | restore the audited pre-fix (G5) `_is_aware` | 11 fail (all group-Z) |
+
+**Results.**
+- **M4 focused suite:** **324 passed** (295 pre-existing + 29 group-Z).
+- **M2 + M3 audit:** **508 passed** (unchanged — no M1/M2/M3 contract change).
+- **Full `tests/` suite:** **3849 passed, 7 skipped, 2 failed**. The 2 failures are
+  the pre-existing `tests/test_c_f2_env_isolation.py::test_no_test_module_writes_env_at_import_time`
+  and `::test_nested_pins_restore_to_the_outer_value` (identical on pristine
+  `58e8e12`). The +29 over the prior 3820 is exactly group Z; no non-M4 change.
+- **Determinism:** a multi-group snapshot fingerprint (including a +08:00 input) is
+  identical across `PYTHONHASHSEED` 0/42 and across all permutations of the input
+  set — one fingerprint, no hash-order dependence.
+- **Lint:** `ruff check --select E4,E7,E9,F` — all checks passed.
+
+**Scope.** Modifies only `data/pit_cutoff_resolver.py`,
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`, and this M4 audit doc. No M1/M2/M3
+contract change. No production valuation/SOLVED/Telegram/backtest change. No M5.
+No commit/push/merge. `.agent_tmp/` and `docs/design/` preserved.
+
+# REM-M4-G-FIX2 — UTC-only eligibility boundary (independent-audit BLOCKER)
+
+Status: **M4 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C) PASSED**
+
+**Defect (audited).** REM-M4-G-FIX1 trusted any **exact-type**
+`zoneinfo.ZoneInfo`. But `ZoneInfo.from_file(fileobj, key=...)` builds an exact
+`ZoneInfo` from caller-supplied **TZif bytes**, so a forged single-`ttinfo`
+offset (±23:59) could move a genuinely post-cutoff instant before the cutoff and
+turn it `ELIGIBLE` — in **both** `resolve_cutoff_eligibility` and
+`resolve_cutoff_snapshot`, on both the availability and cutoff vectors. The
+existing 324-test M4 suite did **not** catch it (an M8-style probe passed).
+Fixed offsets via `datetime.timezone` were an equivalent (unfixed) vector.
+
+**Fix — UTC-only boundary, object identity, no conversion.**
+- Removed the `zoneinfo` import, `_TRUSTED_TZ_TYPES`, and `_is_trusted_tz`.
+  Added `_is_canonical_utc_tz(tz) → tz is timezone.utc` (**identity**, not
+  equality) and `_is_canonical_utc(dt) → type(dt) is datetime and dt.tzinfo is
+  timezone.utc`.
+- `_to_utc(dt)` returns `None` unless `dt` is canonical UTC; otherwise it
+  **rebuilds** a plain base `datetime` from integer components. It never calls
+  `astimezone`, so no tzinfo is consulted and no wall time is converted.
+- `_to_utc_for(dt, code)` returns `(None, NON_UTC_TIMEZONE)` for an exact
+  `datetime` with a non-None tzinfo that is not the canonical `timezone.utc`
+  object; otherwise `(None, code)` for naive/wrong-type/subclass
+  (`NAIVE_TIMESTAMP` / `CUTOFF_INVALID`). Decided from object identity alone.
+- Reason code `UNTRUSTED_TIMEZONE` replaced by `NON_UTC_TIMEZONE`.
+- Removed the now-dead `_is_aware` (no production caller after FIX2; the a02
+  contract tests patch `data.pit_contracts._is_aware`, a different module).
+
+**Producer path tightened (`data/filing_facts.py::availability_for`).** The
+explicit `filing_timestamp` branch now accepts only an exact `datetime` whose
+`tzinfo is timezone.utc`; a naive, non-UTC, `ZoneInfo`, or subclassed timestamp
+returns `None` (the fact is refused upstream) instead of being preserved
+verbatim. The conservative default path already returns canonical UTC (via
+`.astimezone(timezone.utc)`), so ordinary filings are unaffected.
+
+**What the boundary proves — and does not.** It enforces *representation*: an
+accepted instant is a canonical UTC value, and no caller-supplied offset can be
+used to reinterpret it. It does **not** prove the source instant is authentic
+(a caller could still pass a canonical-UTC value that is simply wrong). See §13.
+
+**Tests (group FIX2, 28 public-API tests).**
+- A: forged `ZoneInfo` via `ZoneInfo.from_file` with ±23:59 offsets (incl. the
+  same `key` as a legitimate zone) and a forged cutoff — all `REFUSED` with
+  `NON_UTC_TIMEZONE`, never `ELIGIBLE`, in both APIs. The exact audit scenario
+  (honest NY post-cutoff vs forged NY) is never `ELIGIBLE`.
+- B: non-UTC fixed offsets (+23:59, −23:59, ±1/5/8/12 h) and a separately
+  constructed zero-offset `timezone(timedelta(0), "UTC")` are `REFUSED`;
+  canonical `timezone.utc` (and the interned `timezone(timedelta(0))`) are
+  accepted.
+- C: every hostile custom `tzinfo` (counting/stateful/None/raising/non-timedelta/
+  out-of-range/negative) is refused, and a call-counter proves no method is
+  invoked; hostile cutoffs refused on both APIs.
+- D: canonical-UTC controls eligible; ±1 µs cutoff boundary; `datetime.min/max`
+  UTC never crash; producer default path eligible; direct construction eligible.
+- E: cross-API no-disagreement for forged `ZoneInfo` (availability + cutoff);
+  stateful tz never yields API disagreement; producer rejects a non-UTC
+  `filing_timestamp` and passes canonical UTC through.
+
+**Real source-level mutation (production module, restored byte-identically —
+`a72b0a8fdb9193664098cbcd00feb07f9df9307e77c18df78b6c0b6836b82c7f`).** All nine
+KILLED by the full M4 suite (integrity + patch-mutation files):
+
+| # | mutant | result | killed by (approx.) |
+|---|---|---|---|
+| M1 | re-allow any `ZoneInfo` (FIX1 regression) | KILLED | 17 fail (group FIX2/Z) |
+| M2 | accept any non-None tz | KILLED | 42 fail |
+| M3 | `==` instead of `is` (named zero-offset slips in) | KILLED | 1 fail (`test_fx2_b4`) |
+| M4 | `_to_utc` drops the canonical-UTC guard | KILLED | 50 fail |
+| M5 | `_is_exact_datetime` uses `isinstance` (subclasses) | KILLED | 9 fail |
+| M6 | `_to_utc_for` returns the generic code, not `NON_UTC_TIMEZONE` | KILLED | 42 fail |
+| M7 | `_is_canonical_utc` drops the tz check | KILLED | 50 fail |
+| M8 | `_is_canonical_utc` drops the exact-datetime check | KILLED | 56 fail |
+| M9 | `_to_utc_for` never emits `NON_UTC_TIMEZONE` | KILLED | 42 fail |
+
+**Results.**
+- **M4 focused suite:** **352 passed** (324 prior, updated to the new policy, + 28
+  group FIX2).
+- **M2 + M3 + M4:** **860 passed** — no M1/M2/M3 contract change.
+- **Full `tests/` suite:** **3877 passed, 7 skipped, 2 failed**. The 2 failures are
+  the pre-existing `tests/test_c_f2_env_isolation.py` env-isolation tests
+  (identical on pristine `58e8e12`); +28 over baseline's 3849 is exactly group
+  FIX2. Zero regressions.
+- **Determinism:** the 28 FIX2 tests pass under `PYTHONHASHSEED` 0/1/42/12345; a
+  forged-zone verdict and its snapshot fingerprint are byte-identical across
+  seeds (`refused` / `NON_UTC_TIMEZONE` / same fingerprint).
+- **Lint:** `ruff check --select E4,E7,E9,F` on the changed files — all checks
+  passed (the project's gate; the ruff-default ruleset flags pre-existing
+  style-only items across the repo, unchanged in kind).
+
+**Scope.** Modifies only `data/pit_cutoff_resolver.py`,
+`data/filing_facts.py` (producer `filing_timestamp` branch only),
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`, and this M4 audit doc. No
+M1/M2/M3 contract change beyond the tightened producer timestamp branch. No
+production valuation / SOLVED / Telegram / backtest change. No M5. No
+commit/push/merge. `.agent_tmp/` and `docs/design/` preserved.
+
+**Independent review record.** Role B (independent adversarial audit) and Role C
+(final acceptance) both PASSED with no BLOCKER/HIGH/MEDIUM findings; the only
+findings were one LOW documentation phrasing (F1, corrected by DOC-FIX1) and one
+informational note (F2, representation ≠ authenticity, already accurate). Both
+roles verified the implementation at sha256
+`a72b0a8fdb9193664098cbcd00feb07f9df9307e77c18df78b6c0b6836b82c7f`, which is the
+current checkout. Evidence: `.agent_tmp/t18-a03-m4-g-fix2-role-b/` and
+`.agent_tmp/t18-a03-m4-g-fix2-role-c/`. DOC-FIX1 (documentation-only, three hunks)
+corrected the stale §2/§3 timezone wording; it did not re-verify the implementation.
