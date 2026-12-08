@@ -80,7 +80,14 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 
 ## 4. Filing / accession / amendment handling
 
-- Identical duplicates (same accession **and** same value) collapse to one.
+- **Exact duplicates collapse to one.** Two observations are identical only when
+  they agree on *all* material evidence — same accession, value, availability,
+  filed date, form, provenance and authorization evidence. Collapse is decided
+  on the full verdict fingerprint, not on (accession, value) alone (REM-M4-C).
+- Same accession, materially different evidence (differing availability, filed,
+  form, provenance, …) → ambiguous evidence for one accession →
+  `MULTIPLE_OBSERVATIONS` → REFUSED. It is **never** silently collapsed to one,
+  and the representative can never be chosen by input order (REM-M4-C).
 - Same accession, differing value → `DUPLICATE_ACCESSION_CONFLICT` → REFUSED.
 - Different accessions, differing value → `CONFLICTING_FILINGS` → REFUSED.
 - Different accessions, same value → `MULTIPLE_OBSERVATIONS` → REFUSED
@@ -96,10 +103,16 @@ mapping_decisions=None, policy=..., require_concept_mapping=False)
 ## 5. Conflict policy
 
 Conflict is decided only among observations that are **time-qualified at the
-cutoff**. Only exact (accession, value) duplicates are equivalent. Equal value
-across distinct filings is **not** evidence of equivalence. Conflicts retain the
-full candidate evidence and a stable reason code. Input order never affects the
-status, reason codes, candidate ordering, or fingerprint.
+cutoff**. Only observations identical on all material evidence (same accession,
+value, availability, filed, form, provenance, authorization) are equivalent.
+Equal value across distinct filings is **not** evidence of equivalence.
+Conflicts retain the full candidate evidence and a stable reason code.
+
+**Determinism (REM-M4-C).** Candidate ordering uses a *total* key — the four
+identity fields plus the verdict fingerprint — and duplicate detection uses the
+full verdict fingerprint. Therefore, for a fixed evidence set, **input order
+never affects the status, reason codes, candidate ordering, or fingerprint**,
+in every permutation. This guarantee is permutation-tested (group U).
 
 ## 6. Output evidence
 
@@ -114,7 +127,11 @@ selected verdict (or None), all candidate verdicts (with their own statuses),
 cutoff, policy version.
 
 `PitCutoffSnapshot`: aggregate status, sorted codes, cutoff, per-key decisions,
-policy version. `eligible_facts()` returns the selected eligible verdicts.
+policy version. `eligible_facts()` returns the selected eligible verdicts **only
+when the aggregate status is `ELIGIBLE`**; for any other aggregate status it
+returns an empty tuple, so a consumer can never mistake a partial set of eligible
+decisions for a valid snapshot (REM-M4-E, F6). Use `decisions` for per-decision
+inspection.
 
 `fingerprint()` covers cutoff, policy version, every decision, every candidate,
 every reason code and the selected identity — so it cannot be narrowed without
@@ -977,3 +994,118 @@ agent-state documentation. No M1/M2/M3 contract change. No production valuation
 import/integration; no WACC/ERP/DCF/SOLVED/Telegram/backtest change. No M5. `main`
 unchanged at `730702d772c56c3ec1150dce4a79f58e9afcb76d`. No force/reset/rebase/PR/
 merge. `.agent_tmp/` and `docs/design/` preserved.
+
+# REM-M4-A-E — remediation after independent audit (blockers B1/B2/B3, F2/F5/F6)
+
+An independent audit of `b67289d` found three blockers and two residual risks.
+This section records the remediation. It does **not** claim M4 VERIFIED; a fresh
+independent audit is required.
+
+## REM-M4-A — exact-type observation/provenance trust boundary (blocker B1)
+
+**Defect.** `_is_genuine_observation()` used `isinstance`. A `SecProvenance`
+subclass overriding `issues()` to return `()` could hide a genuine provenance
+defect (invalid CIK / empty form / empty source hash) and force a **false
+ELIGIBLE**. `FilingFactObservation` subclasses could similarly override
+`availability` / `value`.
+
+**Fix.** Require the *exact* trusted types —
+`type(obj) is FilingFactObservation and type(obj.provenance) is SecProvenance` —
+rejecting every subclass, mirroring the exact-type checks already applied to
+`bool` / `MappingStatus` / `ConceptIdentity` / `EligibilityResult` /
+`MappingDecision`. A rejected input is REFUSED with `OBSERVATION_INVALID`; it can
+never reach ELIGIBLE. No overridable method is trusted for eligibility.
+
+**Tests (group S, 5).** Provenance subclass hiding `issues()`; subclass with
+invalid CIK / empty form / empty hash; observation subclass overriding
+`availability`; observation subclass overriding `value`; plus a control proving
+a genuine exact-type observation is still ELIGIBLE. Both public APIs asserted.
+
+## REM-M4-B — availability-floor arithmetic fails closed (blocker B2)
+
+**Defect.** A type-valid extreme `filed` (e.g. `date.max`) made
+`availability_for()` raise `OverflowError` from `filed + timedelta(days=1)`; the
+exception escaped the public API.
+
+**Fix.** A narrow `try/except Exception` around *only* the floor computation maps
+any failure to `AVAILABILITY_UNRESOLVABLE` (REFUSED). It never becomes
+eligibility, never substitutes a date, and never uses `period_end`. The handler is
+scoped to the floor, not the whole resolver; `BaseException` is not caught.
+
+**Tests (group T, 5).** `filed=date.max`; floor raising `OverflowError`; floor
+raising a generic exception; fingerprint stability for the refused extreme date;
+valid filing date unchanged. Both public APIs.
+
+## REM-M4-C — deterministic duplicate/conflict semantics (blocker B3)
+
+**Defect.** Dedup used `(accession, value)` and the candidate sort key omitted
+availability/filed/form, so two same-accession+same-value observations differing
+in other evidence produced order-dependent candidate ordering and fingerprint,
+falsifying the documented guarantee.
+
+**Policy (Option B — deterministic conflict refusal, with total ordering).**
+Identical observations are those agreeing on *all* material evidence, decided on
+the full verdict fingerprint. A same-accession set whose members differ in any
+material evidence is ambiguous and is REFUSED with `MULTIPLE_OBSERVATIONS`,
+deterministically and independent of input order; the representative can never be
+chosen by iteration order. Candidate ordering uses a *total* key (four identity
+fields + verdict fingerprint), so ordering is stable too. Nothing materially
+distinct is discarded; conflicting evidence never increases eligibility.
+
+**Tests (group U, 8).** Exhaustive permutations for: same accession+value with
+differing availability / filed / form; exact duplicate; same accession differing
+value; different accessions differing value; a no-material-disappears check; and a
+conflict-never-increases-eligibility check. Each asserts identical status, codes,
+candidate ordering and fingerprint across permutations.
+
+## REM-M4-D — M2 evidence preservation regression tests (risk F5)
+
+Three historical real-source mutations (M2D mapping-invalid, M2C closure
+`refuse()`, M3N not-accepted) had survived. The implementation preserved the
+evidence but nothing guarded it. **Tests (group V, 6)** assert M2 evidence
+(`m2_eligible` True/False/None distinct, `m2_codes`) survives through the verdict,
+`as_dict()`, the snapshot decision candidate and the snapshot fingerprint on the
+mapping-invalid, closure-refusal and not-accepted paths. All three historical
+mutations are now killed.
+
+## REM-M4-E — iteration fail-closed (F2) and aggregate-gated `eligible_facts()` (F6)
+
+**F2.** A hostile `Sequence` raising mid-iteration escaped the API. The snapshot
+loop now catches ordinary exceptions from `iter()` and `next()`, retains verdicts
+already observed (audit evidence) but forces aggregate status REFUSED with an
+explicit `OBSERVATION_INVALID` code. `BaseException` (e.g. `KeyboardInterrupt`) is
+deliberately not caught.
+
+**F6.** `eligible_facts()` could return a partial set of eligible facts while the
+aggregate status was REFUSED. It now returns `()` whenever the aggregate status is
+not `ELIGIBLE`; `decisions` remains available for per-decision inspection.
+
+**Tests (group W, 9).** Mid-iteration raise; `__iter__` raise; `__len__` raise;
+`KeyboardInterrupt` propagation; all-eligible; eligible+refused (empty);
+eligible+ineligible (only eligible surfaced); empty snapshot; invalid cutoff.
+
+## REM results
+
+- M4 focused suite → **248 passed** (was 215; +33: S5 + T5 + U8 + V6 + W9).
+- M2+M3 → **508 passed**.
+- Full suite → **3775 passed, 7 skipped, 1 error, 2 failed**. The 1 error
+  (`scripts/test_phase1_refactoring.py::test_share_count`, missing `ticker`
+  fixture) and the 2 failures (`tests/test_c_f2_env_isolation.py::…`) are
+  **pre-existing on the untouched `origin/main` baseline** (verified by running
+  the full suite on a pristine `58e8e12` worktree: identical 2 failed / 1 error).
+  They are unrelated to M4 and are not counted as passes.
+
+## REM real source-level mutation (production module, restored byte-identically)
+
+Nine mutations, one at a time, each restored and SHA-verified
+(`bb01a9bb292e767ec449b982cc76fd4cc8a422624e1beedb0558699e03825e01`): B1
+(isinstance acceptance), B2 (remove floor guard), B3 (dedup by accession+value;
+remove fingerprint tiebreak), M2D, M2C, M3N, F2 (let mid-iteration escape), F6
+(bypass aggregate gate). **All nine KILLED.**
+
+## REM scope
+
+Modifies only `data/pit_cutoff_resolver.py`, the M4 integrity test file, and this
+M4 audit doc. No M1/M2/M3 contract change. No production valuation/SOLVED/
+Telegram/backtest change. No M5. No force/reset/rebase/PR/merge. `.agent_tmp/` and
+`docs/design/` preserved.

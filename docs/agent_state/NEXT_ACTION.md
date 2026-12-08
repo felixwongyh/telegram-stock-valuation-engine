@@ -442,8 +442,10 @@ REVIEW.** No M5.
 - M4 **215 passed**; M2+M3 **508 passed**; full **3733 passed / 7 skipped / 1
   pre-existing error**.
 
-**NEXT ACTION:** independent review of FIX4-FIX2-FIX1-FIX1
-(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX2-FIX1-FIX1,
-`data/pit_cutoff_resolver.py` `_refuse_invalid_cutoff`, group R in
-`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
-VERIFIED until review passes.
+**NEXT ACTION:** fresh independent audit of REM-M4-A-E
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §REM-M4-A-E,
+`data/pit_cutoff_resolver.py`, groups S/T/U/V/W in
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). This remediates the three
+blockers (B1 false-ELIGIBLE subclass, B2 floor crash, B3 order-dependent
+duplicate) and risks F2/F5/F6 from the audit of `b67289d`. Do NOT begin M5 or
+claim M4 VERIFIED until that fresh audit passes.
