@@ -657,7 +657,9 @@ with `dataclasses.replace()` differing **only** in `mapping_authorized` /
 field and every non-authorization `as_dict()` entry is identical; (2) the
 authorization fields differ and `as_dict()` exposes the change; (3) `fingerprint()`
 differs; (4) negative control — when the payload drops the two authorization
-fields (patched), the fingerprints collide, so the guarantee fails.
+fields (patched), the fingerprints collide, so the guarantee fails. A
+`assert set(p_base) == set(p_changed)` guard precedes the per-key comparison so a
+differing payload key set cannot slip past the loop (independent-review hardening).
 
 **Load-bearing proof (real source-level):** deleting the two authorization fields
 from `PitObservationVerdict._payload` in `data/pit_cutoff_resolver.py` makes the
