@@ -1489,6 +1489,7 @@ def test_o_fingerprint_changes_with_authorization_evidence():
         assert getattr(base, f.name) == getattr(changed, f.name), f.name
     # And the non-authorization payload is identical too.
     p_base, p_changed = base.as_dict(), changed.as_dict()
+    assert set(p_base) == set(p_changed)
     for key in set(p_base) - skip:
         assert p_base[key] == p_changed[key], key
 
