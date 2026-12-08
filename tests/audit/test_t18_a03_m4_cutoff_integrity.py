@@ -1513,3 +1513,118 @@ def test_o_fingerprint_changes_with_authorization_evidence():
 
     with patch.object(m4.PitObservationVerdict, "_payload", stripped):
         assert base.fingerprint() == changed.fingerprint()
+
+
+# ===========================================================================
+# P. T18-A03-M4-FIX4-FIX2 — snapshot fail-closed
+#    B1: an empty snapshot proves nothing -> REFUSED (never INELIGIBLE/ELIGIBLE).
+#    B2: an invalid cutoff must preserve every per-observation (keyed) verdict
+#        instead of silently dropping it; aggregate is REFUSED.
+# ===========================================================================
+def test_p_empty_snapshot_valid_cutoff_refused():
+    snap = resolve_cutoff_snapshot([], CUT)
+    assert snap.status is CutoffStatus.REFUSED
+    assert snap.codes() == ("NO_OBSERVATIONS",)
+    assert snap.decisions == ()
+    assert snap.eligible_facts() == ()
+
+
+def test_p_empty_snapshot_none_cutoff_refused():
+    snap = resolve_cutoff_snapshot([], None)
+    assert snap.status is CutoffStatus.REFUSED
+    assert snap.codes() == ("NO_OBSERVATIONS",)
+    assert snap.decisions == ()
+
+
+def test_p_empty_snapshot_is_not_ineligible_and_has_no_verdicts():
+    # Explicitly guards against the old bug: empty -> INELIGIBLE with no codes.
+    snap = resolve_cutoff_snapshot([], CUT)
+    assert snap.status is not CutoffStatus.INELIGIBLE
+    assert snap.status is not CutoffStatus.ELIGIBLE
+    assert snap.codes() != ()
+    # No phantom per-observation verdict is fabricated from empty input.
+    assert all(d.candidates == () for d in snap.decisions)
+
+
+def test_p_empty_snapshot_evidence_is_stable_and_consistent():
+    a = resolve_cutoff_snapshot([], CUT)
+    b = resolve_cutoff_snapshot([], CUT)
+    assert a.as_dict() == b.as_dict()
+    assert a.fingerprint() == b.fingerprint()
+    d = a.as_dict()
+    assert d["status"] == "refused"
+    assert d["reason_codes"] == ["NO_OBSERVATIONS"]
+    assert d["decisions"] == []
+    # fingerprint commits to the aggregate status + codes
+    assert isinstance(a.fingerprint(), str) and len(a.fingerprint()) == 64
+
+
+def test_p_invalid_cutoff_preserves_single_keyed_verdict():
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None)
+    assert snap.status is CutoffStatus.REFUSED
+    assert len(snap.decisions) == 1
+    dec = snap.decisions[0]
+    assert dec.concept == "Revenues"
+    assert dec.status is CutoffStatus.REFUSED
+    assert dec.selected is None
+    assert len(dec.candidates) == 1
+    verdict = dec.candidates[0]
+    assert verdict.status is CutoffStatus.REFUSED
+    assert "CUTOFF_INVALID" in verdict.codes()
+    # Identity/evidence is retained, not dropped.
+    assert verdict.concept == "Revenues"
+    assert verdict.accession_number == ACCN
+    assert verdict.cutoff_utc is None
+
+
+def test_p_invalid_cutoff_preserves_all_identifiable_verdicts():
+    a = obs(FLOOR, accn=ACCN, concept="Revenues", value=100.0)
+    b = obs(FLOOR, accn=ACCN2, concept="Assets", value=2.0)
+    snap = resolve_cutoff_snapshot([a, b], None)
+    assert snap.status is CutoffStatus.REFUSED
+    assert len(snap.decisions) == 2
+    by_concept = {d.concept: d for d in snap.decisions}
+    assert set(by_concept) == {"Revenues", "Assets"}
+    for dec in snap.decisions:
+        assert dec.status is CutoffStatus.REFUSED
+        assert "CUTOFF_INVALID" in dec.codes()
+
+
+def test_p_invalid_cutoff_preserves_authorization_evidence():
+    # A genuine mapping is supplied; even though the cutoff is invalid, the
+    # per-observation verdict must retain the authorization outcome + identity.
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None,
+                                   mapping_decisions={ACCN: real_decision("exact")})
+    assert snap.status is CutoffStatus.REFUSED
+    verdict = snap.decisions[0].candidates[0]
+    assert verdict.status is CutoffStatus.REFUSED
+    assert "CUTOFF_INVALID" in verdict.codes()
+    # The mapping evidence is preserved (authorized=False here because cutoff is
+    # checked first, but the identity is captured and never fabricated).
+    d = verdict.as_dict()
+    assert "mapping_identity" in d
+    assert "mapping_authorized" in d
+
+
+def test_p_invalid_cutoff_no_duplicate_or_overwritten_verdicts():
+    # Two distinct observations must each yield their own verdict (no overwrite).
+    a = obs(FLOOR, accn=ACCN, concept="Revenues", value=100.0)
+    b = obs(FLOOR, accn=ACCN2, concept="Assets", value=2.0)
+    snap = resolve_cutoff_snapshot([a, b], None)
+    accns = sorted(v.accession_number for d in snap.decisions for v in d.candidates)
+    assert accns == [ACCN, ACCN2]
+
+
+def test_p_invalid_cutoff_does_not_become_ineligible():
+    # B2: an invalid cutoff must NEVER yield INELIGIBLE for the aggregate.
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], None)
+    assert snap.status is not CutoffStatus.INELIGIBLE
+
+
+def test_p_valid_cutoff_single_observation_still_eligible():
+    # No regression: the fix must not change valid-cutoff behaviour.
+    snap = resolve_cutoff_snapshot([obs(FLOOR)], CUT)
+    assert snap.status is CutoffStatus.ELIGIBLE
+    assert snap.codes() == ()
+    assert len(snap.decisions) == 1
+    assert snap.decisions[0].status is CutoffStatus.ELIGIBLE
