@@ -448,6 +448,45 @@ def test_e_is_extension_not_bool_refused(bad):
     assert "MAPPING_PROVENANCE_INVALID" in cs
 
 
+def test_e_mapping_evidence_rejects_duck_typed_source_identity():
+    """FIX-E: MappingEvidence.issues() must reject a non-ConceptIdentity source.
+
+    A caller can construct MappingEvidence directly (bypassing the M2 bridge), so
+    the runtime-type check lives in MappingEvidence.issues() itself. A duck-typed
+    object that mimics every ConceptIdentity attribute must NOT be accepted: it is
+    refused with MAPPING_PROVENANCE_INVALID, and resolve_concept never returns
+    EXACT/ACCEPTED. Without this guard a forged identity could be treated as a
+    genuine one and produce a false mapping.
+    """
+
+    class DuckIdentity:
+        # Mimics every attribute ConceptIdentity exposes, but is not one.
+        qname = "us-gaap:Revenues"
+        namespace = USGAAP_NS
+        taxonomy = "us-gaap"
+        taxonomy_version = "2023"
+        is_extension = False
+        source_evidence_id = "e"
+        source_sha256 = SHA
+        prefix_bindings = None
+
+        def issues(self):  # pragma: no cover - must never be trusted
+            return ()
+
+    ev = MappingEvidence(
+        source_identity=DuckIdentity(),
+        source_definition=defn(),
+        target_candidates=(defn(),),
+        rules=(rule(),),
+    )
+    assert "MAPPING_PROVENANCE_INVALID" in {c.value for c in ev.issues()}
+
+    d = resolve_concept(ev)
+    assert d.status is MappingStatus.REFUSED
+    assert "MAPPING_PROVENANCE_INVALID" in codes(d)
+    assert not d.accepted
+
+
 def test_e_empty_taxonomy_refused():
     identity, cs = concept_identity_from_observation(
         _obs(), taxonomy="", namespace=USGAAP_NS, taxonomy_version="2023")
