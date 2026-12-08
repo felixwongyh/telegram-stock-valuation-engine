@@ -283,11 +283,56 @@ def assess_price_basis(
     )
 
 
+class OutputQualification(str, Enum):
+    """Four-state user-facing qualification shared across output surfaces.
+
+    Distinct from the mathematical ``SolverStatus``: a valuation can be SOLVED
+    (math) while its price basis is UNVERIFIABLE (data identity). Collapsing the
+    two is forbidden — see T18-A06 design §3.
+    """
+
+    QUALIFIED = "qualified"            # basis verified (genuine timestamps present)
+    UNVERIFIABLE = "unverifiable"      # a required timestamp is missing (shown, marked)
+    BLOCKED = "blocked"                # definite violation (value withheld)
+    NOT_APPLICABLE = "not_applicable"  # no market price to qualify
+
+
+def output_qualification(
+    data: Any,
+    *,
+    valuation_cutoff: Optional[datetime] = None,
+    stale_window: timedelta = DEFAULT_STALE_WINDOW,
+    future_tolerance: timedelta = DEFAULT_FUTURE_TOLERANCE,
+) -> OutputQualification:
+    """Map a market snapshot to the four-state output contract.
+
+    Thin, single-source-of-truth projection over :func:`assess_price_basis` so the
+    dashboard, benchmark and any future surface speak the same four words instead
+    of re-deriving temporal rules. Never fabricates evidence; never upgrades.
+    """
+    assessment = assess_price_basis(
+        data,
+        valuation_cutoff=valuation_cutoff,
+        stale_window=stale_window,
+        future_tolerance=future_tolerance,
+    )
+    if assessment.blocks_per_share:
+        return OutputQualification.BLOCKED
+    if assessment.status == PriceBasisStatus.CONSISTENT:
+        return OutputQualification.QUALIFIED
+    # UNVERIFIABLE with no price at all => not applicable; otherwise UNVERIFIABLE.
+    if assessment.reason_code == PriceBasisReason.PRICE_OR_SHARES_INVALID:
+        return OutputQualification.NOT_APPLICABLE
+    return OutputQualification.UNVERIFIABLE
+
+
 __all__ = [
     "PriceBasisStatus",
     "PriceBasisReason",
     "PriceBasisAssessment",
+    "OutputQualification",
     "assess_price_basis",
+    "output_qualification",
     "DEFAULT_STALE_WINDOW",
     "DEFAULT_FUTURE_TOLERANCE",
 ]

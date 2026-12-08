@@ -1052,7 +1052,53 @@ class ValuationReportBuilder:
                 f"_依据：{_basis}_",
             ])
 
-        ev_line = f"**企业价值:** {_fmt_money(m.enterprise_value)}{contract.metric_note('EV')}"
+        # ---- T18-A06: price-basis (temporal) gate -----------------------------
+        # The share-basis gate above covers unit/class mismatch. It says nothing
+        # about WHEN the quote was taken. Every figure below is price-derived
+        # (market cap = price×shares, P/E = price/EPS, P/B = price/BVPS, EV built
+        # from market cap), so a quote that is provably future-dated or stale
+        # makes all of them wrong. Use the single shared gate — never re-derive
+        # temporal rules here — and branch on its verdict:
+        #   BLOCKED      -> withhold the price-derived lines (do NOT print the
+        #                   suspect price as "current"), keep basis-independent ones.
+        #   UNVERIFIABLE -> show the values but mark the price basis unverified
+        #                   (quote instant unknown). Never render as verified.
+        #   QUALIFIED    -> unchanged; a genuine quote timestamp was verified.
+        from analysis.price_basis_qualification import assess_price_basis, PriceBasisStatus
+        from datetime import datetime as _dt, timezone as _tz
+        # Render-time cutoff: a display must never present a provably future-dated
+        # quote as current, and (because ``assess_price_basis`` blocks only on a
+        # *genuine* timestamp) passing a cutoff does NOT block an ordinary
+        # timestamp-less live quote — that stays UNVERIFIABLE. Staleness is
+        # evaluated only against a genuine quote instant, never against fetch time.
+        _pb = assess_price_basis(data, valuation_cutoff=_dt.now(_tz.utc))
+
+        if _pb.blocks_per_share:
+            _pb_withheld = "⚠️ 不予展示（报价时间基准不可信）"
+            _eb_pb = resolve_effective_beta(data, dcf_breakdown)
+            return "\n".join([
+                "**当前价格:** ⚠️ 不予采用（报价时间基准异常，价格不可信）",
+                f"**市值:** {_pb_withheld}",
+                f"**企业价值:** {_pb_withheld}",
+                f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
+                f"| **净债务:** {_fmt_money(m.net_debt)}{contract.metric_note('NetDebt')}",
+                f"**每股账面价值:** {_pb_withheld}",
+                f"**贝塔系数:** {_fmt_num(_eb_pb.beta, 2)}",
+                f"**滚动市盈率:** {_pb_withheld}",
+                f"**市净率 (P/B):** {_pb_withheld}",
+                f"**股息收益率:** {_fmt_pct(m.dividend_yield)}",
+                f"_依据：{_pb.note()}_",
+            ])
+
+        # UNVERIFIABLE: the quote exists but its instant is unknown. Show the
+        # values (withholding every live metric would be its own regression) but
+        # state plainly that the price basis is unverified, so a verified-looking
+        # market cap / P/E / P/B is impossible. QUALIFIED adds no marker.
+        _unverified = _pb.status is PriceBasisStatus.UNVERIFIABLE
+        _price_note = " ⚠️（报价时间基准未核实）" if _unverified else ""
+        _derived_note = " ⚠️（基于未核实报价时间）" if _unverified else ""
+
+        ev_line = f"**企业价值:** {_fmt_money(m.enterprise_value)}{_derived_note}{contract.metric_note('EV')}"
         net_debt_line = (
             f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
             f"| **净债务:** {_fmt_money(m.net_debt)}{contract.metric_note('NetDebt')}"
@@ -1060,7 +1106,7 @@ class ValuationReportBuilder:
         if contract.meaning("EV_EBITDA") is MetricMeaning.NOT_MEANINGFUL:
             ev_ebitda_line = f"**EV/EBITDA:** N/M{contract.metric_note('EV_EBITDA')}"
         else:
-            ev_ebitda_line = f"**EV/EBITDA:** {_fmt_num(m.ev_to_ebitda, 1)}{contract.metric_note('EV_EBITDA')}"
+            ev_ebitda_line = f"**EV/EBITDA:** {_fmt_num(m.ev_to_ebitda, 1)}{_derived_note}{contract.metric_note('EV_EBITDA')}"
 
         # Beta: single source of truth (resolve_effective_beta). The displayed β is
         # the exact CAPM β used by WACC and by the risk flags; when the raw
@@ -1076,15 +1122,15 @@ class ValuationReportBuilder:
             )
 
         lines = [
-            f"**当前价格:** {_fmt_share(m.current_price)}",
-            f"**市值:** {_fmt_money(m.market_cap)}",
+            f"**当前价格:** {_fmt_share(m.current_price)}{_price_note}",
+            f"**市值:** {_fmt_money(m.market_cap)}{_derived_note}",
             ev_line,
             net_debt_line,
-            f"**每股账面价值:** {_fmt_share(m.book_value_per_share)}",
+            f"**每股账面价值:** {_fmt_share(m.book_value_per_share)}{_derived_note}",
             beta_line,
-            f"**滚动市盈率:** {_fmt_num(m.trailing_pe or trailing_pe, 1)}",
+            f"**滚动市盈率:** {_fmt_num(m.trailing_pe or trailing_pe, 1)}{_derived_note}",
             ev_ebitda_line,
-            f"**市净率 (P/B):** {_fmt_num(m.price_to_book, 1)}",
+            f"**市净率 (P/B):** {_fmt_num(m.price_to_book, 1)}{_derived_note}",
             f"**股息收益率:** {_fmt_pct(m.dividend_yield)}",
         ]
         if fin_caveat:

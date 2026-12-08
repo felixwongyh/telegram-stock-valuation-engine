@@ -7,7 +7,7 @@ import asyncio
 import json
 import math
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import DEFAULT_DCF_CONFIG, YAHOO_ALLOW_SYNTHETIC_FALLBACK, DataSource, get_logger
@@ -1694,6 +1694,28 @@ class YahooFinanceProvider:
     # API fetches
     # ------------------------------------------------------------------
     @classmethod
+    def _epoch_to_utc(cls, value: Any) -> Optional[datetime]:
+        """Convert a provider epoch-seconds quote instant to a UTC datetime.
+
+        Returns ``None`` for a missing / zero / non-numeric value so the
+        price-basis gate records UNVERIFIABLE rather than being handed a
+        fabricated instant. A provider that supplies ``regularMarketTime`` is
+        the only path that yields a QUALIFIED basis for a live quote.
+        """
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            epoch = float(value)
+        except (TypeError, ValueError):
+            return None
+        if epoch <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(epoch, tz=timezone.utc).replace(tzinfo=None)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    @classmethod
     def _fetch_chart(cls, client, ticker: str) -> Dict[str, Any]:
         r = client.get(
             f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
@@ -2465,6 +2487,10 @@ class YahooFinanceProvider:
                 exchange = meta.get("exchangeName")
 
                 price: Optional[float] = None
+                # T18-A06: the genuine quote instant, captured alongside the price
+                # so the price-basis gate can VERIFY it instead of recording
+                # UNVERIFIABLE. Never derived from fetch time (as_of).
+                price_timestamp: Optional[datetime] = None
                 for k in ("regularMarketPrice", "chartPreviousClose", "previousClose"):
                     try:
                         v = meta.get(k)
@@ -2473,13 +2499,23 @@ class YahooFinanceProvider:
                             break
                     except (TypeError, ValueError):
                         continue
+                if price is not None:
+                    price_timestamp = self._epoch_to_utc(meta.get("regularMarketTime"))
                 if price is None:
                     ts_arr = chart.get("timestamp") or []
                     quotes = (chart.get("indicators") or {}).get("quote") or [{}]
                     if ts_arr and quotes:
-                        closes = [c for c in (quotes[0].get("close") or []) if c is not None]
-                        if closes:
-                            price = float(closes[-1])
+                        raw_closes = quotes[0].get("close") or []
+                        # Pair each bar's timestamp with its close so the last
+                        # non-null close keeps ITS OWN instant — dropping nulls
+                        # from ``closes`` alone would misalign the index.
+                        paired = [(t, c) for t, c in zip(ts_arr, raw_closes) if c is not None]
+                        if paired:
+                            last_ts, last_close = paired[-1]
+                            price = float(last_close)
+                            # The last non-null bar's own timestamp is a genuine
+                            # quote instant (not the fetch time).
+                            price_timestamp = self._epoch_to_utc(last_ts)
 
                 ts_data = self._fetch_timeseries(client, ticker_u, ["annual", "quarterly"])
                 extra = self._fetch_quote_summary_simple(client, ticker_u)
@@ -2812,6 +2848,7 @@ class YahooFinanceProvider:
                 as_of=datetime.utcnow(),
                 currency=currency,
                 current_price=price,
+                price_timestamp=price_timestamp,
                 market_cap=market_cap,
                 enterprise_value=(
                     market_cap + total_debt - cash_eq
