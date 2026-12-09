@@ -259,7 +259,8 @@ class SensitivityAnalyzer:
         return resolve_forecast_horizon(business_type_from_profile(profile))
 
     def _blocked_matrix(
-        self, data: FinancialData, title: str, profile: Any = None
+        self, data: FinancialData, title: str, profile: Any = None,
+        *, valuation_cutoff: Any = None,
     ) -> Optional[SensitivityMatrix]:
         """Return a withheld matrix when the grid must not be published.
 
@@ -283,7 +284,8 @@ class SensitivityAnalyzer:
         assessment = share_basis_gate(data)
         reason = assessment.note() if assessment.blocks_per_share else None
         if reason is None:
-            price = price_basis_gate(data)
+            # T18-A08: judge the grid against the parent valuation's cutoff.
+            price = price_basis_gate(data, valuation_cutoff=valuation_cutoff)
             reason = price.note() if price.blocks_per_share else None
         if reason is None and profile is not None:
             from analysis.model_eligibility import block_reason_for
@@ -306,6 +308,8 @@ class SensitivityAnalyzer:
         wacc_max: Optional[float] = None,
         tvg_min: Optional[float] = None,
         tvg_max: Optional[float] = None,
+        *,
+        valuation_cutoff: Any = None,
     ) -> SensitivityMatrix:
         from forecasts.forecast import ForecastEngine
         from config import ScenarioType
@@ -314,6 +318,7 @@ class SensitivityAnalyzer:
             data,
             "WACC vs Terminal Growth — Value per Share ($) (centered on actual base)",
             profile,
+            valuation_cutoff=valuation_cutoff,
         )
         if blocked is not None:
             return blocked

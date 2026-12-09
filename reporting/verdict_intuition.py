@@ -293,6 +293,7 @@ def build_valuation_verdict(
     data: Any,
     profile: Any,
     implied: Any,
+    valuation_cutoff: Any = None,
 ) -> ValuationVerdictCard:
     """Build ValuationVerdictCard from multiple upstream analysis outputs."""
     v = ValuationVerdictCard()
@@ -304,10 +305,16 @@ def build_valuation_verdict(
     # never drive a verified-looking 高估/低估 headline (the first thing a user
     # reads). Never upgrades a verdict; only annotates or withholds a comparison.
     from analysis.price_basis_qualification import (
-        OutputQualification, output_qualification_now, qualification_marker,
+        CutoffError, OutputQualification, output_qualification,
+        qualification_marker, resolve_valuation_cutoff,
     )
     try:
-        _pq = output_qualification_now(data)
+        # T18-A08: judged against the task cutoff, not a fresh clock read.
+        _pq = output_qualification(
+            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+        )
+    except CutoffError:
+        raise
     except Exception:
         _pq = None
 

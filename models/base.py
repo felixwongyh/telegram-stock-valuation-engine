@@ -2225,14 +2225,27 @@ def price_basis_gate(data: Any, *, valuation_cutoff: Any = None):
 
     The ONE place the price-basis temporal decision is made. ``ValuationModel.run``
     and every scenario/sensitivity entry point call it, so there is never a second
-    copy of the rule. Defaults the cutoff to the real clock for a live valuation.
-    """
-    from datetime import datetime, timezone
+    copy of the rule.
 
-    from analysis.price_basis_qualification import assess_price_basis
+    ``valuation_cutoff`` semantics (T18-A08):
+    * ``None`` — a *direct/test* caller made no cutoff claim. Default to a single
+      live clock read for backward compatibility (this is the documented
+      primitive behaviour). **Production orchestration never relies on this**: it
+      passes one canonical cutoff captured once per task.
+    * supplied — it must be a canonical-UTC instant; a naive/non-UTC/string/
+      subclass cutoff raises :class:`CutoffError` rather than being silently
+      coerced (an invalid cutoff must not decide future/stale).
+    """
+    from analysis.price_basis_qualification import (
+        assess_price_basis,
+        canonical_utc_cutoff,
+        live_valuation_cutoff,
+    )
 
     if valuation_cutoff is None:
-        valuation_cutoff = datetime.now(timezone.utc)
+        valuation_cutoff = live_valuation_cutoff()
+    else:
+        valuation_cutoff = canonical_utc_cutoff(valuation_cutoff)
     return assess_price_basis(data, valuation_cutoff=valuation_cutoff)
 
 
@@ -2457,6 +2470,13 @@ class ValuationModel(ABC):
         never forwards a security-shaped argument into ``calculate``.
         """
         _reject_security_kwargs(kwargs, where=f"{type(self).__name__}.run")
+        # T18-A08: the valuation cutoff is a *task* input, captured once by the
+        # orchestrator and threaded to every model. ``run`` consumes it here and
+        # forwards it to the price-basis gate, so no model reads the clock and
+        # every model in one task is judged against the same instant. It is
+        # popped so it is never passed into ``calculate`` (which has no such
+        # parameter). ``None`` keeps the direct/test caller's live default.
+        valuation_cutoff = kwargs.pop("valuation_cutoff", None)
         basis = share_basis_gate(data)
         # ``run`` mutates the result after ``calculate`` returns, so the guard's
         # per-call authorization is deferred and issued once, at the end.
@@ -2486,7 +2506,9 @@ class ValuationModel(ABC):
             result = self.calculate(data, profile, **kwargs)
             result = self._validate(result)
             result = apply_share_basis_gate(data, result)
-            result = apply_price_basis_gate(data, result)
+            result = apply_price_basis_gate(
+                data, result, valuation_cutoff=valuation_cutoff
+            )
             return _authorize_result(
                 _stamp_identity(result, _trusted_identity_of(self))
             )

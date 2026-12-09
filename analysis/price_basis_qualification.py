@@ -139,6 +139,84 @@ def _as_utc(value: Any) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
+class CutoffError(ValueError):
+    """Raised when a supplied valuation cutoff is not a canonical UTC instant.
+
+    A cutoff is a *decision input*, not a display value: it decides whether a
+    quote is future/stale. A naive, non-UTC-tz, string or ``datetime``-subclass
+    cutoff can move that decision (a subclass ``astimezone`` can shift a future
+    quote into the past). Such a value is refused outright rather than coerced —
+    the same fail-closed stance the M4 resolver takes for SEC evidence. See
+    T18-A08 design §1.
+    """
+
+
+def canonical_utc_cutoff(value: Any) -> datetime:
+    """Return ``value`` as a canonical-UTC ``datetime``, or raise ``CutoffError``.
+
+    Accepted: an *exact* ``datetime`` (never a subclass) whose ``tzinfo`` **is**
+    the canonical ``datetime.timezone.utc`` singleton. It is already a UTC
+    instant, so no conversion is applied — the value is rebuilt from integer
+    components so no subclass survives.
+
+    Rejected (distinct message each): ``None``, naive ``datetime``, a ``date``,
+    a string, a non-UTC tz (``ZoneInfo`` or fixed offset), and a ``datetime``
+    subclass. No method of the supplied tzinfo is ever called (identity check
+    only), so a forged tz cannot influence the result.
+    """
+    if value is None:
+        raise CutoffError("valuation cutoff is required but was None")
+    if isinstance(value, datetime) and type(value) is not datetime:
+        raise CutoffError(
+            f"valuation cutoff is a datetime subclass ({type(value).__name__}); "
+            "only an exact datetime is trusted"
+        )
+    if not isinstance(value, datetime):
+        raise CutoffError(
+            f"valuation cutoff must be a datetime, got {type(value).__name__}"
+        )
+    if value.tzinfo is None:
+        raise CutoffError(
+            "valuation cutoff is naive (no tzinfo); supply an aware UTC datetime"
+        )
+    if value.tzinfo is not timezone.utc:
+        raise CutoffError(
+            "valuation cutoff tzinfo is not the canonical datetime.timezone.utc "
+            f"({value.tzinfo!r}); supply UTC — it is never converted"
+        )
+    return datetime(
+        value.year, value.month, value.day,
+        value.hour, value.minute, value.second, value.microsecond,
+        tzinfo=timezone.utc,
+    )
+
+
+def live_valuation_cutoff() -> datetime:
+    """The ONE sanctioned live clock read: ``datetime.now(UTC)`` as canonical UTC.
+
+    Production orchestration (``ValuationPipeline.run``, benchmark ``collect``)
+    calls this exactly once per valuation task and passes the result down. No
+    downstream consumer may call it again (T18-A08 design §2).
+    """
+    return canonical_utc_cutoff(datetime.now(timezone.utc))
+
+
+def resolve_valuation_cutoff(value: Any = None) -> datetime:
+    """Return a canonical cutoff for a consumer boundary.
+
+    * supplied — validated via :func:`canonical_utc_cutoff` (invalid ⇒ raises).
+    * ``None`` — a direct/test caller made no task-cutoff claim: capture ONE
+      live instant now. This preserves the pre-A08 fail-safe default (the gate
+      must bite for a direct caller) while production threads one shared value
+      and never reaches this branch. Passing ``None`` straight to
+      ``assess_price_basis`` would instead *disable* the temporal check, which is
+      exactly the silent bypass A08 closes.
+    """
+    if value is None:
+        return live_valuation_cutoff()
+    return canonical_utc_cutoff(value)
+
+
 def _finite_positive(value: Any) -> bool:
     import math
 
@@ -336,9 +414,7 @@ def output_qualification_now(data: Any) -> "OutputQualification":
     real clock — the same default ``models.base.price_basis_gate`` uses — so the
     gate actually bites. Never fabricates evidence; never upgrades a status.
     """
-    from datetime import datetime, timezone
-
-    return output_qualification(data, valuation_cutoff=datetime.now(timezone.utc))
+    return output_qualification(data, valuation_cutoff=live_valuation_cutoff())
 
 
 def qualification_marker(q: OutputQualification) -> str:
@@ -361,6 +437,10 @@ __all__ = [
     "PriceBasisReason",
     "PriceBasisAssessment",
     "OutputQualification",
+    "CutoffError",
+    "canonical_utc_cutoff",
+    "live_valuation_cutoff",
+    "resolve_valuation_cutoff",
     "assess_price_basis",
     "output_qualification",
     "output_qualification_now",

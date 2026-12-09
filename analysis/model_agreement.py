@@ -693,7 +693,8 @@ class ModelAgreementAnalyzer:
         return ref, conflicts
 
     def analyze(self, results: Dict[str, ValuationResult], current_price: Optional[float] = None,
-                data: Optional[object] = None, profile: Optional[object] = None) -> ModelAgreement:
+                data: Optional[object] = None, profile: Optional[object] = None,
+                *, valuation_cutoff: Optional[object] = None) -> ModelAgreement:
         n_total = len(results)
         solved: Dict[str, float] = {}
         values_all: Dict[str, Optional[float]] = {}
@@ -1257,10 +1258,20 @@ class ModelAgreementAnalyzer:
             # price basis cannot be verified, and omit it entirely when the price
             # basis is a definite violation (the price must not be compared).
             from analysis.price_basis_qualification import (
-                OutputQualification, output_qualification_now, qualification_marker,
+                CutoffError, OutputQualification, output_qualification,
+                qualification_marker, resolve_valuation_cutoff,
             )
             try:
-                _pq = output_qualification_now(data) if data is not None else None
+                # T18-A08: use the task cutoff, not a fresh clock read.
+                _pq = (
+                    output_qualification(
+                        data,
+                        valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff),
+                    )
+                    if data is not None else None
+                )
+            except CutoffError:
+                raise
             except Exception:
                 _pq = None
             if _pq is not OutputQualification.BLOCKED:

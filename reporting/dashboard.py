@@ -785,6 +785,8 @@ class ValuationReportBuilder:
         coe_sensitivity: Optional[Dict[str, Any]] = None,
         op_sensitivity: Optional[Dict[str, Any]] = None,
         combined_scenario: Optional[Dict[str, Any]] = None,
+        *,
+        valuation_cutoff: Any = None,
     ) -> str:
         dash = DashboardReport()
         # Boundary: every model result and every optional scenario mapping is
@@ -812,9 +814,15 @@ class ValuationReportBuilder:
         # Resolve its temporal qualification ONCE here and thread it down, so no
         # surface re-derives the rule and none can present an unqualified price
         # comparison as verified.
-        from analysis.price_basis_qualification import output_qualification
-        from datetime import datetime as _dt, timezone as _tz
-        _pq = output_qualification(data, valuation_cutoff=_dt.now(_tz.utc))
+        from analysis.price_basis_qualification import (
+            output_qualification, resolve_valuation_cutoff,
+        )
+        # T18-A08: the report uses the ONE task cutoff (threaded in), not a
+        # fresh render-time clock read, so the solve layer and the render layer
+        # judge the quote against the same instant. ``None`` (a direct caller)
+        # resolves to a single live instant so the gate still bites.
+        _cutoff = resolve_valuation_cutoff(valuation_cutoff)
+        _pq = output_qualification(data, valuation_cutoff=_cutoff)
         # === 🔥 用户要求的直观判断总览：放在最前面，用户第一眼就能看到结论 ===
         overview = ValuationReportBuilder._intuitive_overview_section(profile)
         if overview:
@@ -822,7 +830,8 @@ class ValuationReportBuilder:
         dash.add_section("business", ValuationReportBuilder._business_section(data, profile))
         dash.add_section("ml_prob", ValuationReportBuilder._ml_probability_section(profile))
         dcf_breakdown = ValuationReportBuilder._extract_dcf_breakdown(model_results)
-        dash.add_section("market", ValuationReportBuilder._market_section(data, profile, dcf_breakdown))
+        dash.add_section("market", ValuationReportBuilder._market_section(
+            data, profile, dcf_breakdown, valuation_cutoff=_cutoff))
         basis_section = ValuationReportBuilder._share_basis_section(model_results, scenarios)
         if basis_section:
             dash.add_section("share_basis", basis_section)
@@ -1022,7 +1031,8 @@ class ValuationReportBuilder:
 
     @staticmethod
     def _market_section(data: FinancialData, profile: Optional[CompanyProfile] = None,
-                        dcf_breakdown: Optional[Dict[str, Any]] = None) -> str:
+                        dcf_breakdown: Optional[Dict[str, Any]] = None,
+                        *, valuation_cutoff: Any = None) -> str:
         m = data.market
         ttm = data.ttm
         # Caliber is an ENGINE output, not a render-time guess: the contract
@@ -1073,14 +1083,16 @@ class ValuationReportBuilder:
         #   UNVERIFIABLE -> show the values but mark the price basis unverified
         #                   (quote instant unknown). Never render as verified.
         #   QUALIFIED    -> unchanged; a genuine quote timestamp was verified.
-        from analysis.price_basis_qualification import assess_price_basis, PriceBasisStatus
-        from datetime import datetime as _dt, timezone as _tz
-        # Render-time cutoff: a display must never present a provably future-dated
-        # quote as current, and (because ``assess_price_basis`` blocks only on a
-        # *genuine* timestamp) passing a cutoff does NOT block an ordinary
-        # timestamp-less live quote — that stays UNVERIFIABLE. Staleness is
-        # evaluated only against a genuine quote instant, never against fetch time.
-        _pb = assess_price_basis(data, valuation_cutoff=_dt.now(_tz.utc))
+        from analysis.price_basis_qualification import (
+            assess_price_basis, PriceBasisStatus, resolve_valuation_cutoff,
+        )
+        # T18-A08: same task cutoff as the solve layer (threaded in), not a
+        # second render-time clock read. (Because ``assess_price_basis`` blocks
+        # only on a *genuine* timestamp, passing a cutoff does NOT block an
+        # ordinary timestamp-less live quote — that stays UNVERIFIABLE.)
+        _pb = assess_price_basis(
+            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+        )
 
         if _pb.blocks_per_share:
             _pb_withheld = "⚠️ 不予展示（报价时间基准不可信）"
@@ -2610,13 +2622,18 @@ class ValuationReportBuilder:
             for n in monte_carlo.notes[:3]:
                 lines.append(f"  • {n}")
         elif monte_carlo is not None and _n_sims == 0:
-            # T18-A07: a refused simulation (e.g. a blocked price basis) must
-            # state why it is absent, not fall silent — silence reads as "no
-            # simulation needed" when the truth is "simulation withheld".
+            # T18-A07/T18-A08: a refused simulation must state why it is absent,
+            # not fall silent — silence reads as "no simulation needed" when the
+            # truth is "simulation withheld". Keyed on the structured
+            # ``refusal_reason`` (machine-readable) OR the presence of notes, so
+            # a future refusal with an empty note list still cannot fall silent.
             _notes = getattr(monte_carlo, "notes", None) or []
-            if _notes:
+            _reason = getattr(monte_carlo, "refusal_reason", None)
+            if _reason is not None or _notes:
                 lines.append("")
                 lines.append("**蒙特卡洛模拟：** 已撤下")
+                if _reason is not None:
+                    lines.append(f"  • 撤下原因代码：`{_reason}`")
                 for n in _notes[:3]:
                     lines.append(f"  • {n}")
         lines.append("")

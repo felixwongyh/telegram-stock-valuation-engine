@@ -94,6 +94,12 @@ class MonteCarloResult:
     # annotate or withhold; ``price_timestamp`` records the quote instant used.
     qualification: Optional[str] = None
     price_timestamp: Optional[str] = None
+    # ---- T18-A08: machine-readable refusal reason -------------------------
+    # When the simulation is withheld (n_simulations == 0) this carries a stable
+    # code so a programmatic consumer does not have to parse the human ``notes``.
+    # ``None`` means the simulation ran. Values: ``price_basis_blocked``,
+    # ``insufficient_ttm``, ``not_applicable``, ``eligibility``.
+    refusal_reason: Optional[str] = None
 
     # ---- Reproducibility / audit metadata (Phase 2) -----------------------
     mode: str = MODE_BASE_CASE
@@ -308,12 +314,16 @@ class MonteCarloSimulator:
         from data.share_class import blocking_reason
 
         notes: List[str] = []
+        refusal_reason: Optional[str] = None
         basis_reason = blocking_reason(data)
         if basis_reason is not None:
             notes.append(basis_reason)
+            refusal_reason = "share_basis_blocked"
         ineligible = block_reason_for(profile, model)
         if ineligible is not None:
             notes.append(ineligible)
+            if refusal_reason is None:
+                refusal_reason = "eligibility"
         if not notes:
             return None
         return MonteCarloResult(
@@ -325,9 +335,10 @@ class MonteCarloSimulator:
             std_dev=0.0,
             notes=notes,
             is_bank=is_bank,
+            refusal_reason=refusal_reason,
         )
 
-    def _price_basis(self, data: FinancialData):
+    def _price_basis(self, data: FinancialData, valuation_cutoff: Any = None):
         """Return ``(OutputQualification, price_timestamp_iso)`` for ``data``.
 
         The Monte Carlo's probability statements are measured against
@@ -335,11 +346,23 @@ class MonteCarloSimulator:
         (reusing the single gate) so the caller can annotate or withhold the
         probability without re-deriving any rule. A failure to qualify is treated
         as ``None`` (no claim), never as "verified".
+
+        T18-A08: ``valuation_cutoff`` is the parent task's cutoff, threaded in so
+        the simulation never reads the clock itself (execution time must not
+        become evidence time). ``None`` keeps the direct/test live default.
         """
-        from analysis.price_basis_qualification import output_qualification_now
+        from analysis.price_basis_qualification import (
+            CutoffError, output_qualification, resolve_valuation_cutoff,
+        )
 
         try:
-            q = output_qualification_now(data)
+            q = output_qualification(
+                data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+            )
+        except CutoffError:
+            # An invalid cutoff is a caller error, not a data defect: surface it
+            # loudly rather than degrading to "no claim" (which would run the MC).
+            raise
         except Exception:
             q = None
         ts = getattr(getattr(data, "market", None), "price_timestamp", None)
@@ -357,6 +380,8 @@ class MonteCarloSimulator:
         profile: Any,
         mode: Optional[str] = None,
         dcf_value: Optional[float] = None,
+        *,
+        valuation_cutoff: Any = None,
     ) -> MonteCarloResult:
         # The DCF Monte Carlo perturbs DCF assumptions, so it is authorized only
         # when DCF itself is eligible for this business.
@@ -366,7 +391,8 @@ class MonteCarloSimulator:
         # T18-A07: a definite price-basis violation (future/stale quote) makes
         # every price-relative probability meaningless, so refuse the whole
         # simulation — the same fail-closed shape as the share-basis refusal.
-        _pq, _price_ts = self._price_basis(data)
+        # T18-A08: judged against the parent task's cutoff, not a fresh clock.
+        _pq, _price_ts = self._price_basis(data, valuation_cutoff)
         from analysis.price_basis_qualification import OutputQualification
         if _pq is OutputQualification.BLOCKED:
             return MonteCarloResult(
@@ -375,6 +401,7 @@ class MonteCarloSimulator:
                 current_price=data.market.current_price,
                 qualification=_pq.value if _pq is not None else None,
                 price_timestamp=_price_ts,
+                refusal_reason="price_basis_blocked",
                 notes=["价格基准异常（未来/过期报价）：价格相关概率已撤下，蒙特卡洛未运行"],
             )
         ttm = data.ttm
@@ -382,6 +409,7 @@ class MonteCarloSimulator:
             return MonteCarloResult(
                 n_simulations=0, values=[],
                 percentiles={}, mean_value=0.0, median_value=0.0, std_dev=0.0,
+                refusal_reason="insufficient_ttm",
                 notes=["Insufficient TTM data for Monte Carlo"],
             )
 
@@ -782,6 +810,8 @@ class MonteCarloSimulator:
         self,
         data: FinancialData,
         profile: Any,
+        *,
+        valuation_cutoff: Any = None,
     ) -> MonteCarloResult:
         """Bank-specific Monte Carlo via the Residual Income Model.
 
@@ -820,7 +850,7 @@ class MonteCarloSimulator:
             return refusal
         # T18-A07: same price-basis fail-closed rule as the DCF MC — a definite
         # future/stale quote invalidates every price-relative bank probability.
-        _pq, _price_ts = self._price_basis(data)
+        _pq, _price_ts = self._price_basis(data, valuation_cutoff)
         from analysis.price_basis_qualification import OutputQualification
         if _pq is OutputQualification.BLOCKED:
             return MonteCarloResult(
@@ -830,6 +860,7 @@ class MonteCarloSimulator:
                 qualification=_pq.value if _pq is not None else None,
                 price_timestamp=_price_ts,
                 is_bank=True,
+                refusal_reason="price_basis_blocked",
                 notes=["价格基准异常（未来/过期报价）：价格相关概率已撤下，蒙特卡洛未运行"],
             )
 
@@ -863,6 +894,7 @@ class MonteCarloSimulator:
                 is_bank=True,
                 current_price=price,
                 book_value_per_share=bvps,
+                refusal_reason="not_applicable",
             )
 
         # ---- Resolve base Ke and ROE (from the bank model itself) ----
@@ -884,6 +916,7 @@ class MonteCarloSimulator:
                 is_bank=True,
                 current_price=price,
                 book_value_per_share=bvps,
+                refusal_reason="not_applicable",
             )
 
         if not probe.is_success() or not probe.breakdown:
@@ -900,6 +933,7 @@ class MonteCarloSimulator:
                 is_bank=True,
                 current_price=price,
                 book_value_per_share=bvps,
+                refusal_reason="not_applicable",
             )
 
         bd = probe.breakdown

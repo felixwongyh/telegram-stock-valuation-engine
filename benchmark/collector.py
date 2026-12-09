@@ -186,7 +186,9 @@ def _num(x: Any) -> Optional[float]:
     return v
 
 
-async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
+async def collect(
+    ticker: str, *, fetch: bool = True, valuation_cutoff: Any = None
+) -> TickerFacts:
     """Run the real pipeline for ``ticker`` and capture facts.
 
     Mirrors ``ValuationPipeline.run`` up to model execution, but keeps the
@@ -197,6 +199,14 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     from models.router import ModelRouter
 
     facts = TickerFacts(ticker=ticker)
+
+    # T18-A08: one valuation cutoff per collection task. A caller (e.g. a
+    # benchmark run over many tickers) passes the run's cutoff; standalone use
+    # captures it once here. Either way every downstream consumer (router +
+    # price qualification) uses this single instant — never a per-model clock.
+    if valuation_cutoff is None:
+        from analysis.price_basis_qualification import live_valuation_cutoff
+        valuation_cutoff = live_valuation_cutoff()
 
     if not fetch:
         facts.fetch_error = "fetch disabled"
@@ -233,9 +243,13 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     elif isinstance(_pts, str):
         facts.price_timestamp = _pts
     try:
-        from analysis.price_basis_qualification import output_qualification_now
+        from analysis.price_basis_qualification import (
+            output_qualification, resolve_valuation_cutoff,
+        )
 
-        _q = output_qualification_now(data)
+        _q = output_qualification(
+            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+        )
         facts.price_qualification = getattr(_q, "value", None)
     except Exception:  # noqa: BLE001 - a qualification failure must not abort collection
         facts.price_qualification = None
@@ -295,7 +309,9 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
 
     # ---- models ----
     try:
-        results = ModelRouter().run_all(data, profile)
+        results = ModelRouter().run_all(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
     except Exception as e:  # noqa: BLE001
         facts.notes.append(f"router failed: {type(e).__name__}: {e}")
         return facts
