@@ -186,6 +186,46 @@ def _num(x: Any) -> Optional[float]:
     return v
 
 
+def _serialize_price_timestamp(value: Any) -> tuple[Optional[str], bool]:
+    """Serialize a quote instant to ISO-8601, fail-closed (T18-A13-FIX1 / F-R1-2).
+
+    Returns ``(iso_string | None, untrustworthy)``. ``untrustworthy`` is True only
+    when a *present* value could not be serialized — a hostile ``tzinfo`` whose
+    ``utcoffset`` raises inside ``isoformat()``, or a ``datetime``/``str`` subclass
+    whose ``isoformat`` raises. Such a value is an integrity defect, never ordinary
+    absence. ``None`` or an unsupported type is ``(None, False)`` (absence, which
+    the price-basis gate records as UNVERIFIABLE).
+
+    Only ``hasattr``/``isoformat`` are invoked here; the caller passes the value it
+    read once, so the value serialized is the value captured (no second read).
+    """
+    if value is None:
+        return None, False
+    try:
+        if hasattr(value, "isoformat"):
+            return value.isoformat(), False
+        if isinstance(value, str):
+            return value, False
+    except Exception:  # noqa: BLE001 - a hostile timestamp must not abort collection
+        return None, True
+    return None, False
+
+
+def _capture_price_timestamp(mkt: Any) -> tuple[Optional[str], bool]:
+    """Read ``market.price_timestamp`` exactly once and serialize it fail-closed.
+
+    Returns ``(iso_string | None, untrustworthy)``. A property that raises on
+    access or on ``isoformat`` is untrustworthy (the row must not publish a
+    price-relative result); a missing value is ordinary absence. The single read
+    is what makes the captured value identical to the value serialized (TOCTOU).
+    """
+    try:
+        value = _g(mkt, "price_timestamp")
+    except Exception:  # noqa: BLE001 - a hostile accessor must not abort collection
+        return None, True
+    return _serialize_price_timestamp(value)
+
+
 async def collect(
     ticker: str, *, fetch: bool = True, valuation_cutoff: Any = None
 ) -> TickerFacts:
@@ -237,21 +277,30 @@ async def collect(
     # qualification of this fact, so a benchmark row can state whether its price
     # is verified instead of implying it always is. ``fetched_at`` is fetch time,
     # never the quote time.
-    _pts = _g(mkt, "price_timestamp")
-    if hasattr(_pts, "isoformat"):
-        facts.price_timestamp = _pts.isoformat()
-    elif isinstance(_pts, str):
-        facts.price_timestamp = _pts
+    # T18-A13-FIX1 (F-R1-2): the quote instant is read exactly once and serialized
+    # inside a fail-closed boundary. A hostile ``tzinfo`` (or subclass) that raises
+    # during ``isoformat`` must not escape ``collect()``'s contract; it yields
+    # ``(None, True)`` and the row is refused below, never published unqualified.
+    facts.price_timestamp, _pts_untrusted = _capture_price_timestamp(mkt)
     try:
         from analysis.price_basis_qualification import (
             CutoffError, OutputQualification, output_qualification,
             resolve_valuation_cutoff,
         )
 
-        _q = output_qualification(
-            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
-        )
-        facts.price_qualification = getattr(_q, "value", None)
+        if _pts_untrusted:
+            # The captured quote instant could not be serialized: its value cannot
+            # be verified. Refuse the row rather than let the gate's own re-read
+            # decide — a second read could differ (TOCTOU) or a clean re-read could
+            # downgrade this definite defect to UNVERIFIABLE/QUALIFIED. Force
+            # BLOCKED (fail closed; never downgrade), exactly as B-03 does for a
+            # qualification that fails to compute.
+            facts.price_qualification = OutputQualification.BLOCKED.value
+        else:
+            _q = output_qualification(
+                data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+            )
+            facts.price_qualification = getattr(_q, "value", None)
     except CutoffError:
         # An invalid cutoff is a caller error, not a data defect: surface it
         # rather than degrading to "no claim" (which would publish the row).
