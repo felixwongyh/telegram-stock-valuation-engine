@@ -1,6 +1,7 @@
 # T18-A03-M3 — SEC Concept Resolver
 
-Status: **M3 complete, awaiting independent review.** Scope: decide whether a raw
+Status: **M3 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C) PASSED**
+(T18-A03-M5 entry-gate remediation). Scope: decide whether a raw
 XBRL concept (as preserved by M2) means the same economic quantity as a concept
 the valuation engine already knows, and prove it from evidence. This micro-task
 does **not** decide point-in-time eligibility (M4), does not assemble a PIT
@@ -999,3 +1000,45 @@ documentation. No M4/M5, no production valuation integration, no SOLVED change, 
 PR, no force, no reset. `main` remains unchanged at
 `730702d772c56c3ec1150dce4a79f58e9afcb76d`. M3 remains **NOT VERIFIED**, awaiting
 independent review of the complete A–T guarantee.
+
+---
+
+# M3 INDEPENDENT AUDIT — ROLE B + ROLE C ACCEPTANCE (T18-A03-M5 entry-gate)
+
+Status: **M3 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C) PASSED.**
+
+This record closes the M3 entry gate that blocked T18-A03-M5. It was produced by an
+independent audit that drove only the real public API (`data.sec_concept_resolver`)
+from the outside and did not rely on the implementation report or the existing M3
+unit tests for its verdict.
+
+**Module under audit (unchanged by the audit):**
+`data/sec_concept_resolver.py` sha256 =
+`0a9fbdf8422afd22a6c2d587cd8392cff06b1e8613e868d1affe08b7b3f1352d`.
+
+**Role B (independent adversarial audit) — PASSED.** 48-case independent probe
+(identity, authorization, evidence integrity, adversarial runtime inputs,
+fail-closed) all pass; no BLOCKER/HIGH/MEDIUM. M3 suite 404 passed at audit start.
+
+**Role C (final acceptance) — PASSED.** Independently re-derived representative
+mutations (killed), audited production behavior of the public API (7/7), and
+verified the one remediation below. No BLOCKER/HIGH/MEDIUM.
+
+**Mutation testing (12 classes, disposable worktree, real suite, restored
+byte-identical each time):** 10 killed; 2 (M1 exact-qname→local-name, M3
+field-level taxonomy-version compare) are provably EQUIVALENT (unreachable because
+`_bind_source_identity` forces source-id/source-def version equality and step-6
+forces target equality; fuzzed 12+27 cases with identical status). **1 real gap
+found and remediated:** removing the runtime-type guard in `MappingEvidence.issues()`
+(M10) let a duck-typed object mimicking `ConceptIdentity` be accepted as EXACT while
+the whole suite still passed. Remediated by adding
+`test_e_mapping_evidence_rejects_duck_typed_source_identity`
+(`tests/audit/test_t18_a03_m3_fix1_integrity.py`), which fails under M10 and passes
+on the real code. No production code changed. M3 suite 404 → 405.
+
+**Evidence:** `.agent_tmp/t18-a03-m5/` — `role_b_m3_probe.py`,
+`m3_mutation_harness.py`, `CHECKPOINT.phaseB.md` … `CHECKPOINT.phaseD.md`.
+
+**Scope discipline:** M3 remains a concept-identity layer; it does not decide PIT
+eligibility, assemble a snapshot, or integrate with production valuation. No
+SOLVED-decision logic changed. `main` unchanged.

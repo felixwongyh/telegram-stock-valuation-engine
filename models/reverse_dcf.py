@@ -126,6 +126,76 @@ def _is_finite_positive(x: Any) -> bool:
     return math.isfinite(v) and v > 0.0
 
 
+def _same_number(a: Any, b: Any, *, tol: float = 1e-9) -> bool:
+    """True only when two values are the same real number within ``tol``.
+
+    Used to bind a qualified evidence value to the statement value the model will
+    consume. A non-finite operand is never "the same"; the relative tolerance
+    absorbs float representation while still rejecting a genuinely different
+    number.
+    """
+    try:
+        fa, fb = float(a), float(b)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(fa) and math.isfinite(fb)):
+        return False
+    if fa == fb:
+        return True
+    denom = max(abs(fa), abs(fb))
+    return denom > 0 and abs(fa - fb) / denom <= tol
+
+
+def _fcf_component_mismatches(qualified: Any, ttm: Any) -> List[str]:
+    """Bind each qualified FCF source to the TTM cash-flow field the model reads.
+
+    The model's reference FCF comes from ``resolve_ttm_fcf_normalized``: either the
+    reported ``free_cash_flow`` or ``operating_cash_flow + capex``. A component the
+    evidence chain authorized must equal the corresponding statement field, else
+    the aggregate FCF the model computes is not the FCF the evidence proves.
+    Components are named by the evidence vocabulary; only the two material
+    cash-flow fields are bindable here — an unrecognised component name is skipped
+    rather than guessed.
+    """
+    fcf = qualified.get("free_cash_flow")
+    if fcf is None or not fcf.qualified:
+        return []
+    field_for = {
+        "operating_cash_flow": "operating_cash_flow",
+        "capex": "capex",
+        "capital_expenditure": "capex",
+    }
+    mismatches: List[str] = []
+    component_names = set()
+    for comp in getattr(fcf, "components", ()) or ():
+        field = field_for.get(comp.input_name)
+        if field is not None:
+            component_names.add(comp.input_name)
+        if field is None or comp.qualified_value is None:
+            continue
+        stmt_val = getattr(ttm, field, None)
+        if stmt_val is None or not _same_number(comp.qualified_value, stmt_val):
+            mismatches.append(
+                f"fcf.{comp.input_name}: evidence={comp.qualified_value!r} "
+                f"statement.{field}={stmt_val!r}"
+            )
+    # Bind the FCF the model will actually consume. The resolver prefers a
+    # reported ``free_cash_flow`` over OCF+capex, so when both material components
+    # were authorized the reported FCF (if present) must equal their sum; a
+    # reported FCF that silently disagrees with its own cash-flow statement would
+    # otherwise enter the valuation unproven by the evidence.
+    if {"operating_cash_flow", "capex"} <= component_names:
+        by_name = {c.input_name: c.qualified_value for c in fcf.components}
+        expected = by_name.get("operating_cash_flow", 0.0) + by_name.get("capex", 0.0)
+        reported = getattr(ttm, "free_cash_flow", None)
+        if reported is not None and not _same_number(expected, reported):
+            mismatches.append(
+                f"fcf.reported: evidence_ocf+capex={expected!r} "
+                f"statement.free_cash_flow={reported!r}"
+            )
+    return mismatches
+
+
 def _non_finite_outputs(
     rev_cagr: Any, breakdown: dict, target_ev: Any
 ) -> List[str]:
@@ -236,9 +306,152 @@ class ReverseDCFModel(ValuationModel):
         reasons.extend(r0)
         return (len(reasons) == 0, reasons)
 
+    def _qualification_gate(
+        self, data: FinancialData, context: Any
+    ) -> Tuple[Optional["ValuationResult"], Optional[dict]]:
+        """Enforce the T18-A04 evidence boundary for one valuation snapshot.
+
+        Returns ``(refusal_result, None)`` when any required input is not
+        QUALIFIED, or ``(None, breakdown)`` when every input is qualified. The
+        refusal is ``INSUFFICIENT_DATA`` — never a value — because an input the
+        evidence chain has not authorized must not reach the solver.
+
+        The qualified value of each input must equal the value the model is about
+        to consume. A mismatch (evidence authorizes X, the TTM statement carries
+        Y) is itself a refusal: it means the number being valued is not the
+        number the evidence proves.
+        """
+        from analysis.valuation_qualification import (
+            ValuationEvidenceContext,
+            qualify_valuation_inputs,
+        )
+
+        # Fail closed on a malformed context: an unexpected error while evaluating
+        # evidence must refuse the valuation, never propagate past the gate and
+        # never yield a value. A wrong-typed context is refused explicitly so the
+        # failure is attributed here rather than as a deep AttributeError.
+        if not isinstance(context, ValuationEvidenceContext):
+            return (
+                ValuationResult(
+                    model_name=self.model_name,
+                    status=SolverStatus.INSUFFICIENT_DATA,
+                    notes=[
+                        "T18-A04 资格上下文类型错误：qualification_context 必须是 "
+                        f"ValuationEvidenceContext，收到 {type(context).__name__}；拒绝反解"
+                    ],
+                    assumptions=[],
+                    breakdown={
+                        "base_fcf": None,
+                        "fcf_source": "evidence_gate_error",
+                    },
+                    data_quality_score=data.quality.data_quality_score,
+                ),
+                None,
+            )
+        try:
+            qualified = qualify_valuation_inputs(context)
+            breakdown = qualified.as_dict()
+        except Exception as exc:  # fail closed: never leak a valuation on error
+            log.warning("T18-A04 qualification gate error, refusing: %s", exc)
+            return (
+                ValuationResult(
+                    model_name=self.model_name,
+                    status=SolverStatus.INSUFFICIENT_DATA,
+                    notes=[
+                        "T18-A04 证据资格评估异常，拒绝反解："
+                        f"{type(exc).__name__}: {exc}"
+                    ],
+                    assumptions=[],
+                    breakdown={
+                        "base_fcf": None,
+                        "fcf_source": "evidence_gate_error",
+                    },
+                    data_quality_score=data.quality.data_quality_score,
+                ),
+                None,
+            )
+
+        if not qualified.ok:
+            return (
+                ValuationResult(
+                    model_name=self.model_name,
+                    status=SolverStatus.INSUFFICIENT_DATA,
+                    notes=[
+                        "T18-A04 证据资格门禁未通过：以下估值输入未经 M1–M4 证据链授权，"
+                        "拒绝进入反解：" + qualified.reason_summary()
+                    ],
+                    assumptions=[],
+                    breakdown={
+                        "base_fcf": None,
+                        "fcf_source": "evidence_unqualified",
+                        "qualification": breakdown,
+                    },
+                    data_quality_score=data.quality.data_quality_score,
+                ),
+                None,
+            )
+
+        # Bind the qualified values to the numbers the model will actually use.
+        # Revenue and shares are read directly; FCF is derived by the model from
+        # the TTM cash-flow fields, so each qualified FCF component must equal the
+        # field the model will read. A qualified aggregate that disagrees with the
+        # cash-flow statement is the same failure as a mismatched revenue: the
+        # number being valued is not the number the evidence proves.
+        ttm = data.ttm
+        mismatches: List[str] = []
+        if ttm is not None:
+            rev = qualified.value_of("revenue")
+            if rev is not None and not _same_number(rev, ttm.revenue):
+                mismatches.append(
+                    f"revenue: evidence={rev!r} statement={ttm.revenue!r}"
+                )
+            sh = qualified.value_of("shares_outstanding")
+            if sh is not None and not _same_number(sh, ttm.shares_outstanding):
+                mismatches.append(
+                    f"shares_outstanding: evidence={sh!r} statement={ttm.shares_outstanding!r}"
+                )
+            mismatches.extend(_fcf_component_mismatches(qualified, ttm))
+        if mismatches:
+            return (
+                ValuationResult(
+                    model_name=self.model_name,
+                    status=SolverStatus.DATA_QUALITY_ERROR,
+                    notes=[
+                        "T18-A04 证据与估值输入不一致：被授权的数值与模型将要使用的数值不同，"
+                        "拒绝反解：" + "；".join(mismatches)
+                    ],
+                    assumptions=[],
+                    breakdown={
+                        "base_fcf": None,
+                        "fcf_source": "evidence_value_mismatch",
+                        "qualification": breakdown,
+                    },
+                    data_quality_score=data.quality.data_quality_score,
+                ),
+                None,
+            )
+
+        return None, breakdown
+
     def calculate(
         self, data: FinancialData, profile: Any, **kwargs
     ) -> ValuationResult:
+        # ---- T18-A04 evidence qualification (opt-in, fail-closed) ----------
+        # When the caller supplies a ``qualification_context``, every core input
+        # must be authorized by the real M2/M3/M4 evidence chain, and the number
+        # the model will consume must equal the number that evidence authorized.
+        # Absent a context, behaviour is unchanged: the default provider path
+        # carries no SEC evidence, so hardening it here would be an out-of-scope
+        # production change. See analysis/valuation_qualification.py.
+        qualification_context = kwargs.pop("qualification_context", None)
+        qualification_breakdown = None
+        if qualification_context is not None:
+            refused, qualification_breakdown = self._qualification_gate(
+                data, qualification_context
+            )
+            if refused is not None:
+                return refused
+
         ttm = data.ttm
         if ttm is None:
             return ValuationResult(
@@ -551,6 +764,12 @@ class ReverseDCFModel(ValuationModel):
             ),
             "wacc_clamp_reason": getattr(wacc_breakdown, "wacc_clamp_reason", None),
         }
+        # T18-A04: when a qualification context was supplied, record the per-input
+        # evidence verdicts alongside the solve so the valuation is auditable back
+        # to the authorized facts. Absent a context this key is simply omitted, so
+        # the default-path breakdown is unchanged.
+        if qualification_breakdown is not None:
+            breakdown["evidence_qualification"] = qualification_breakdown
 
         # ---- Projection-vs-reported FCF reconciliation ----------------------
         # The solve inverts a margin-built projection (NOPAT + D&A − CapEx −
@@ -997,6 +1216,29 @@ class ReverseDCFModel(ValuationModel):
                     if not applicable
                     else SolverStatus.APPROXIMATE
                 )
+
+        # T18-A05 (D1): make the evidence gap explicit rather than silent. When a
+        # SOLVED / APPROXIMATE reverse-DCF result is produced WITHOUT a
+        # qualification context (the production path today — the provider carries
+        # no M1–M4 evidence), record that the evidence boundary was not engaged.
+        # This never changes the status: qualification is a precondition, not an
+        # outcome, and fabricating a context to "pass" is forbidden. It makes the
+        # omission auditable and means the moment real evidence is wired in, a
+        # supplied context will gate the same result automatically.
+        if (
+            qualification_breakdown is None
+            and (
+                status is SolverStatus.SOLVED
+                or status is SolverStatus.APPROXIMATE
+            )
+        ):
+            breakdown["evidence_qualification"] = {
+                "status": "UNAVAILABLE_NO_EVIDENCE",
+                "note": (
+                    "T18-A05: 未提供 qualification_context，M1–M4 证据资格门禁未参与本次"
+                    "估值。结果数值为未经证据授权的估算（状态未被改变）。"
+                ),
+            }
 
         return ValuationResult(
             model_name=self.model_name,

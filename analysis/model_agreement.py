@@ -632,9 +632,18 @@ class ModelAgreementAnalyzer:
         is dimension 1 and is handled by the P0-3 reconciliation above.)
         """
         mkt = getattr(data, "market", None) if data is not None else None
+        # T18-A07: the comparability reference date must be the genuine quote
+        # instant when known, never the fetch time. ``market.as_of`` is
+        # ``utcnow()`` at fetch, so using it as the valuation date let a stale
+        # quote masquerade as "today" and slip past the date-gap check.
+        _quote_ts = getattr(mkt, "price_timestamp", None) if mkt is not None else None
+        _fetch_ts = getattr(mkt, "as_of", None) if mkt is not None else None
         ref: Dict[str, Any] = {
             "currency": (getattr(mkt, "currency", None) or None) if mkt is not None else None,
-            "valuation_date": _as_iso_date(getattr(mkt, "as_of", None)) if mkt is not None else None,
+            "valuation_date": (
+                _as_iso_date(_quote_ts if _quote_ts is not None else _fetch_ts)
+                if mkt is not None else None
+            ),
             "financial_period": _COMPARABLE_FINANCIAL_PERIOD,
             "value_basis": _COMPARABLE_VALUE_BASIS,
         }
@@ -684,7 +693,8 @@ class ModelAgreementAnalyzer:
         return ref, conflicts
 
     def analyze(self, results: Dict[str, ValuationResult], current_price: Optional[float] = None,
-                data: Optional[object] = None, profile: Optional[object] = None) -> ModelAgreement:
+                data: Optional[object] = None, profile: Optional[object] = None,
+                *, valuation_cutoff: Optional[object] = None) -> ModelAgreement:
         n_total = len(results)
         solved: Dict[str, float] = {}
         values_all: Dict[str, Optional[float]] = {}
@@ -715,6 +725,11 @@ class ModelAgreementAnalyzer:
             _basis_blocked = bool(_basis_verdict.get("blocks_per_share")) or (
                 r.status is SolverStatus.SHARE_BASIS_UNVERIFIED
             )
+            # A price-basis block is the same class of verdict (a data-identity
+            # defect withholding the per-share number), so it is bucketed with
+            # the share-basis block rather than as a math failure.
+            if r.is_price_basis_blocked:
+                _basis_blocked = True
             if r.is_success() and value_per_share is not None:
                 values_all[name] = value_per_share
                 if name in _EXCLUDED_FROM_MEDIAN:
@@ -1239,8 +1254,40 @@ class ModelAgreementAnalyzer:
             )
 
         if current_price and ma.median_value is not None and ma.median_value > 0:
-            pct = (current_price - ma.median_value) / ma.median_value
-            ma.notes.append(f"当前价格 ${current_price:.2f} vs 中位估值 ${ma.median_value:.2f} ({pct:+.1%})")
+            # T18-A07: this is a price-relative statement. Flag it when the
+            # price basis cannot be verified, and omit it entirely when the price
+            # basis is a definite violation (the price must not be compared).
+            from analysis.price_basis_qualification import (
+                CutoffError, OutputQualification, output_qualification,
+                qualification_marker, resolve_valuation_cutoff,
+            )
+            try:
+                # T18-A08: use the task cutoff, not a fresh clock read.
+                # T18-A11: a qualification that cannot be *computed* must fail
+                # closed. The previous ``except: _pq = None`` then rendered the
+                # comparison with no marker, i.e. as if verified. ``data is None``
+                # means there is no market snapshot to qualify, so the price basis
+                # is UNVERIFIABLE (not NOT_APPLICABLE: a price *was* supplied via
+                # ``current_price`` and is about to be compared) — render it with
+                # the unverified marker rather than unmarked. A computation
+                # failure on hostile evidence is BLOCKED (withhold entirely).
+                if data is None:
+                    _pq = OutputQualification.UNVERIFIABLE
+                else:
+                    _pq = output_qualification(
+                        data,
+                        valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff),
+                    )
+            except CutoffError:
+                raise
+            except Exception:
+                _pq = OutputQualification.BLOCKED
+            if _pq is not OutputQualification.BLOCKED:
+                pct = (current_price - ma.median_value) / ma.median_value
+                _mk = qualification_marker(_pq) if _pq is not None else ""
+                ma.notes.append(
+                    f"当前价格 ${current_price:.2f} vs 中位估值 ${ma.median_value:.2f} ({pct:+.1%}){_mk}"
+                )
 
         # ---- Phase 1.2: forced DCF-vs-multiple divergence diagnostic --------
         # Built whenever we have the underlying data, so a material disagreement

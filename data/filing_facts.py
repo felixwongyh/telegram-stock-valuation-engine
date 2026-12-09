@@ -293,26 +293,32 @@ def availability_for(filed: date, *, policy: FilingAvailabilityPolicy = FilingAv
                      filing_timestamp: Optional[datetime] = None) -> Optional[datetime]:
     """Return the earliest instant ``filed`` may be treated as public.
 
-    * If an explicit, timezone-aware ``filing_timestamp`` is supplied (some
-      submissions feeds include one), it is used verbatim — that is the most
-      precise evidence.
+    * If an explicit ``filing_timestamp`` is supplied (some submissions feeds
+      include one), it is used verbatim **only if** it is an exact ``datetime``
+      already in canonical ``datetime.timezone.utc`` — that is the most precise
+      evidence. A naive timestamp, a non-UTC offset, or a subclass is rejected
+      (returns ``None``); the producer never converts a caller wall time.
     * Otherwise the date is mapped conservatively: the *end* of the filing day in
       US Eastern, which is always the last moment the fact could have appeared.
       This guarantees ``availability >= true_publication`` and thus never admits
       a fact early.
 
     Returns ``None`` if ``filed`` is not a real date, if an explicit
-    ``filing_timestamp`` is naive, or if the US-Eastern timezone rules cannot be
-    established. In every ``None`` case the caller must refuse the fact: we never
-    substitute UTC midnight (which can precede the true end-of-filing-day by
-    4–5 hours) or any fixed offset.
+    ``filing_timestamp`` is naive/non-UTC/subclassed, or if the US-Eastern
+    timezone rules cannot be established. In every ``None`` case the caller must
+    refuse the fact: we never substitute UTC midnight (which can precede the true
+    end-of-filing-day by 4–5 hours) or any fixed offset.
     """
     if not _is_date(filed):
         return None
     if filing_timestamp is not None:
-        # An explicit timestamp must be tz-aware; a naive one is unusable and the
-        # caller refuses it structurally. Do not guess UTC.
-        if not _is_aware(filing_timestamp):
+        # An explicit timestamp must be an exact ``datetime`` already expressed in
+        # canonical ``datetime.timezone.utc`` (REM-M4-G-FIX2). A naive timestamp,
+        # a non-UTC offset (incl. ``ZoneInfo``), or a ``datetime`` subclass is
+        # unusable here: the producer must not convert an arbitrary caller wall
+        # time into an instant, and the eligibility boundary accepts only
+        # canonical UTC. Do not guess or silently reinterpret.
+        if type(filing_timestamp) is not datetime or filing_timestamp.tzinfo is not timezone.utc:
             return None
         return filing_timestamp
     tz = _edgar_tz()

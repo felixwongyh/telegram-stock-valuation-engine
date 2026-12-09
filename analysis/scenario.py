@@ -45,6 +45,9 @@ class ScenarioValuation:
     blocked: bool = False
     #: Structured share-basis verdict (Phase 5), so a report can say WHY.
     share_basis: Optional[Dict[str, Any]] = None
+    #: Structured price-basis verdict (T18-A05): a stale/future quote or future
+    #: share count withholds the value for the same data-identity reason.
+    price_basis: Optional[Dict[str, Any]] = None
 
     @property
     def is_usable(self) -> bool:
@@ -99,6 +102,7 @@ class ScenarioAnalyzer:
 
     def _gate_results(
         self, data: FinancialData, results: Dict[str, ScenarioValuation],
+        *, valuation_cutoff: Any = None,
     ) -> Dict[str, ScenarioValuation]:
         """Apply the ONE share-basis gate to every scenario before it leaves here.
 
@@ -107,14 +111,25 @@ class ScenarioAnalyzer:
         this, BRK-B emits ~$495k–$562k per share straight into the report. The
         gate is the same implementation ``run`` uses — never a second copy.
         """
-        from models.base import share_basis_gate
+        from models.base import price_basis_gate, share_basis_gate
 
         assessment = share_basis_gate(data)
         verdict = assessment.describe()
+        # T18-A08: every scenario is judged against the *parent valuation's*
+        # cutoff, threaded down — never a fresh clock read per scenario.
+        price = price_basis_gate(data, valuation_cutoff=valuation_cutoff)
+        price_verdict = price.describe()
         for sv in results.values():
             sv.share_basis = verdict
-            if sv.value_per_share is not None and assessment.blocks_per_share:
+            sv.price_basis = price_verdict
+            if sv.value_per_share is None:
+                continue
+            if assessment.blocks_per_share:
                 sv.notes = list(sv.notes or []) + [assessment.note()]
+                sv.value_per_share = None
+                sv.blocked = True
+            elif price.blocks_per_share:
+                sv.notes = list(sv.notes or []) + [price.note()]
                 sv.value_per_share = None
                 sv.blocked = True
         return results
@@ -207,7 +222,8 @@ class ScenarioAnalyzer:
         contract = build_caliber_contract(profile)
         return contract.discount is DiscountCaliber.COST_OF_EQUITY
 
-    def run_all(self, data: FinancialData, profile: Any) -> Dict[str, ScenarioValuation]:
+    def run_all(self, data: FinancialData, profile: Any, *,
+                valuation_cutoff: Any = None) -> Dict[str, ScenarioValuation]:
         # Eligibility is enforced before either branch runs. The financial branch
         # calls ``BankRIMModel.calculate`` directly (it must vary β and ROE per
         # scenario, which ``run`` cannot express), so a check inside ``run`` alone
@@ -222,7 +238,8 @@ class ScenarioAnalyzer:
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             return self._gate_results(
-                data, self._run_financial_scenarios(data, profile, contract)
+                data, self._run_financial_scenarios(data, profile, contract),
+                valuation_cutoff=valuation_cutoff,
             )
         horizon = self._resolve_horizon(profile)
         forecast = self._forecast_engine(profile, horizon)
@@ -230,7 +247,7 @@ class ScenarioAnalyzer:
         results: Dict[str, ScenarioValuation] = {}
         for s in ScenarioType:
             results[s.value] = self._run_one(data, profile, s, horizon)
-        return self._gate_results(data, results)
+        return self._gate_results(data, results, valuation_cutoff=valuation_cutoff)
 
     def _run_financial_scenarios(
         self, data: FinancialData, profile: Any,
@@ -401,7 +418,7 @@ class ScenarioAnalyzer:
     # operating) but are wrapped here so the caller gets a uniform interface.
     # ------------------------------------------------------------------
     def run_cost_of_equity_sensitivity(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> Dict[str, ScenarioValuation]:
         """Vary **only** the cost of equity (via β), holding ROE at base.
 
@@ -418,12 +435,13 @@ class ScenarioAnalyzer:
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             return self._gate_results(
-                data, self._run_bank_ke_sensitivity(data, profile, contract)
+                data, self._run_bank_ke_sensitivity(data, profile, contract),
+                valuation_cutoff=valuation_cutoff,
             )
         # Non-financial: discount-rate scenarios ARE the cost-of-equity
         # sensitivity (WACC is the blended cost of capital). Return them with
         # the correct scenario_kind label. ``run_all`` already applied the gate.
-        results = self.run_all(data, profile)
+        results = self.run_all(data, profile, valuation_cutoff=valuation_cutoff)
         for sv in results.values():
             sv.scenario_kind = "cost_of_equity"
         return results
@@ -499,7 +517,7 @@ class ScenarioAnalyzer:
         return out
 
     def run_operating_sensitivity(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> Dict[str, ScenarioValuation]:
         """Vary **only** the operating driver, holding the discount rate at base.
 
@@ -515,9 +533,13 @@ class ScenarioAnalyzer:
         contract = build_caliber_contract(profile)
         if contract.discount is DiscountCaliber.COST_OF_EQUITY:
             return self._gate_results(
-                data, self._run_bank_roe_sensitivity(data, profile, contract)
+                data, self._run_bank_roe_sensitivity(data, profile, contract),
+                valuation_cutoff=valuation_cutoff,
             )
-        return self._gate_results(data, self.run_operating(data, profile))
+        return self._gate_results(
+            data, self.run_operating(data, profile, valuation_cutoff=valuation_cutoff),
+            valuation_cutoff=valuation_cutoff,
+        )
 
     def _run_bank_roe_sensitivity(
         self, data: FinancialData, profile: Any,
@@ -600,7 +622,7 @@ class ScenarioAnalyzer:
         return out
 
     def run_combined_scenario(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> Dict[str, ScenarioValuation]:
         """Vary **both** the discount rate and operating driver simultaneously.
 
@@ -621,7 +643,7 @@ class ScenarioAnalyzer:
             results = self._run_financial_scenarios(data, profile, contract)
             for sv in results.values():
                 sv.scenario_kind = "combined"
-            return self._gate_results(data, results)
+            return self._gate_results(data, results, valuation_cutoff=valuation_cutoff)
         # Non-financials: combined scenario is conceptually the intersection
         # of the two single-variable families. We do not fabricate a hybrid
         # DCF path; the report shows this as N/A.
@@ -783,7 +805,7 @@ class ScenarioAnalyzer:
     # fix for "Bear/Base/Bull only changes WACC/g, yet is called a full scenario".
     # ------------------------------------------------------------------
     def run_operating(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> Dict[str, ScenarioValuation]:
         refusal = self._eligibility_refusal(data, profile)
         if refusal is not None:
@@ -887,7 +909,7 @@ class ScenarioAnalyzer:
         # ``run_operating`` is a public entry point (the Telegram pipeline calls
         # it directly), so it must gate its own output — it cannot rely on
         # ``run_operating_sensitivity`` having wrapped it.
-        return self._gate_results(data, out)
+        return self._gate_results(data, out, valuation_cutoff=valuation_cutoff)
 
 
 __all__ = ["ScenarioAnalyzer", "ScenarioValuation"]

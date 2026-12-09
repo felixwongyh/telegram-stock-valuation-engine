@@ -1032,8 +1032,14 @@ class TestImpliedExpectationsAreGated:
         from analysis.expectation import ExpectationAnalyzer
 
         src = inspect.getsource(ExpectationAnalyzer.implied_expectations)
-        assert ".run(data, profile)" in src, (
+        # T18-A08: ``run`` now also receives ``valuation_cutoff=``, so match the
+        # call prefix rather than the exact closed-arg form. The guarantee is
+        # unchanged: the gated entry point ``run`` is used, never ``calculate``.
+        assert ".run(data, profile" in src, (
             "implied_expectations bypasses the gated entry point again"
+        )
+        assert ".calculate(" not in src, (
+            "implied_expectations must not call calculate() directly"
         )
 
 

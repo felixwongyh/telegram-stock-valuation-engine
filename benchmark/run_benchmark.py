@@ -37,9 +37,16 @@ def _flush(out: dict) -> None:
 async def main() -> None:
     out: dict = {}
     t0 = time.time()
+    # T18-A08: one valuation cutoff for the whole benchmark run, so every ticker
+    # row is judged against the same instant. Otherwise a run straddling a
+    # staleness/future edge would grade tickers against different "now"s.
+    from analysis.price_basis_qualification import live_valuation_cutoff
+    valuation_cutoff = live_valuation_cutoff()
     for i, t in enumerate(tickers(), 1):
         try:
-            f = await asyncio.wait_for(collect(t), timeout=240)
+            f = await asyncio.wait_for(
+                collect(t, valuation_cutoff=valuation_cutoff), timeout=240
+            )
         except asyncio.TimeoutError:
             f = TickerFacts(ticker=t, fetch_error="timeout 240s")
         except Exception as e:  # noqa: BLE001

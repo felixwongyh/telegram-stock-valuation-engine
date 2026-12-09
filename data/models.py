@@ -88,6 +88,14 @@ class MarketData:
     currency: str = "USD"
 
     current_price: Optional[float] = None
+    # ---- Genuine quote instant (T18-A06) ----------------------------------
+    # The market instant ``current_price`` was quoted at, when the provider can
+    # supply it (Yahoo ``chart.meta.regularMarketTime``). Deliberately distinct
+    # from ``as_of``, which is the *fetch* time (``utcnow``) and must NEVER be
+    # treated as the quote time — judging staleness on fetch time is tautological.
+    # ``None`` means "the source did not disclose the quote instant" (recorded as
+    # UNVERIFIABLE by the price-basis gate), never a fabricated value.
+    price_timestamp: Optional[datetime] = None
     market_cap: Optional[float] = None
     enterprise_value: Optional[float] = None
 

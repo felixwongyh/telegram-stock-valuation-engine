@@ -39,6 +39,7 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.FLAT_OBJECTIVE.value: "不可解（对该假设无敏感度）",
     SolverStatus.INFEASIBLE.value: "不可解（约束假设互相冲突）",
     SolverStatus.SHARE_BASIS_UNVERIFIED.value: "不适用（股数口径无法核实）",
+    SolverStatus.PRICE_BASIS_UNVERIFIED.value: "不适用（价格基准无法核实）",
     SolverStatus.MODEL_INELIGIBLE.value: "不适用（模型资格未通过）",
     SolverStatus.CLASSIFICATION_UNVERIFIED.value: "不适用（业务身份证据不足）",
 }
@@ -784,6 +785,8 @@ class ValuationReportBuilder:
         coe_sensitivity: Optional[Dict[str, Any]] = None,
         op_sensitivity: Optional[Dict[str, Any]] = None,
         combined_scenario: Optional[Dict[str, Any]] = None,
+        *,
+        valuation_cutoff: Any = None,
     ) -> str:
         dash = DashboardReport()
         # Boundary: every model result and every optional scenario mapping is
@@ -805,6 +808,32 @@ class ValuationReportBuilder:
         prov = ValuationReportBuilder._provenance_banner(data)
         if prov:
             dash.add_section("provenance", prov)
+        # ---- T18-A07: price-basis qualification, computed once ------------
+        # Every price-relative comparison below (±% vs current price, "当前价 vs
+        # 中位估值", implied gap) is measured against data.market.current_price.
+        # Resolve its temporal qualification ONCE here and thread it down, so no
+        # surface re-derives the rule and none can present an unqualified price
+        # comparison as verified.
+        from analysis.price_basis_qualification import (
+            CutoffError, OutputQualification, output_qualification,
+            resolve_valuation_cutoff,
+        )
+        # T18-A08: the report uses the ONE task cutoff (threaded in), not a
+        # fresh render-time clock read, so the solve layer and the render layer
+        # judge the quote against the same instant. ``None`` (a direct caller)
+        # resolves to a single live instant so the gate still bites.
+        _cutoff = resolve_valuation_cutoff(valuation_cutoff)
+        try:
+            _pq = output_qualification(data, valuation_cutoff=_cutoff)
+        except CutoffError:
+            raise
+        except Exception:
+            # T18-A13 (B-04): a qualification that *fails to compute* on hostile
+            # evidence must fail closed. Letting it raise aborts the whole report;
+            # mapping it to ``None`` (the pre-A11 shape) made every price-relative
+            # section render its comparison unmarked, i.e. as if verified. BLOCKED
+            # withholds those comparisons and states the refusal.
+            _pq = OutputQualification.BLOCKED
         # === 🔥 用户要求的直观判断总览：放在最前面，用户第一眼就能看到结论 ===
         overview = ValuationReportBuilder._intuitive_overview_section(profile)
         if overview:
@@ -812,35 +841,36 @@ class ValuationReportBuilder:
         dash.add_section("business", ValuationReportBuilder._business_section(data, profile))
         dash.add_section("ml_prob", ValuationReportBuilder._ml_probability_section(profile))
         dcf_breakdown = ValuationReportBuilder._extract_dcf_breakdown(model_results)
-        dash.add_section("market", ValuationReportBuilder._market_section(data, profile, dcf_breakdown))
+        dash.add_section("market", ValuationReportBuilder._market_section(
+            data, profile, dcf_breakdown, valuation_cutoff=_cutoff))
         basis_section = ValuationReportBuilder._share_basis_section(model_results, scenarios)
         if basis_section:
             dash.add_section("share_basis", basis_section)
-        dash.add_section("valuation", ValuationReportBuilder._valuation_section(model_results, data))
-        dash.add_section("scenarios", ValuationReportBuilder._scenario_section(scenarios, data))
+        dash.add_section("valuation", ValuationReportBuilder._valuation_section(model_results, data, _pq))
+        dash.add_section("scenarios", ValuationReportBuilder._scenario_section(scenarios, data, _pq))
         if operating_scenarios:
             dash.add_section(
                 "operating_scenarios",
-                ValuationReportBuilder._operating_scenario_section(operating_scenarios, data),
+                ValuationReportBuilder._operating_scenario_section(operating_scenarios, data, _pq),
             )
         # ---- P0-3: Scenario description must match the actual variable ----
         if coe_sensitivity:
             dash.add_section(
                 "coe_sensitivity",
-                ValuationReportBuilder._coe_sensitivity_section(coe_sensitivity, data),
+                ValuationReportBuilder._coe_sensitivity_section(coe_sensitivity, data, _pq),
             )
         if op_sensitivity:
             dash.add_section(
                 "op_sensitivity",
-                ValuationReportBuilder._op_sensitivity_section(op_sensitivity, data),
+                ValuationReportBuilder._op_sensitivity_section(op_sensitivity, data, _pq),
             )
         if combined_scenario:
             dash.add_section(
                 "combined_scenario",
-                ValuationReportBuilder._combined_scenario_section(combined_scenario, data),
+                ValuationReportBuilder._combined_scenario_section(combined_scenario, data, _pq),
             )
-        dash.add_section("implied", ValuationReportBuilder._implied_section(implied))
-        dash.add_section("gap", ValuationReportBuilder._gap_section(gap, profile))
+        dash.add_section("implied", ValuationReportBuilder._implied_section(implied, _pq))
+        dash.add_section("gap", ValuationReportBuilder._gap_section(gap, profile, _pq))
         dash.add_section("sensitivity", ValuationReportBuilder._sensitivity_section(sensitivity_wacc_tg, profile))
         dash.add_section("models", ValuationReportBuilder._agreement_section(agreement, profile))
         dash.add_section("risk", ValuationReportBuilder._risk_section(risk, profile))
@@ -1012,7 +1042,8 @@ class ValuationReportBuilder:
 
     @staticmethod
     def _market_section(data: FinancialData, profile: Optional[CompanyProfile] = None,
-                        dcf_breakdown: Optional[Dict[str, Any]] = None) -> str:
+                        dcf_breakdown: Optional[Dict[str, Any]] = None,
+                        *, valuation_cutoff: Any = None) -> str:
         m = data.market
         ttm = data.ttm
         # Caliber is an ENGINE output, not a render-time guess: the contract
@@ -1051,7 +1082,68 @@ class ValuationReportBuilder:
                 f"_依据：{_basis}_",
             ])
 
-        ev_line = f"**企业价值:** {_fmt_money(m.enterprise_value)}{contract.metric_note('EV')}"
+        # ---- T18-A06: price-basis (temporal) gate -----------------------------
+        # The share-basis gate above covers unit/class mismatch. It says nothing
+        # about WHEN the quote was taken. Every figure below is price-derived
+        # (market cap = price×shares, P/E = price/EPS, P/B = price/BVPS, EV built
+        # from market cap), so a quote that is provably future-dated or stale
+        # makes all of them wrong. Use the single shared gate — never re-derive
+        # temporal rules here — and branch on its verdict:
+        #   BLOCKED      -> withhold the price-derived lines (do NOT print the
+        #                   suspect price as "current"), keep basis-independent ones.
+        #   UNVERIFIABLE -> show the values but mark the price basis unverified
+        #                   (quote instant unknown). Never render as verified.
+        #   QUALIFIED    -> unchanged; a genuine quote timestamp was verified.
+        from analysis.price_basis_qualification import (
+            PriceBasisAssessment, PriceBasisReason, PriceBasisStatus,
+            assess_price_basis, resolve_valuation_cutoff,
+        )
+        # T18-A08: same task cutoff as the solve layer (threaded in), not a
+        # second render-time clock read. (Because ``assess_price_basis`` blocks
+        # only on a *genuine* timestamp, passing a cutoff does NOT block an
+        # ordinary timestamp-less live quote — that stays UNVERIFIABLE.)
+        try:
+            _pb = assess_price_basis(
+                data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+            )
+        except Exception:
+            # T18-A13 (B-04): a hostile accessor that makes the temporal gate
+            # raise must not abort the section. Fail closed to a blocking verdict
+            # so every price-derived line is withheld rather than printed from a
+            # price we could not qualify.
+            _pb = PriceBasisAssessment(
+                status=PriceBasisStatus.EVIDENCE_UNTRUSTED,
+                reason_code=PriceBasisReason.PRICE_TIMESTAMP_UNTRUSTED,
+                reasons=["price basis could not be qualified (hostile evidence)"],
+                blocks_per_share=True,
+            )
+
+        if _pb.blocks_per_share:
+            _pb_withheld = "⚠️ 不予展示（报价时间基准不可信）"
+            _eb_pb = resolve_effective_beta(data, dcf_breakdown)
+            return "\n".join([
+                "**当前价格:** ⚠️ 不予采用（报价时间基准异常，价格不可信）",
+                f"**市值:** {_pb_withheld}",
+                f"**企业价值:** {_pb_withheld}",
+                f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
+                f"| **净债务:** {_fmt_money(m.net_debt)}{contract.metric_note('NetDebt')}",
+                f"**每股账面价值:** {_pb_withheld}",
+                f"**贝塔系数:** {_fmt_num(_eb_pb.beta, 2)}",
+                f"**滚动市盈率:** {_pb_withheld}",
+                f"**市净率 (P/B):** {_pb_withheld}",
+                f"**股息收益率:** {_fmt_pct(m.dividend_yield)}",
+                f"_依据：{_pb.note()}_",
+            ])
+
+        # UNVERIFIABLE: the quote exists but its instant is unknown. Show the
+        # values (withholding every live metric would be its own regression) but
+        # state plainly that the price basis is unverified, so a verified-looking
+        # market cap / P/E / P/B is impossible. QUALIFIED adds no marker.
+        _unverified = _pb.status is PriceBasisStatus.UNVERIFIABLE
+        _price_note = " ⚠️（报价时间基准未核实）" if _unverified else ""
+        _derived_note = " ⚠️（基于未核实报价时间）" if _unverified else ""
+
+        ev_line = f"**企业价值:** {_fmt_money(m.enterprise_value)}{_derived_note}{contract.metric_note('EV')}"
         net_debt_line = (
             f"**总债务:** {_fmt_money(m.total_debt)} | **现金:** {_fmt_money(m.cash_and_equivalents)} "
             f"| **净债务:** {_fmt_money(m.net_debt)}{contract.metric_note('NetDebt')}"
@@ -1059,7 +1151,7 @@ class ValuationReportBuilder:
         if contract.meaning("EV_EBITDA") is MetricMeaning.NOT_MEANINGFUL:
             ev_ebitda_line = f"**EV/EBITDA:** N/M{contract.metric_note('EV_EBITDA')}"
         else:
-            ev_ebitda_line = f"**EV/EBITDA:** {_fmt_num(m.ev_to_ebitda, 1)}{contract.metric_note('EV_EBITDA')}"
+            ev_ebitda_line = f"**EV/EBITDA:** {_fmt_num(m.ev_to_ebitda, 1)}{_derived_note}{contract.metric_note('EV_EBITDA')}"
 
         # Beta: single source of truth (resolve_effective_beta). The displayed β is
         # the exact CAPM β used by WACC and by the risk flags; when the raw
@@ -1075,15 +1167,15 @@ class ValuationReportBuilder:
             )
 
         lines = [
-            f"**当前价格:** {_fmt_share(m.current_price)}",
-            f"**市值:** {_fmt_money(m.market_cap)}",
+            f"**当前价格:** {_fmt_share(m.current_price)}{_price_note}",
+            f"**市值:** {_fmt_money(m.market_cap)}{_derived_note}",
             ev_line,
             net_debt_line,
-            f"**每股账面价值:** {_fmt_share(m.book_value_per_share)}",
+            f"**每股账面价值:** {_fmt_share(m.book_value_per_share)}{_derived_note}",
             beta_line,
-            f"**滚动市盈率:** {_fmt_num(m.trailing_pe or trailing_pe, 1)}",
+            f"**滚动市盈率:** {_fmt_num(m.trailing_pe or trailing_pe, 1)}{_derived_note}",
             ev_ebitda_line,
-            f"**市净率 (P/B):** {_fmt_num(m.price_to_book, 1)}",
+            f"**市净率 (P/B):** {_fmt_num(m.price_to_book, 1)}{_derived_note}",
             f"**股息收益率:** {_fmt_pct(m.dividend_yield)}",
         ]
         if fin_caveat:
@@ -1141,7 +1233,12 @@ class ValuationReportBuilder:
         return f"  [**{label}**]"
 
     @staticmethod
-    def _valuation_section(model_results: Dict[str, Any], data: FinancialData) -> str:
+    def _valuation_section(model_results: Dict[str, Any], data: FinancialData,
+                           pq: Any = None) -> str:
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         lines = []
         price = data.market.current_price
         dcf_breakdown: Optional[Dict[str, Any]] = None
@@ -1168,10 +1265,16 @@ class ValuationReportBuilder:
                         f"• **{name}:** {_fmt_share(pps)}  "
                         "（诊断值，非正式估值：证据未达正式标准）"
                     )
+                elif _price_blocked:
+                    # The current price's basis is provably bad (future/stale):
+                    # printing a ±% against it would present a comparison against
+                    # a price we already refused to trust. Show the model's own
+                    # value, withhold the comparison.
+                    lines.append(f"• **{name}:** {_fmt_share(pps)}")
                 elif price and price > 0:
                     diff = (pps - price) / price
                     label = ValuationReportBuilder._valuation_label_for_diff(diff)
-                    lines.append(f"• **{name}:** {_fmt_share(pps)}  （较当前价格 {diff:+.1%}）{label}")
+                    lines.append(f"• **{name}:** {_fmt_share(pps)}  （较当前价格 {diff:+.1%}）{label}{_marker}")
                 else:
                     lines.append(f"• **{name}:** {_fmt_share(pps)}")
                 # ``r.breakdown`` is already a normalised plain dict (or None);
@@ -1413,7 +1516,12 @@ class ValuationReportBuilder:
         return None
 
     @staticmethod
-    def _scenario_section(scenarios: Dict[str, Any], data: FinancialData) -> str:
+    def _scenario_section(scenarios: Dict[str, Any], data: FinancialData,
+                          pq: Any = None) -> str:
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         lines = []
         price = data.market.current_price
         order = ["Bear", "Base", "Bull"]
@@ -1454,9 +1562,11 @@ class ValuationReportBuilder:
                     f"g {_fmt_pct(getattr(sv, 'terminal_growth', 0))}"
                 )
             if vps is not None:
-                if price and price > 0:
+                if _price_blocked:
+                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {suffix}")
+                elif price and price > 0:
                     diff = (vps - price) / price
-                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)}  （较当前价格 {diff:+.1%}） {suffix}")
+                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)}  （较当前价格 {diff:+.1%}） {suffix}{_marker}")
                 else:
                     lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {suffix}")
                 for n in getattr(sv, "notes", [])[:2]:
@@ -1468,7 +1578,8 @@ class ValuationReportBuilder:
         return "\n".join(lines)
 
     @staticmethod
-    def _operating_scenario_section(scenarios: Dict[str, Any], data: FinancialData) -> str:
+    def _operating_scenario_section(scenarios: Dict[str, Any], data: FinancialData,
+                                    pq: Any = None) -> str:
         """Bear/Base/Bull driven by OPERATING inputs (revenue, margin, CapEx, FCF).
 
         Distinct from the discount-rate band above: here the discount rate is
@@ -1476,6 +1587,10 @@ class ValuationReportBuilder:
         multipliers move instead, flowing through CapEx / D&A / NWC into FCF.
         Financials return no operating band (DCF is a forbidden caliber there).
         """
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         lines = [
             "_经营驱动：营收增长 / 营业利润率（经 CapEx / D&A / NWC 传导至 FCF）；"
             "折现率固定在基准 WACC。_"
@@ -1495,9 +1610,11 @@ class ValuationReportBuilder:
             if rev_d is not None and om_d is not None:
                 d_txt = f"（营收 {rev_d:+.0%} / 营业利润 {om_d:+.0%}）"
             if vps is not None:
-                if price and price > 0:
+                if _price_blocked:
+                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {d_txt}")
+                elif price and price > 0:
                     diff = (vps - price) / price
-                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)}  （较当前价格 {diff:+.1%}） {d_txt}")
+                    lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)}  （较当前价格 {diff:+.1%}） {d_txt}{_marker}")
                 else:
                     lines.append(f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {d_txt}")
             else:
@@ -1512,7 +1629,7 @@ class ValuationReportBuilder:
     # ------------------------------------------------------------------
     @staticmethod
     def _coe_sensitivity_section(
-        scenarios: Dict[str, Any], data: FinancialData
+        scenarios: Dict[str, Any], data: FinancialData, pq: Any = None
     ) -> str:
         """Cost of Equity Sensitivity.
 
@@ -1521,6 +1638,10 @@ class ValuationReportBuilder:
         together, so the heading must say so instead of promising an isolated Ke
         effect.
         """
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         _is_ke_only = any(
             (getattr(sv, "drivers", {}) or {}).get("cost_of_equity") is not None
             and (getattr(sv, "drivers", {}) or {}).get("wacc") is None
@@ -1559,11 +1680,15 @@ class ValuationReportBuilder:
                     rate_txt += f" / g {_fmt_pct(_g)}"
             beta_txt = f"（β={_fmt_num(beta)}）" if beta else ""
             if vps is not None:
-                if price and price > 0:
+                if _price_blocked:
+                    lines.append(
+                        f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {rate_txt}{beta_txt}"
+                    )
+                elif price and price > 0:
                     diff = (vps - price) / price
                     lines.append(
                         f"• **{translations.get(s, s)}:** {_fmt_share(vps)}"
-                        f"  （较当前价格 {diff:+.1%}） {rate_txt}{beta_txt}"
+                        f"  （较当前价格 {diff:+.1%}） {rate_txt}{beta_txt}{_marker}"
                     )
                 else:
                     lines.append(
@@ -1577,9 +1702,13 @@ class ValuationReportBuilder:
 
     @staticmethod
     def _op_sensitivity_section(
-        scenarios: Dict[str, Any], data: FinancialData
+        scenarios: Dict[str, Any], data: FinancialData, pq: Any = None
     ) -> str:
         """Operating Performance Sensitivity — only ROE / operating driver moves."""
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         lines: List[str] = [
             "_仅变动经营性变量（银行：ROE；普通企业：营收/利润率 → FCF），"
             "折现率固定在基准；用于隔离经营绩效对估值的边际影响。_",
@@ -1606,11 +1735,15 @@ class ValuationReportBuilder:
             elif rev_d is not None and om_d is not None:
                 d_txt = f"（营收 {rev_d:+.0%} / 营业利润 {om_d:+.0%}）"
             if vps is not None:
-                if price and price > 0:
+                if _price_blocked:
+                    lines.append(
+                        f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {d_txt}"
+                    )
+                elif price and price > 0:
                     diff = (vps - price) / price
                     lines.append(
                         f"• **{translations.get(s, s)}:** {_fmt_share(vps)}"
-                        f"  （较当前价格 {diff:+.1%}） {d_txt}"
+                        f"  （较当前价格 {diff:+.1%}） {d_txt}{_marker}"
                     )
                 else:
                     lines.append(
@@ -1624,9 +1757,13 @@ class ValuationReportBuilder:
 
     @staticmethod
     def _combined_scenario_section(
-        scenarios: Dict[str, Any], data: FinancialData
+        scenarios: Dict[str, Any], data: FinancialData, pq: Any = None
     ) -> str:
         """Combined Scenario — both Ke and operating driver move simultaneously."""
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
+        _price_blocked = _pq is OutputQualification.BLOCKED
         if not scenarios:
             return (
                 "_联合情景：同时变动折现率与经营性变量。"
@@ -1655,11 +1792,15 @@ class ValuationReportBuilder:
             elif base_roe is not None:
                 roe_txt = f" / ROE {_fmt_pct(base_roe)}"
             if vps is not None:
-                if price and price > 0:
+                if _price_blocked:
+                    lines.append(
+                        f"• **{translations.get(s, s)}:** {_fmt_share(vps)} {ke_txt}{roe_txt}"
+                    )
+                elif price and price > 0:
                     diff = (vps - price) / price
                     lines.append(
                         f"• **{translations.get(s, s)}:** {_fmt_share(vps)}"
-                        f"  （较当前价格 {diff:+.1%}） {ke_txt}{roe_txt}"
+                        f"  （较当前价格 {diff:+.1%}） {ke_txt}{roe_txt}{_marker}"
                     )
                 else:
                     lines.append(
@@ -1709,7 +1850,7 @@ class ValuationReportBuilder:
         return "\n".join(lines)
 
     @staticmethod
-    def _implied_section(implied: Any) -> str:
+    def _implied_section(implied: Any, pq: Any = None) -> str:
         """Render the implied-expectations block from trusted primitives.
 
         ``implied`` is a public ``build_report`` argument, so it is normalized
@@ -1718,10 +1859,31 @@ class ValuationReportBuilder:
         approved label *strings* against an internal constant, so a hostile
         ``__hash__``/``__eq__`` can neither abort the report nor forge a verdict
         label.
+
+        ``pq`` is the price-basis qualification of ``data.market.current_price``.
+        The implied block inverts the *current price* into a growth/margin
+        expectation, so it is only as trustworthy as that price: an UNVERIFIABLE
+        basis is flagged, a BLOCKED basis means the implied numbers were already
+        withheld upstream (the expectation layer refuses) and the reader is told
+        why rather than shown a number derived from a price we do not trust.
         """
+        from analysis.price_basis_qualification import OutputQualification, qualification_marker
+        _pq = pq if isinstance(pq, OutputQualification) else None
+        _marker = qualification_marker(_pq) if _pq is not None else ""
         norm = _normalize_implied(implied)
         if norm is None:
             return "N/A"
+        _lead: List[str] = []
+        if _pq is OutputQualification.BLOCKED:
+            _lead.append(
+                "**⚠️ 价格基准异常（未来/过期报价）：** 隐含解以当前价为反解目标，"
+                "当前价基准不可信 → 隐含值已撤下，不作展示。"
+            )
+        elif _pq is OutputQualification.UNVERIFIABLE:
+            _lead.append(
+                "**⚠️ 价格基准未核实：** 隐含解以当前价为反解目标，当前价缺少可核实的"
+                "报价时点 → 隐含值仅供参考。"
+            )
 
         rev_line = f"**隐含营收 CAGR:** {_fmt_pct(norm['implied_revenue_cagr'])}"
         if (norm["implied_revenue_cagr_source"] == "normalized_growth_solve"
@@ -1764,6 +1926,12 @@ class ValuationReportBuilder:
             _fcf_cagr_line(norm),
             rev_line,
         ]
+        if _lead:
+            lines = _lead + lines
+        if _pq is OutputQualification.BLOCKED:
+            # Do not print implied numbers derived from a price we refused to
+            # trust: the lead note already explains the withholding.
+            return "\n".join(lines)
 
         verdict = norm["growth_band_verdict"]
         if verdict:
@@ -1851,14 +2019,26 @@ class ValuationReportBuilder:
         return "\n".join(lines)
 
     @staticmethod
-    def _gap_section(gap: Any, profile: Optional[CompanyProfile] = None) -> str:
+    def _gap_section(gap: Any, profile: Optional[CompanyProfile] = None,
+                     pq: Any = None) -> str:
         # ``gap`` is a public ``build_report`` argument, so it is normalized to
         # plain primitives before anything is classified or formatted. A verdict
         # that is not an approved ``str`` is dropped rather than used as a dict
         # key, which would hash and compare the caller's object.
+        from analysis.price_basis_qualification import OutputQualification
+        _pq = pq if isinstance(pq, OutputQualification) else None
         norm = _normalize_gap(gap)
         if norm is None:
             return "N/A"
+        if _pq is OutputQualification.BLOCKED:
+            return (
+                "**⚠️ 价格基准异常（未来/过期报价）：** 增长缺口以当前价为反解目标，"
+                "当前价基准不可信 → 市场隐含增长缺口已撤下，不作展示。"
+            )
+        _gap_marker = (
+            "  ⚠️（价格基准未核实）"
+            if _pq is OutputQualification.UNVERIFIABLE else ""
+        )
         implied_rev_line = f"**市场隐含营收 CAGR:** {_fmt_pct(norm['implied_revenue_cagr'])}"
         if (norm["implied_revenue_cagr_source"] == "normalized_growth_solve"
                 and norm["implied_revenue_cagr"] is not None):
@@ -1887,7 +2067,7 @@ class ValuationReportBuilder:
         lines = [
             f"**历史营收 CAGR:** {_fmt_pct(norm['historical_revenue_cagr'])}",
             f"**基础预测营收 CAGR:** {_fmt_pct(norm['base_forecast_revenue_cagr'])}",
-            implied_rev_line,
+            implied_rev_line + _gap_marker,
         ]
         _gap_verdict = norm["growth_band_verdict"]
         if _gap_verdict:
@@ -2400,6 +2580,15 @@ class ValuationReportBuilder:
                     )
                 else:
                     lines.append(f"  **对账：** 零扰动锚点 {_fmt_share(anchor)}（未提供 DCF 基准）")
+            # T18-A07: the probability statements below are measured against
+            # ``current_price``. If its basis is not QUALIFIED, say so on the
+            # block so a reader cannot take the probability as verified.
+            _mc_qual = getattr(monte_carlo, "qualification", None)
+            _mc_qmark = ""
+            if _mc_qual == "unverifiable":
+                _mc_qmark = "  ⚠️（价格基准未核实：概率仅供参考）"
+            elif _mc_qual == "blocked":
+                _mc_qmark = "  ⚠️（价格基准异常：概率不可用）"
             # ---- P0-1: Bank-specific probability statements ----
             if is_bank_mc:
                 p_above = getattr(monte_carlo, "prob_above_price", None)
@@ -2414,12 +2603,12 @@ class ValuationReportBuilder:
                     price_mc = getattr(monte_carlo, "current_price", None)
                     price_txt = f"${price_mc:.2f}" if price_mc else "当前价"
                     lines.append(
-                        f"  • P(内在价值 > 市场价 {price_txt}) = **{p_above:.1%}**"
+                        f"  • P(内在价值 > 市场价 {price_txt}) = **{p_above:.1%}**{_mc_qmark}"
                     )
                     if p_over_20 is not None:
-                        lines.append(f"  • P(高估 > 20%) = **{p_over_20:.1%}**")
+                        lines.append(f"  • P(高估 > 20%) = **{p_over_20:.1%}**{_mc_qmark}")
                     if p_under_20 is not None:
-                        lines.append(f"  • P(低估 > 20%) = **{p_under_20:.1%}**")
+                        lines.append(f"  • P(低估 > 20%) = **{p_under_20:.1%}**{_mc_qmark}")
                     if p_below_book is not None and bvps_mc is not None:
                         lines.append(
                             f"  • P(内在价值 < 每股账面价值 {_fmt_share(bvps_mc)}) = **{p_below_book:.1%}**"
@@ -2441,10 +2630,10 @@ class ValuationReportBuilder:
                     price_txt = f"${price_mc:.2f}" if price_mc else "当前价"
                     verdict_txt = "高估概率高" if p_above < 0.05 else ("偏贵" if p_above < 0.25 else "接近均衡")
                     lines.append(
-                        f"  • P(内在价值 > {price_txt}) = **{p_above:.1%}** → {verdict_txt}"
+                        f"  • P(内在价值 > {price_txt}) = **{p_above:.1%}** → {verdict_txt}{_mc_qmark}"
                     )
                     if p_over is not None:
-                        lines.append(f"  • P(高估 > 30%) = **{p_over:.1%}**")
+                        lines.append(f"  • P(高估 > 30%) = **{p_over:.1%}**{_mc_qmark}")
                     if p_zero is not None and p_zero > 0:
                         lines.append(
                             f"  • 模拟下的 Equity Value Wipeout Probability = **{p_zero:.1%}**"
@@ -2456,6 +2645,21 @@ class ValuationReportBuilder:
             lines.append("**蒙特卡洛模拟：** Monte Carlo: Not Applicable — Financial Institution")
             for n in monte_carlo.notes[:3]:
                 lines.append(f"  • {n}")
+        elif monte_carlo is not None and _n_sims == 0:
+            # T18-A07/T18-A08: a refused simulation must state why it is absent,
+            # not fall silent — silence reads as "no simulation needed" when the
+            # truth is "simulation withheld". Keyed on the structured
+            # ``refusal_reason`` (machine-readable) OR the presence of notes, so
+            # a future refusal with an empty note list still cannot fall silent.
+            _notes = getattr(monte_carlo, "notes", None) or []
+            _reason = getattr(monte_carlo, "refusal_reason", None)
+            if _reason is not None or _notes:
+                lines.append("")
+                lines.append("**蒙特卡洛模拟：** 已撤下")
+                if _reason is not None:
+                    lines.append(f"  • 撤下原因代码：`{_reason}`")
+                for n in _notes[:3]:
+                    lines.append(f"  • {n}")
         lines.append("")
         lines.append("_免责声明：本报告仅用于信息与教育目的，不构成投资建议。请自行进行尽职调查。历史表现并不代表未来结果。_")
         return "\n".join(lines)

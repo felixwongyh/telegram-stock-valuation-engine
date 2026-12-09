@@ -442,8 +442,88 @@ REVIEW.** No M5.
 - M4 **215 passed**; M2+M3 **508 passed**; full **3733 passed / 7 skipped / 1
   pre-existing error**.
 
-**NEXT ACTION:** independent review of FIX4-FIX2-FIX1-FIX1
-(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §FIX4-FIX2-FIX1-FIX1,
-`data/pit_cutoff_resolver.py` `_refuse_invalid_cutoff`, group R in
-`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). Do NOT begin M5 or claim M4
-VERIFIED until review passes.
+**NEXT ACTION:** fresh independent audit of REM-M4-A-E
+(`docs/audit/T18_A03_M4_CUTOFF_RESOLVER.md` §REM-M4-A-E,
+`data/pit_cutoff_resolver.py`, groups S/T/U/V/W in
+`tests/audit/test_t18_a03_m4_cutoff_integrity.py`). This remediates the three
+blockers (B1 false-ELIGIBLE subclass, B2 floor crash, B3 order-dependent
+duplicate) and risks F2/F5/F6 from the audit of `b67289d`. Do NOT begin M5 or
+claim M4 VERIFIED until that fresh audit passes.
+
+---
+
+## Update — Session 30 (T18-A03-M4-REM-G-FIX2 complete; Role B + Role C PASSED)
+
+**TASK:** T18-A03-M4-REM-M4-G-FIX2 — UTC-only eligibility boundary.
+**STATUS: M4 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C)
+PASSED.** No M5.
+
+- REM-M4-G-FIX2 enforces a canonical-UTC-only trust boundary: `_is_canonical_utc`
+  requires `dt.tzinfo is timezone.utc` (object identity, no method invocation);
+  `_to_utc_for` is the single gate both public APIs route through. Producer
+  `filing_timestamp` branch rejects any non-canonical-UTC timestamp.
+- Implementation sha256 (current checkout, reviewed by both roles):
+  `data/pit_cutoff_resolver.py` = `a72b0a8fdb9193664098cbcd00feb07f9df9307e77c18df78b6c0b6836b82c7f`;
+  `data/filing_facts.py` = `b59622c9824581fcc0959ada47a67c4a5424945357a78d025080e91089022426`;
+  `tests/audit/test_t18_a03_m4_cutoff_integrity.py` = `e9d42d7a4be3e02204dbe86d345ed4e6d05f31734fc50e307d72705d9686439f`.
+- **Role B (independent adversarial audit): M4 VERIFIED — INDEPENDENT AUDIT
+  PASSED.** No BLOCKER/HIGH/MEDIUM; 55/55 adversarial public-API cases; 12 required
+  mutations killed for intended reason or shown equivalent/diD; A–G preserved.
+  Evidence: `.agent_tmp/t18-a03-m4-g-fix2-role-b/`.
+- **Role C (final acceptance): ROLE C PASSED.** Independently re-derived 6 mutations
+  + M9/M11 on disposable copies; re-ran branch full suite (3877/7/2) and pristine
+  `58e8e12` (3740/7/2); delta +137 = M4. No BLOCKER/HIGH/MEDIUM. Evidence:
+  `.agent_tmp/t18-a03-m4-g-fix2-role-c/`.
+- Findings: F1 LOW (stale §2 doc phrasing — corrected by DOC-FIX1, documentation
+  only); F2 informational (representation ≠ authenticity; already accurate).
+- **M4 focused suite:** 352 passed. **M2+M3+M4:** 860 passed. **Full `tests/`:**
+  3877 passed / 7 skipped / 2 failed (the 2 failures are the pre-existing
+  `tests/test_c_f2_env_isolation.py` env-isolation tests, identical on pristine
+  `58e8e12`).
+- DOC-FIX1 (documentation-only, three hunks) corrected stale timezone wording; it
+  did not re-verify the implementation and did not change any source/test.
+
+**NEXT ACTION:** T18-A03-M5 adversarial audit may now proceed for M4. M5 remains
+BLOCKED on independent M3 review (M3 is still "DONE (awaiting review)"; no
+independent M3 audit artifact exists). Do NOT claim M5 VERIFIED until M3 has
+independent Role B + Role C PASS evidence and M5's own composed verification is
+run against the committed M1–M4 versions.
+
+---
+
+## Update — Session 31 (T18-A03-M5 entry-gate remediation: M3 independent audit PASSED)
+
+**TASK:** T18-A03-M5 entry-gate remediation, M3 independent audit, final verification.
+**RESULT: M3 VERIFIED — INDEPENDENT AUDIT (ROLE B) AND FINAL ACCEPTANCE (ROLE C)
+PASSED.** The M3 entry gate that blocked M5 is now satisfied. M4 was already VERIFIED
+(Role B + Role C) and is now committed.
+
+- **Phase A (M4 durability):** committed `f20e697` — the REM-M4-G-FIX2 remediation
+  (2 source + 1 test + 1 audit doc + 2 agent_state files), byte-identical to the
+  Role-C-reviewed implementation (`pit_cutoff_resolver` a72b0a8f…, `filing_facts`
+  b59622c9…, test e9d42d7a…). Not pushed.
+- **Phase B (M3 Role B):** independent 48-case probe against the real public API
+  (`.agent_tmp/t18-a03-m5/role_b_m3_probe.py`) — 48/48 pass; no BLOCKER/HIGH/MEDIUM.
+- **Phase C (M3 mutation):** 12 source-level mutations on a disposable worktree run
+  against the real M3 suite — 10 killed, 2 proven equivalent, **1 real gap (M10)**:
+  removing the `MappingEvidence.issues()` runtime-type guard let a duck-typed
+  identity be accepted as EXACT while the suite still passed. Fixed by +1 regression
+  test (no production change); M3 suite 404 → 405.
+- **Phase D (M3 Role C):** independent re-derivation of mutations (killed), 7/7
+  production-behavior audit, and a completeness check confirming M10 was the only
+  such direct-construction gap. PASSED.
+- **Phase E (M5 e2e):** 31/31 deterministic across PYTHONHASHSEED {0,1,42,12345};
+  non-vacuity proven (bypassing the real M2_REFUSED gate flips 2 checks to fail).
+- **Phase F (regression):** branch full suite **3878 passed / 7 skipped / 2 failed**
+  vs pristine origin/main **3740 / 7 / 2**; delta +138 = M4 (+137) + new M3 test (+1);
+  the 2 failures are the pre-existing T16 `test_c_f2_env_isolation.py` tests (no
+  M2/M3/M4 imports). M2+M3+M4 core 861; all `tests/audit/` 1187.
+
+**Commits:** `f20e697` (M4 durability + status), `9394e91` (M3 M10 regression test).
+M3 + M4 audit docs and `TASK_QUEUE.md:48` updated to VERIFIED. Not pushed.
+
+**NEXT ACTION:** M5 may proceed under the repo's "adversarial audit" reading. NOTE:
+the launch directive's alternative title "Evidence Integrity & Qualification Engine"
+still has **no authoritative specification in the repo** (see M5_SCOPE.md); do not
+implement an invented engine without an authoritative spec. M5's own composed
+verification has been run against the committed M1–M4 versions (31/31).

@@ -4,7 +4,7 @@ Selects and runs applicable models based on business classification.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from config import get_logger
 from data.models import CompanyProfile, FinancialData
@@ -56,6 +56,8 @@ class ModelRouter:
         data: FinancialData,
         profile: CompanyProfile,
         model_names: Optional[List[str]] = None,
+        *,
+        valuation_cutoff: Any = None,
     ) -> Dict[str, ValuationResult]:
         results: Dict[str, ValuationResult] = {}
         names = model_names or profile.applicable_models
@@ -65,7 +67,8 @@ class ModelRouter:
                 log.info(f"Skipping {name}: model not yet implemented")
                 continue
             try:
-                r = mdl.run(data, profile)
+                # T18-A08: one task cutoff, shared by every model in the run.
+                r = mdl.run(data, profile, valuation_cutoff=valuation_cutoff)
                 results[name] = r
             except Exception as e:
                 log.exception(f"Model {name} failed: {e}")

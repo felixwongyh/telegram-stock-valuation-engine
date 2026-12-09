@@ -111,7 +111,7 @@ class ExpectationAnalyzer:
     """Compares historical actuals, base forecast, and market-implied expectations."""
 
     def implied_expectations(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -125,7 +125,9 @@ class ExpectationAnalyzer:
         # the per-share output. Calling ``calculate`` directly (as this method
         # used to) skipped that gate, so a dual-class unit error still produced
         # a confident "Solved" implied margin / WACC.
-        result = r.run(data, profile)
+        # T18-A08: the implied solve is judged against the parent task cutoff,
+        # so the reverse-DCF gate cannot read a different clock than the models.
+        result = r.run(data, profile, valuation_cutoff=valuation_cutoff)
         # The main solve can decline while the implied sub-solves still
         # "converge" — they share the same corrupted target EV (price × shares).
         # So consult the verdict itself, not just the demoted result status.
@@ -137,6 +139,22 @@ class ExpectationAnalyzer:
                 reverse_dcf_status=result.status.value,
                 notes=list(result.notes) + [
                     "股数口径不可用：每股估值与隐含解已撤下（share-basis gate）"
+                ],
+            )
+        # T18-A07: mirror the share-basis refusal for the price basis. The
+        # reverse DCF inverts price × shares into an implied growth/margin/WACC;
+        # a future/stale quote corrupts that target exactly as a wrong share
+        # count does. ``run`` already demotes such a result to
+        # PRICE_BASIS_UNVERIFIED, so consult the verdict and withhold the implied
+        # numbers rather than publish expectations derived from a bad price.
+        if getattr(result, "is_price_basis_blocked", False) or (
+            result.price_basis or {}
+        ).get("blocks_per_share"):
+            return ImpliedExpectations(
+                current_price=data.market.current_price,
+                reverse_dcf_status=result.status.value,
+                notes=list(result.notes) + [
+                    "价格基准不可用：每股估值与隐含解已撤下（price-basis gate）"
                 ],
             )
         ie = result.breakdown.get("implied_expectations") or {}
@@ -278,9 +296,11 @@ class ExpectationAnalyzer:
         return (end / start) ** (1 / n) - 1
 
     def gap_analysis(
-        self, data: FinancialData, profile: Any
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
-        implied = self.implied_expectations(data, profile)
+        implied = self.implied_expectations(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")
         base_rev = self.forecast_cagr(data, "revenue", profile)

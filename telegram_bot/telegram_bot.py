@@ -108,6 +108,7 @@ class ValuationPipeline:
         from analysis.risk import RiskAnalyzer
         from analysis.scenario import ScenarioAnalyzer
         from analysis.sensitivity import SensitivityAnalyzer
+        from analysis.price_basis_qualification import live_valuation_cutoff
         from classification.ml_classifier import MLHybridClassifier
         from data import DataValidator, FinancialNormalizer, YahooFinanceProvider
         from models.router import ModelRouter
@@ -151,24 +152,42 @@ class ValuationPipeline:
         classifier = MLHybridClassifier()
         profile = classifier.classify(data)
 
+        # T18-A08: capture the valuation cutoff ONCE for the whole task. Every
+        # downstream consumer (models, scenarios, sensitivity, MC, agreement,
+        # verdict card, report) is judged against this single instant, so no two
+        # surfaces can straddle a staleness/future edge and disagree.
+        valuation_cutoff = live_valuation_cutoff()
+
         router = ModelRouter()
-        model_results = router.run_all(data, profile)
+        model_results = router.run_all(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
 
         scenario_analyzer = ScenarioAnalyzer()
         scenarios = {}
-        for s, sv in scenario_analyzer.run_all(data, profile).items():
+        for s, sv in scenario_analyzer.run_all(
+            data, profile, valuation_cutoff=valuation_cutoff
+        ).items():
             scenarios[s] = sv
         # Operating scenarios (revenue / margin / CapEx → FCF) are a separate
         # family from the discount-rate band above; the report shows them apart.
-        operating_scenarios = scenario_analyzer.run_operating(data, profile)
+        operating_scenarios = scenario_analyzer.run_operating(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
 
         # ---- P0-3: Scenario description must match the actual variable ----
         # Split into Cost of Equity Sensitivity, Operating Performance
         # Sensitivity, and Combined Scenario. Each varies exactly what its
         # label says — no mixed-variable band disguised as a single dimension.
-        coe_sensitivity = scenario_analyzer.run_cost_of_equity_sensitivity(data, profile)
-        op_sensitivity = scenario_analyzer.run_operating_sensitivity(data, profile)
-        combined_scenario = scenario_analyzer.run_combined_scenario(data, profile)
+        coe_sensitivity = scenario_analyzer.run_cost_of_equity_sensitivity(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
+        op_sensitivity = scenario_analyzer.run_operating_sensitivity(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
+        combined_scenario = scenario_analyzer.run_combined_scenario(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
 
         dcf_breakdown = None
         if "DCF" in model_results and model_results["DCF"].is_success():
@@ -178,11 +197,15 @@ class ValuationPipeline:
         risk_report = risk_analyzer.analyze(data, dcf_breakdown, profile)
 
         expectation_analyzer = ExpectationAnalyzer()
-        implied, gap = expectation_analyzer.gap_analysis(data, profile)
+        implied, gap = expectation_analyzer.gap_analysis(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
 
         sensitivity_analyzer = SensitivityAnalyzer()
         try:
-            sens = sensitivity_analyzer.wacc_vs_terminal_growth(data, profile)
+            sens = sensitivity_analyzer.wacc_vs_terminal_growth(
+                data, profile, valuation_cutoff=valuation_cutoff
+            )
         except Exception as e:
             log.exception(f"Sensitivity failed: {e}")
             sens = None
@@ -190,6 +213,7 @@ class ValuationPipeline:
         agreement_analyzer = ModelAgreementAnalyzer()
         agreement = agreement_analyzer.analyze(
             model_results, data.market.current_price, data=data, profile=profile,
+            valuation_cutoff=valuation_cutoff,
         )
 
         # ---- Attach intuitive plain-language verdict cards to profile ----
@@ -202,6 +226,7 @@ class ValuationPipeline:
             data=data,
             profile=profile,
             implied=implied,
+            valuation_cutoff=valuation_cutoff,
         )
 
         mc_result = None
@@ -214,12 +239,17 @@ class ValuationPipeline:
                 # insurers to the dedicated Bank RIM MC instead.
                 is_fin = bool(getattr(profile, "is_financial_institution", False))
                 if is_fin:
-                    mc_result = mc.run_bank(data, profile)
+                    mc_result = mc.run_bank(
+                        data, profile, valuation_cutoff=valuation_cutoff
+                    )
                 else:
                     dcf_value = None
                     if "DCF" in model_results and model_results["DCF"].is_success():
                         dcf_value = model_results["DCF"].value_per_share
-                    mc_result = mc.run(data, profile, dcf_value=dcf_value)
+                    mc_result = mc.run(
+                        data, profile, dcf_value=dcf_value,
+                        valuation_cutoff=valuation_cutoff,
+                    )
             except Exception as e:
                 log.exception(f"Monte Carlo failed: {e}")
 
@@ -227,6 +257,7 @@ class ValuationPipeline:
             data, profile, model_results, scenarios, implied, gap, sens, agreement,
             risk_report, mc_result, operating_scenarios,
             coe_sensitivity, op_sensitivity, combined_scenario,
+            valuation_cutoff=valuation_cutoff,
         )
 
         src = data.source.value if hasattr(data.source, "value") else str(data.source)

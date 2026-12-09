@@ -25,6 +25,14 @@ class TickerFacts:
 
     # ---- raw inputs ----
     price: Optional[float] = None
+    #: Genuine quote instant behind ``price`` (``market.price_timestamp``), ISO-8601
+    #: or None. ``fetched_at`` elsewhere is fetch time, not the quote time; this is
+    #: the only field that records WHEN the price was taken (T18-A07).
+    price_timestamp: Optional[str] = None
+    #: Price-basis qualification of ``price`` for this fact: one of
+    #: qualified / unverifiable / blocked / not_applicable. A benchmark row must
+    #: never imply a verified price without this (T18-A07).
+    price_qualification: Optional[str] = None
     market_cap: Optional[float] = None
     total_debt: Optional[float] = None
     cash: Optional[float] = None
@@ -178,7 +186,9 @@ def _num(x: Any) -> Optional[float]:
     return v
 
 
-async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
+async def collect(
+    ticker: str, *, fetch: bool = True, valuation_cutoff: Any = None
+) -> TickerFacts:
     """Run the real pipeline for ``ticker`` and capture facts.
 
     Mirrors ``ValuationPipeline.run`` up to model execution, but keeps the
@@ -189,6 +199,14 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     from models.router import ModelRouter
 
     facts = TickerFacts(ticker=ticker)
+
+    # T18-A08: one valuation cutoff per collection task. A caller (e.g. a
+    # benchmark run over many tickers) passes the run's cutoff; standalone use
+    # captures it once here. Either way every downstream consumer (router +
+    # price qualification) uses this single instant — never a per-model clock.
+    if valuation_cutoff is None:
+        from analysis.price_basis_qualification import live_valuation_cutoff
+        valuation_cutoff = live_valuation_cutoff()
 
     if not fetch:
         facts.fetch_error = "fetch disabled"
@@ -215,6 +233,37 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
     mkt = _g(data, "market")
 
     facts.price = _num(_g(mkt, "current_price"))
+    # T18-A07: capture the genuine quote instant and the price-basis
+    # qualification of this fact, so a benchmark row can state whether its price
+    # is verified instead of implying it always is. ``fetched_at`` is fetch time,
+    # never the quote time.
+    _pts = _g(mkt, "price_timestamp")
+    if hasattr(_pts, "isoformat"):
+        facts.price_timestamp = _pts.isoformat()
+    elif isinstance(_pts, str):
+        facts.price_timestamp = _pts
+    try:
+        from analysis.price_basis_qualification import (
+            CutoffError, OutputQualification, output_qualification,
+            resolve_valuation_cutoff,
+        )
+
+        _q = output_qualification(
+            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+        )
+        facts.price_qualification = getattr(_q, "value", None)
+    except CutoffError:
+        # An invalid cutoff is a caller error, not a data defect: surface it
+        # rather than degrading to "no claim" (which would publish the row).
+        raise
+    except Exception:  # noqa: BLE001 - a qualification failure must not abort collection
+        # T18-A13 (B-03): a qualification that *fails to compute* is a definite
+        # violation, not ordinary absence. Mapping it to ``None`` let the report
+        # publish a row (and possibly SOLVED) as if the basis were fine. Record
+        # BLOCKED so the report demotes to DATA_ERROR. This is a price-qualification
+        # failure only; an unrelated model/solver failure is classified separately
+        # by the solver status, not conflated here.
+        facts.price_qualification = OutputQualification.BLOCKED.value
     facts.market_cap = _num(_g(mkt, "market_cap"))
     facts.total_debt = _num(_g(mkt, "total_debt"))
     facts.cash = _num(_g(mkt, "cash"))
@@ -271,7 +320,9 @@ async def collect(ticker: str, *, fetch: bool = True) -> TickerFacts:
 
     # ---- models ----
     try:
-        results = ModelRouter().run_all(data, profile)
+        results = ModelRouter().run_all(
+            data, profile, valuation_cutoff=valuation_cutoff
+        )
     except Exception as e:  # noqa: BLE001
         facts.notes.append(f"router failed: {type(e).__name__}: {e}")
         return facts

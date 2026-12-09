@@ -49,6 +49,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from data import filing_facts as _ff
 
+# REM-M4-G-FIX2: ZoneInfo is NOT trusted at the eligibility boundary. Even an
+# exact ``zoneinfo.ZoneInfo`` can carry caller-controlled TZif rules
+# (``ZoneInfo.from_file``), so the type alone proves nothing about the offset.
+# The boundary accepts only the canonical ``datetime.timezone.utc`` object.
+
 POLICY_VERSION = "t18-a03-m4/v1"
 
 
@@ -98,6 +103,11 @@ class PitCutoffReasonCode(str, Enum):
 
     # --- new M4 codes ----------------------------------------------------
     CUTOFF_INVALID = "CUTOFF_INVALID"
+    # REM-M4-G-FIX2: a timestamp carried a timezone that is not the canonical
+    # ``datetime.timezone.utc`` object — any ``ZoneInfo`` (incl. forged
+    # ``from_file`` data), any non-UTC fixed offset, or any custom/subclassed
+    # tzinfo. Refused without invoking it; the resolver never converts it.
+    NON_UTC_TIMEZONE = "NON_UTC_TIMEZONE"
     NO_OBSERVATIONS = "NO_OBSERVATIONS"
     OBSERVATION_INVALID = "OBSERVATION_INVALID"
     POLICY_INVALID = "POLICY_INVALID"
@@ -121,40 +131,115 @@ class CutoffStatus(str, Enum):
 
 
 # ---------------------------------------------------------------------------
-# Local fail-closed helpers (no private M2/M3 imports)
+# UTC-only eligibility boundary (REM-M4-G-FIX2)
+#
+# A ``datetime``'s *type* being exact does NOT make its ``tzinfo`` trustworthy,
+# and neither does the ``tzinfo``'s *type*. FIX1 trusted any exact
+# ``datetime.timezone`` or ``zoneinfo.ZoneInfo``. That is unsound:
+# ``ZoneInfo.from_file(bytes)`` builds an exact ``ZoneInfo`` from caller-supplied
+# TZif data, so a forged offset could move a genuinely post-cutoff instant before
+# the cutoff (false ELIGIBLE). ``datetime.timezone`` fixed offsets are equally
+# attacker-chosen.
+#
+# The only timezone we can accept without trusting caller-supplied *data* is the
+# canonical ``datetime.timezone.utc`` object itself — a singleton whose zero
+# offset is a fixed property of the interpreter, not a value a caller supplies.
+# So at the PIT eligibility boundary we require, for an exact ``datetime``:
+#
+#     dt.tzinfo is datetime.timezone.utc
+#
+# Everything else is refused explicitly (``NON_UTC_TIMEZONE``) *without*
+# consulting it: no ``utcoffset`` / ``dst`` / ``tzname`` / ``astimezone`` is
+# called on a rejected input, so no untrusted/stateful timezone can influence the
+# decision, and no wall time is silently reinterpreted as UTC.
+#
+# This enforces *representation* (a canonical UTC instant). It does NOT, and
+# cannot, prove the underlying source instant is authentic — that is the
+# producer's responsibility (see the audit doc, "UTC timestamp contract").
 # ---------------------------------------------------------------------------
-def _is_aware(dt: Any) -> bool:
-    if not isinstance(dt, datetime) or dt.tzinfo is None:
-        return False
-    try:
-        return dt.tzinfo.utcoffset(dt) is not None
-    except Exception:  # noqa: BLE001 - a hostile tzinfo must not crash us
-        return False
+
+
+def _is_exact_datetime(dt: Any) -> bool:
+    """True only for an exact ``datetime`` — never a subclass (REM-M4-G).
+
+    ``datetime`` subclasses can override ``astimezone`` / ``utcoffset`` /
+    comparison operators. An overridden ``astimezone`` can make a fact that was
+    genuinely available *after* the cutoff look available *before* it, i.e. turn
+    future information into ELIGIBLE. No subclass is therefore trusted for any
+    timestamp that participates in eligibility (cutoff or availability). There is
+    no supported use case for a subclass here; a plain aware ``datetime`` carries
+    the same information.
+    """
+    return type(dt) is datetime
+
+
+def _is_canonical_utc_tz(tz: Any) -> bool:
+    """True only for the canonical ``datetime.timezone.utc`` object.
+
+    Identity (``is``), not equality: ``timezone(timedelta(0), "UTC")`` is a
+    *distinct* object with a caller-supplied name and is rejected. (CPython
+    interns ``timezone(timedelta(0))`` to ``timezone.utc``; that object *is*
+    canonical and accepted.) No method of ``tz`` is called — trust is a property
+    of the interpreter singleton, so a stateful/forged object cannot influence it.
+    """
+    return tz is timezone.utc
+
+
+def _is_canonical_utc(dt: Any) -> bool:
+    """True only for an exact ``datetime`` whose tzinfo is canonical ``UTC``."""
+    return _is_exact_datetime(dt) and dt.tzinfo is timezone.utc
 
 
 def _to_utc(dt: Any) -> Optional[datetime]:
-    """Normalise an aware datetime to a plain base ``datetime`` in UTC.
+    """Return the canonical-UTC instant of ``dt`` as a plain base ``datetime``.
 
-    Returns ``None`` for anything that is not a genuinely aware ``datetime`` or
-    that cannot be converted (e.g. a hostile subclass whose ``utcoffset`` or
-    ``astimezone`` raises). A plain ``datetime`` (not a subclass) is rebuilt, so
-    no subclass override can influence later comparisons.
+    REM-M4-G-FIX2 trust boundary — returns ``None`` (fail closed) unless ``dt``
+    is an exact ``datetime`` whose tzinfo *is* ``datetime.timezone.utc``. In that
+    case ``dt`` already *is* a canonical UTC instant, so no conversion is needed:
+    the value is rebuilt from integer components as a plain base ``datetime``
+    (guaranteeing no subclass survives). ``astimezone`` is never called, so an
+    untrusted/forged timezone can neither be consulted nor moved.
     """
-    if not _is_aware(dt):
-        return None
-    try:
-        converted = dt.astimezone(timezone.utc)
-    except Exception:  # noqa: BLE001
+    if not _is_canonical_utc(dt):
         return None
     return datetime(
-        converted.year, converted.month, converted.day,
-        converted.hour, converted.minute, converted.second, converted.microsecond,
+        dt.year, dt.month, dt.day,
+        dt.hour, dt.minute, dt.second, dt.microsecond,
         tzinfo=timezone.utc,
     )
 
 
+def _to_utc_for(dt: Any, code: "PitCutoffReasonCode") -> Tuple[Optional[datetime], Optional["PitCutoffReasonCode"]]:
+    """Normalise ``dt`` to canonical UTC, distinguishing *non-UTC tz* from other failures.
+
+    Returns ``(utc, None)`` on success. On failure returns ``(None, reason)``:
+
+    * ``NON_UTC_TIMEZONE`` when ``dt`` is an **exact** ``datetime`` that carries a
+      non-``None`` tzinfo which is *not* the canonical ``datetime.timezone.utc``
+      object — any ``ZoneInfo`` (genuine or forged), any non-UTC fixed offset, or
+      any custom/subclassed tzinfo. This is decided from object identity alone
+      (no tzinfo method is called).
+    * otherwise the caller-supplied ``code`` (e.g. ``CUTOFF_INVALID`` for the
+      cutoff, ``NAIVE_TIMESTAMP`` for availability) — covering ``None``, wrong
+      runtime types, naive datetimes, and datetime subclasses (already refused by
+      the exact-type check under the established code).
+    """
+    utc = _to_utc(dt)
+    if utc is not None:
+        return utc, None
+    if _is_exact_datetime(dt) and dt.tzinfo is not None and not _is_canonical_utc_tz(dt.tzinfo):
+        return None, PitCutoffReasonCode.NON_UTC_TIMEZONE
+    return None, code
+
+
 def _is_real_date(x: Any) -> bool:
-    return isinstance(x, date) and not isinstance(x, datetime)
+    """True only for an exact ``date`` — never a ``datetime`` or a subclass.
+
+    REM-M4-G: a ``date`` subclass can override ``__lt__`` / ``__sub__`` and
+    distort the availability-floor arithmetic. ``filed`` and ``period_end`` are
+    exact ``date`` values; any subclass is treated as unprovable and refused.
+    """
+    return type(x) is date
 
 
 def _is_finite_number(x: Any) -> bool:
@@ -272,6 +357,22 @@ class PitObservationVerdict:
     availability_utc: Optional[datetime] = None
     value: Optional[float] = None
 
+    # REM-M4-F: the FULL material M2 source-provenance identity. These fields do
+    # not change the cutoff verdict, but two observations that differ only in
+    # source provenance (e.g. different CIK / taxonomy / source hash / fiscal
+    # frame) are materially DIFFERENT evidence and must never collapse into one
+    # candidate or share a fingerprint. Every field below is part of the canonical
+    # payload, so ``as_dict()`` and ``fingerprint()`` cover them and the snapshot's
+    # duplicate/conflict resolution keeps them distinct.
+    cik: Optional[str] = None
+    taxonomy: Optional[str] = None
+    source_evidence_id: Optional[str] = None
+    source_sha256: Optional[str] = None
+    fiscal_year: Optional[int] = None
+    fiscal_period: Optional[str] = None
+    period_start: Optional[date] = None
+    frame: Optional[str] = None
+
     cutoff_utc: Optional[datetime] = None
     policy_version: str = POLICY_VERSION
 
@@ -313,6 +414,16 @@ class PitObservationVerdict:
             "filed": self.filed.isoformat() if _is_real_date(self.filed) else None,
             "availability_utc": _iso_dt(self.availability_utc),
             "value": self.value,
+            # REM-M4-F: full material source-provenance identity, so distinct
+            # provenance never shares a fingerprint or silently collapses.
+            "cik": self.cik,
+            "taxonomy": self.taxonomy,
+            "source_evidence_id": self.source_evidence_id,
+            "source_sha256": self.source_sha256,
+            "fiscal_year": self.fiscal_year,
+            "fiscal_period": self.fiscal_period,
+            "period_start": self.period_start.isoformat() if _is_real_date(self.period_start) else None,
+            "frame": self.frame,
             "cutoff_utc": _iso_dt(self.cutoff_utc),
             "policy_version": self.policy_version,
             "m2_eligible": self.m2_eligible,
@@ -402,6 +513,17 @@ class PitCutoffSnapshot:
         return tuple(c.value for c in self.reason_codes)
 
     def eligible_facts(self) -> Tuple[PitObservationVerdict, ...]:
+        """The selected eligible verdicts, but only when the WHOLE snapshot is
+        ELIGIBLE.
+
+        REM-M4-E (F6): a snapshot whose aggregate status is REFUSED/INELIGIBLE
+        must never surface a partial set of "eligible" facts — a REFUSED sibling
+        means the fact set is not established, so returning a subset would let a
+        consumer mistake partial evidence for a valid snapshot. Aggregate status
+        is the single gate; use ``decisions`` for per-decision inspection.
+        """
+        if self.status is not CutoffStatus.ELIGIBLE:
+            return ()
         return tuple(d.selected for d in self.decisions
                      if d.status is CutoffStatus.ELIGIBLE and d.selected is not None)
 
@@ -430,6 +552,32 @@ def _iso_dt(dt: Any) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # Core per-observation resolution
 # ---------------------------------------------------------------------------
+def _provenance_identity(prov: Any) -> Dict[str, Any]:
+    """Copy the full material M2 source identity from a genuine ``SecProvenance``.
+
+    REM-M4-F: every field here is material evidence — two observations that agree
+    on the cutoff-relevant fields but differ on any of these are *different* facts
+    and must never collapse. Values are copied only when their runtime type is the
+    exact trusted type (``str``/``int``/``date``); anything else becomes ``None``
+    so a hostile/malformed field can never masquerade as real provenance. ``bool``
+    is excluded from ``fiscal_year`` (``bool`` is an ``int`` subclass).
+    """
+    def _s(x: Any) -> Optional[str]:
+        return x if type(x) is str else None
+
+    fiscal_year = prov.fiscal_year
+    return {
+        "cik": _s(prov.cik),
+        "taxonomy": _s(prov.taxonomy),
+        "source_evidence_id": _s(prov.source_evidence_id),
+        "source_sha256": _s(prov.source_sha256),
+        "fiscal_year": fiscal_year if type(fiscal_year) is int else None,
+        "fiscal_period": _s(prov.fiscal_period),
+        "period_start": prov.period_start if _is_real_date(prov.period_start) else None,
+        "frame": _s(prov.frame),
+    }
+
+
 def _refuse_verdict(
     *,
     codes: Sequence[PitCutoffReasonCode],
@@ -448,6 +596,7 @@ def _refuse_verdict(
     concept = unit = accn = form = amendment_role = None
     period_end = filed = None
     availability_utc = value = None
+    prov_identity: Dict[str, Any] = {}
     if _is_genuine_observation(observation):
         prov = observation.provenance
         concept = prov.concept if isinstance(prov.concept, str) else None
@@ -456,6 +605,7 @@ def _refuse_verdict(
         form = prov.form if isinstance(prov.form, str) else None
         period_end = prov.period_end if _is_real_date(prov.period_end) else None
         filed = prov.filed if _is_real_date(prov.filed) else None
+        prov_identity = _provenance_identity(prov)
         try:
             amendment_role = prov.amendment_role.value
         except Exception:  # noqa: BLE001
@@ -476,6 +626,14 @@ def _refuse_verdict(
         concept=concept, unit=unit, period_end=period_end,
         accession_number=accn, form=form, amendment_role=amendment_role,
         filed=filed, availability_utc=availability_utc, value=value,
+        cik=prov_identity.get("cik"),
+        taxonomy=prov_identity.get("taxonomy"),
+        source_evidence_id=prov_identity.get("source_evidence_id"),
+        source_sha256=prov_identity.get("source_sha256"),
+        fiscal_year=prov_identity.get("fiscal_year"),
+        fiscal_period=prov_identity.get("fiscal_period"),
+        period_start=prov_identity.get("period_start"),
+        frame=prov_identity.get("frame"),
         cutoff_utc=cutoff_utc,
         m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
         concept_mapping_status=concept_mapping_status,
@@ -496,9 +654,20 @@ def _refuse_verdict(
 
 def _is_genuine_observation(obj: Any) -> bool:
     """True only for a genuine M2 ``FilingFactObservation`` with genuine
-    ``SecProvenance``. No duck typing."""
-    return (isinstance(obj, _ff.FilingFactObservation)
-            and isinstance(obj.provenance, _ff.SecProvenance))
+    ``SecProvenance``. No duck typing.
+
+    Trust boundary (REM-M4-A): the resolver's eligibility decision relies on
+    methods/properties that are overridable on a subclass — ``provenance.issues()``
+    (validation), and ``observation.availability`` / ``observation.value`` (the
+    temporal and value inputs). A subclass could override ``issues()`` to hide a
+    genuine provenance defect and force a false ELIGIBLE. We therefore require the
+    *exact* trusted types and reject any subclass, mirroring the exact-type checks
+    already applied to ``bool`` / ``MappingStatus`` / ``ConceptIdentity`` /
+    ``EligibilityResult`` / ``MappingDecision``. There is no supported use case
+    for a subclass here, so none is trusted.
+    """
+    return (type(obj) is _ff.FilingFactObservation
+            and type(obj.provenance) is _ff.SecProvenance)
 
 
 def _is_genuine_m2_eligibility(obj: Any) -> bool:
@@ -883,6 +1052,7 @@ def _refuse_invalid_cutoff(
     mapping_decision: Any,
     checks: Dict[str, str],
     require_concept_mapping: bool = False,
+    invalid_cutoff_code: "PitCutoffReasonCode" = PitCutoffReasonCode.CUTOFF_INVALID,
 ) -> PitObservationVerdict:
     """REFUSED verdict for an invalid cutoff that still preserves any M2/M3
     evidence that can be independently validated.
@@ -917,7 +1087,7 @@ def _refuse_invalid_cutoff(
     * ``identity_bound`` is ``True`` only after a successful bind; ``False`` when
       a bind was attempted and failed; ``None`` when binding could not be run.
     """
-    codes: List[PitCutoffReasonCode] = [PitCutoffReasonCode.CUTOFF_INVALID]
+    codes: List[PitCutoffReasonCode] = [invalid_cutoff_code]
 
     # --- M2 eligibility (independent of the cutoff) -----------------------
     m2_eligible: Optional[bool] = None
@@ -1004,7 +1174,11 @@ def resolve_cutoff_eligibility(
     checks: Dict[str, str] = {}
 
     # --- cutoff (the core temporal input) ---------------------------------
-    cutoff_utc = _to_utc(cutoff)
+    # REM-M4-G-FIX2: normalise through the UTC-only boundary. A non-canonical-UTC
+    # tzinfo (any ZoneInfo, any fixed offset, any custom tz) is refused
+    # (NON_UTC_TIMEZONE) *before* any timezone-dependent operation; a
+    # naive/wrong-type cutoff keeps the established CUTOFF_INVALID refusal.
+    cutoff_utc, cutoff_code = _to_utc_for(cutoff, PitCutoffReasonCode.CUTOFF_INVALID)
     if cutoff_utc is None:
         checks["cutoff"] = "invalid"
         # An invalid cutoff forbids any temporal conclusion, but M2/M3 evidence
@@ -1016,6 +1190,7 @@ def resolve_cutoff_eligibility(
             mapping_decision=mapping_decision,
             checks=checks,
             require_concept_mapping=require_concept_mapping,
+            invalid_cutoff_code=cutoff_code or PitCutoffReasonCode.CUTOFF_INVALID,
         )
     checks["cutoff"] = "ok"
 
@@ -1221,7 +1396,11 @@ def resolve_cutoff_eligibility(
 
     # Availability: present, aware, and >= the conservative floor recomputed
     # from `filed`. Never derived from period_end; never trusted for a tz alone.
-    availability_utc = _to_utc(observation.availability)
+    # REM-M4-G-FIX2: a non-canonical-UTC tzinfo (any ZoneInfo, any fixed offset,
+    # any custom tz) is refused (NON_UTC_TIMEZONE) *before* any timezone-dependent
+    # operation; a naive datetime keeps the NAIVE_TIMESTAMP refusal.
+    availability_utc, avail_code = _to_utc_for(
+        observation.availability, PitCutoffReasonCode.NAIVE_TIMESTAMP)
     if observation.availability is None:
         checks["availability"] = "missing"
         return refuse(
@@ -1235,9 +1414,9 @@ def resolve_cutoff_eligibility(
     if availability_utc is None:
         checks["availability"] = "naive_or_invalid"
         return refuse(
-            codes=[PitCutoffReasonCode.NAIVE_TIMESTAMP],
+            codes=[avail_code or PitCutoffReasonCode.NAIVE_TIMESTAMP],
             cutoff_utc=cutoff_utc,
-            detail="availability is naive, hostile, or not a datetime",
+            detail="availability is naive, carries an untrusted timezone, or is not a datetime",
             observation=observation, checks=checks,
             m2_eligible=m2_eligible, m2_codes=m2_codes,
             concept_mapping_status=mapping_status,
@@ -1254,8 +1433,15 @@ def resolve_cutoff_eligibility(
             m2_eligible=m2_eligible, m2_codes=m2_codes,
             concept_mapping_status=mapping_status,
         )
-    floor = _ff.availability_for(filed, policy=norm_policy)
-    floor_utc = _to_utc(floor)
+    # REM-M4-B: a type-valid but extreme `filed` (e.g. date.max) can make the
+    # floor arithmetic raise (OverflowError). Any exception while computing the
+    # floor must fail closed as unresolvable — never escape the public API and
+    # never be treated as eligibility. Narrowly scoped to the floor computation.
+    try:
+        floor = _ff.availability_for(filed, policy=norm_policy)
+        floor_utc = _to_utc(floor)
+    except Exception:  # noqa: BLE001 - untrustworthy floor is refused, not fatal
+        floor_utc = None
     if floor_utc is None:
         checks["availability_floor"] = "unresolvable"
         return refuse(
@@ -1306,6 +1492,7 @@ def resolve_cutoff_eligibility(
 
     # --- THE cutoff comparison (inclusive) --------------------------------
     mi = mapping_identity or {}
+    prov_identity = _provenance_identity(prov)
     if not _time_qualified(availability_utc, cutoff_utc):
         checks["cutoff_boundary"] = "after_cutoff"
         return PitObservationVerdict(
@@ -1316,6 +1503,14 @@ def resolve_cutoff_eligibility(
             amendment_role=role.value, filed=filed,
             availability_utc=availability_utc,
             value=round(float(observation.value), 10),
+            cik=prov_identity.get("cik"),
+            taxonomy=prov_identity.get("taxonomy"),
+            source_evidence_id=prov_identity.get("source_evidence_id"),
+            source_sha256=prov_identity.get("source_sha256"),
+            fiscal_year=prov_identity.get("fiscal_year"),
+            fiscal_period=prov_identity.get("fiscal_period"),
+            period_start=prov_identity.get("period_start"),
+            frame=prov_identity.get("frame"),
             cutoff_utc=cutoff_utc,
             m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
             concept_mapping_status=mapping_status,
@@ -1342,6 +1537,14 @@ def resolve_cutoff_eligibility(
         amendment_role=role.value, filed=filed,
         availability_utc=availability_utc,
         value=round(float(observation.value), 10),
+        cik=prov_identity.get("cik"),
+        taxonomy=prov_identity.get("taxonomy"),
+        source_evidence_id=prov_identity.get("source_evidence_id"),
+        source_sha256=prov_identity.get("source_sha256"),
+        fiscal_year=prov_identity.get("fiscal_year"),
+        fiscal_period=prov_identity.get("fiscal_period"),
+        period_start=prov_identity.get("period_start"),
+        frame=prov_identity.get("frame"),
         cutoff_utc=cutoff_utc,
         m2_eligible=m2_eligible, m2_codes=tuple(sorted(m2_codes)),
         concept_mapping_status=mapping_status,
@@ -1387,10 +1590,20 @@ def _decision_key(v: PitObservationVerdict) -> Tuple[str, str, date]:
     return (v.concept or "", v.unit or "", v.period_end or date.min)
 
 
-def _candidate_sort_key(v: PitObservationVerdict) -> Tuple[str, str, str, str]:
+def _candidate_sort_key(v: PitObservationVerdict) -> Tuple[str, str, str, str, str]:
+    """Total, input-order-independent ordering for candidate verdicts.
+
+    REM-M4-C / REM-M4-F: the four identity fields alone are not a total order —
+    two observations can share (concept, unit, period_end, accession) yet differ
+    in availability/filed/form/value or in source provenance. Appending the
+    verdict fingerprint (which now covers the full provenance identity) makes the
+    ordering total and stable regardless of input order, so candidate ordering
+    and any downstream fingerprint never depend on iteration order.
+    """
     return (v.concept or "", v.unit or "",
             v.period_end.isoformat() if _is_real_date(v.period_end) else "",
-            v.accession_number or "")
+            v.accession_number or "",
+            v.fingerprint())
 
 
 def _resolve_group(
@@ -1453,11 +1666,19 @@ def _resolve_group(
                 selected=None, candidates=ordered, cutoff_utc=cutoff_utc,
             )
 
-    # Collapse identical (accession, value) duplicates.
+    # REM-M4-C / REM-M4-F: identical observations (same accession, value AND all
+    # other material evidence, including the full M2 source-provenance identity)
+    # collapse. A same-accession set whose members differ in any material evidence
+    # (availability/filed/form/value/authorization/cik/taxonomy/source hash/fiscal
+    # frame/...) is ambiguous evidence for one accession and is refused
+    # deterministically, independent of input order. The signature is the full
+    # verdict fingerprint, which now covers the complete provenance identity, so
+    # no material difference is silently collapsed and the representative can
+    # never be chosen by input order.
     deduped: List[PitObservationVerdict] = []
     seen: set = set()
     for v in eligible:
-        sig = (v.accession_number or "", v.value)
+        sig = v.fingerprint()
         if sig in seen:
             continue
         seen.add(sig)
@@ -1504,7 +1725,10 @@ def resolve_cutoff_snapshot(
     ignored). Each observation is judged independently, then grouped by
     (concept, unit, period_end) for deterministic conflict resolution.
     """
-    cutoff_utc = _to_utc(cutoff)
+    # REM-M4-G-FIX2: normalise the cutoff through the UTC-only boundary.
+    # A non-canonical-UTC tzinfo yields (None, NON_UTC_TIMEZONE); a naive/wrong-type
+    # cutoff yields (None, CUTOFF_INVALID). The aggregate code reflects which.
+    cutoff_utc, cutoff_code = _to_utc_for(cutoff, PitCutoffReasonCode.CUTOFF_INVALID)
 
     # Validate optional containers up front so a malformed one cannot be ignored.
     m2_map: Dict[str, Any] = {}
@@ -1537,7 +1761,27 @@ def resolve_cutoff_snapshot(
                                  "snapshot requires at least one observation")
 
     verdicts: List[PitObservationVerdict] = []
-    for obs in observations:
+    iteration_failed = False
+    # REM-M4-E (F2): a hostile/malformed sequence can raise mid-iteration. Any
+    # ordinary exception must fail closed — never escape the public API and never
+    # let a partial pass masquerade as a complete snapshot. We retain the verdicts
+    # already observed (audit evidence) but force the aggregate status to REFUSED
+    # via an explicit OBSERVATION_INVALID code. BaseException (KeyboardInterrupt,
+    # SystemExit) is deliberately NOT caught.
+    iterator = None
+    try:
+        iterator = iter(observations)
+    except Exception:  # noqa: BLE001 - a hostile __iter__ must not crash us
+        return _refused_snapshot(cutoff_utc, [PitCutoffReasonCode.OBSERVATION_INVALID],
+                                 "observations iteration could not be started")
+    while True:
+        try:
+            obs = next(iterator)
+        except StopIteration:
+            break
+        except Exception:  # noqa: BLE001 - incomplete iteration must fail closed
+            iteration_failed = True
+            break
         accn = None
         if _is_genuine_observation(obs):
             accn = obs.provenance.accession_number
@@ -1589,7 +1833,10 @@ def resolve_cutoff_snapshot(
 
     if cutoff_utc is None:
         status = CutoffStatus.REFUSED
-        aggregate_codes.append(PitCutoffReasonCode.CUTOFF_INVALID)
+        aggregate_codes.append(cutoff_code or PitCutoffReasonCode.CUTOFF_INVALID)
+    elif iteration_failed:
+        status = CutoffStatus.REFUSED
+        aggregate_codes.append(PitCutoffReasonCode.OBSERVATION_INVALID)
     elif any(d.status is CutoffStatus.REFUSED for d in decisions):
         status = CutoffStatus.REFUSED
     elif any(d.status is CutoffStatus.ELIGIBLE for d in decisions):

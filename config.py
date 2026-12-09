@@ -752,6 +752,13 @@ class SolverStatus(str, Enum):
     # range" (benchmark), "constraint interval empty" (dashboard) or a fetch
     # failure (INSUFFICIENT_DATA).
     SHARE_BASIS_UNVERIFIED = "Share Basis Unverified"
+    # The market snapshot cannot support a per-share figure: the quote is dated
+    # after the valuation cutoff (look-ahead), is older than the freshness window
+    # (stale), or the share count's effective date is after the cutoff (future
+    # shares). A *data-identity* block on the price basis, distinct from
+    # SHARE_BASIS_UNVERIFIED (share class/unit) so a consumer never reports a
+    # temporal defect as a class mismatch or vice versa. (T18-A05)
+    PRICE_BASIS_UNVERIFIED = "Price Basis Unverified"
     # The model is not applicable to this business (routing said so, or the
     # business identity is too weak to establish applicability). A *data/
     # eligibility* verdict, not a math result: the solver was never entitled to
