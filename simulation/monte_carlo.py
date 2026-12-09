@@ -345,14 +345,15 @@ class MonteCarloSimulator:
         ``current_price``; this resolves that price's temporal qualification once
         (reusing the single gate) so the caller can annotate or withhold the
         probability without re-deriving any rule. A failure to qualify is treated
-        as ``None`` (no claim), never as "verified".
+        as BLOCKED (a definite violation), never as "verified" (T18-A13 B-02).
 
         T18-A08: ``valuation_cutoff`` is the parent task's cutoff, threaded in so
         the simulation never reads the clock itself (execution time must not
         become evidence time). ``None`` keeps the direct/test live default.
         """
         from analysis.price_basis_qualification import (
-            CutoffError, output_qualification, resolve_valuation_cutoff,
+            CutoffError, OutputQualification, output_qualification,
+            resolve_valuation_cutoff,
         )
 
         try:
@@ -364,13 +365,23 @@ class MonteCarloSimulator:
             # loudly rather than degrading to "no claim" (which would run the MC).
             raise
         except Exception:
-            q = None
-        ts = getattr(getattr(data, "market", None), "price_timestamp", None)
-        if isinstance(ts, datetime):
-            ts_iso = ts.isoformat()
-        elif isinstance(ts, str):
-            ts_iso = ts
-        else:
+            # T18-A13 (B-02): a qualification that *fails to compute* is a
+            # definite violation, not ordinary absence. Mapping it to ``None`` let
+            # the simulation run and publish probabilities with no caveat. Fail
+            # closed to BLOCKED so the MC refuses and the dashboard renders the
+            # refusal explicitly.
+            q = OutputQualification.BLOCKED
+        try:
+            ts = getattr(getattr(data, "market", None), "price_timestamp", None)
+            if isinstance(ts, datetime):
+                ts_iso = ts.isoformat()
+            elif isinstance(ts, str):
+                ts_iso = ts
+            else:
+                ts_iso = None
+        except Exception:
+            # A hostile timestamp accessor must not escape here and let the
+            # caller run with a BLOCKED-but-unannotated basis (T18-A13 B-02).
             ts_iso = None
         return q, ts_iso
 

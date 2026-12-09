@@ -1263,17 +1263,25 @@ class ModelAgreementAnalyzer:
             )
             try:
                 # T18-A08: use the task cutoff, not a fresh clock read.
-                _pq = (
-                    output_qualification(
+                # T18-A11: a qualification that cannot be *computed* must fail
+                # closed. The previous ``except: _pq = None`` then rendered the
+                # comparison with no marker, i.e. as if verified. ``data is None``
+                # means there is no market snapshot to qualify, so the price basis
+                # is UNVERIFIABLE (not NOT_APPLICABLE: a price *was* supplied via
+                # ``current_price`` and is about to be compared) — render it with
+                # the unverified marker rather than unmarked. A computation
+                # failure on hostile evidence is BLOCKED (withhold entirely).
+                if data is None:
+                    _pq = OutputQualification.UNVERIFIABLE
+                else:
+                    _pq = output_qualification(
                         data,
                         valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff),
                     )
-                    if data is not None else None
-                )
             except CutoffError:
                 raise
             except Exception:
-                _pq = None
+                _pq = OutputQualification.BLOCKED
             if _pq is not OutputQualification.BLOCKED:
                 pct = (current_price - ma.median_value) / ma.median_value
                 _mk = qualification_marker(_pq) if _pq is not None else ""

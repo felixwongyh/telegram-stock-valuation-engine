@@ -815,14 +815,25 @@ class ValuationReportBuilder:
         # surface re-derives the rule and none can present an unqualified price
         # comparison as verified.
         from analysis.price_basis_qualification import (
-            output_qualification, resolve_valuation_cutoff,
+            CutoffError, OutputQualification, output_qualification,
+            resolve_valuation_cutoff,
         )
         # T18-A08: the report uses the ONE task cutoff (threaded in), not a
         # fresh render-time clock read, so the solve layer and the render layer
         # judge the quote against the same instant. ``None`` (a direct caller)
         # resolves to a single live instant so the gate still bites.
         _cutoff = resolve_valuation_cutoff(valuation_cutoff)
-        _pq = output_qualification(data, valuation_cutoff=_cutoff)
+        try:
+            _pq = output_qualification(data, valuation_cutoff=_cutoff)
+        except CutoffError:
+            raise
+        except Exception:
+            # T18-A13 (B-04): a qualification that *fails to compute* on hostile
+            # evidence must fail closed. Letting it raise aborts the whole report;
+            # mapping it to ``None`` (the pre-A11 shape) made every price-relative
+            # section render its comparison unmarked, i.e. as if verified. BLOCKED
+            # withholds those comparisons and states the refusal.
+            _pq = OutputQualification.BLOCKED
         # === 🔥 用户要求的直观判断总览：放在最前面，用户第一眼就能看到结论 ===
         overview = ValuationReportBuilder._intuitive_overview_section(profile)
         if overview:
@@ -1084,15 +1095,28 @@ class ValuationReportBuilder:
         #                   (quote instant unknown). Never render as verified.
         #   QUALIFIED    -> unchanged; a genuine quote timestamp was verified.
         from analysis.price_basis_qualification import (
-            assess_price_basis, PriceBasisStatus, resolve_valuation_cutoff,
+            PriceBasisAssessment, PriceBasisReason, PriceBasisStatus,
+            assess_price_basis, resolve_valuation_cutoff,
         )
         # T18-A08: same task cutoff as the solve layer (threaded in), not a
         # second render-time clock read. (Because ``assess_price_basis`` blocks
         # only on a *genuine* timestamp, passing a cutoff does NOT block an
         # ordinary timestamp-less live quote — that stays UNVERIFIABLE.)
-        _pb = assess_price_basis(
-            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
-        )
+        try:
+            _pb = assess_price_basis(
+                data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+            )
+        except Exception:
+            # T18-A13 (B-04): a hostile accessor that makes the temporal gate
+            # raise must not abort the section. Fail closed to a blocking verdict
+            # so every price-derived line is withheld rather than printed from a
+            # price we could not qualify.
+            _pb = PriceBasisAssessment(
+                status=PriceBasisStatus.EVIDENCE_UNTRUSTED,
+                reason_code=PriceBasisReason.PRICE_TIMESTAMP_UNTRUSTED,
+                reasons=["price basis could not be qualified (hostile evidence)"],
+                blocks_per_share=True,
+            )
 
         if _pb.blocks_per_share:
             _pb_withheld = "⚠️ 不予展示（报价时间基准不可信）"

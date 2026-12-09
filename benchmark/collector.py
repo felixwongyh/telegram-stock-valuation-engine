@@ -244,15 +244,26 @@ async def collect(
         facts.price_timestamp = _pts
     try:
         from analysis.price_basis_qualification import (
-            output_qualification, resolve_valuation_cutoff,
+            CutoffError, OutputQualification, output_qualification,
+            resolve_valuation_cutoff,
         )
 
         _q = output_qualification(
             data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
         )
         facts.price_qualification = getattr(_q, "value", None)
+    except CutoffError:
+        # An invalid cutoff is a caller error, not a data defect: surface it
+        # rather than degrading to "no claim" (which would publish the row).
+        raise
     except Exception:  # noqa: BLE001 - a qualification failure must not abort collection
-        facts.price_qualification = None
+        # T18-A13 (B-03): a qualification that *fails to compute* is a definite
+        # violation, not ordinary absence. Mapping it to ``None`` let the report
+        # publish a row (and possibly SOLVED) as if the basis were fine. Record
+        # BLOCKED so the report demotes to DATA_ERROR. This is a price-qualification
+        # failure only; an unrelated model/solver failure is classified separately
+        # by the solver status, not conflated here.
+        facts.price_qualification = OutputQualification.BLOCKED.value
     facts.market_cap = _num(_g(mkt, "market_cap"))
     facts.total_debt = _num(_g(mkt, "total_debt"))
     facts.cash = _num(_g(mkt, "cash"))

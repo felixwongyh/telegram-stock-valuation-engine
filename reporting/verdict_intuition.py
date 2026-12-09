@@ -285,6 +285,27 @@ def _scenario_summary(scenarios: Dict[str, Any], price: Optional[float]) -> tupl
     return ("情景数据不足", "；".join(bits))
 
 
+def _drop_price_clauses(text: str) -> str:
+    """Remove clauses that assert a current-price comparison.
+
+    Used only when the price basis is BLOCKED: a price-relative conclusion must
+    not survive in a free-text field even after the price is refused. Every
+    price-comparison clause produced by this module references ``当前价``;
+    model-only clauses (coverage, share-basis, scenario span) do not, so they are
+    preserved. ``｜`` separates the verdict from its caveats; ``；`` separates the
+    caveats themselves — both boundaries are honoured.
+    """
+    if not text:
+        return ""
+    kept: List[str] = []
+    for part in text.split("｜"):
+        for frag in part.split("；"):
+            frag = frag.strip()
+            if frag and "当前价" not in frag:
+                kept.append(frag)
+    return "；".join(kept)
+
+
 def build_valuation_verdict(
     *,
     agreement: Any,
@@ -310,24 +331,38 @@ def build_valuation_verdict(
     )
     try:
         # T18-A08: judged against the task cutoff, not a fresh clock read.
-        _pq = output_qualification(
-            data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
-        )
+        # T18-A11: fail closed. ``data is None`` means there is no market
+        # snapshot to qualify, but a price *was* supplied and is about to anchor
+        # a 高估/低估 headline — so the basis is UNVERIFIABLE and the headline is
+        # flagged, never rendered unmarked. A qualification that *fails to
+        # compute* on hostile evidence is BLOCKED, so the card withholds the
+        # comparison instead of rendering 高估/低估 as if verified (the previous
+        # ``except: _pq = None`` returned early and printed the headline unmarked).
+        if data is None:
+            _pq = OutputQualification.UNVERIFIABLE
+        else:
+            _pq = output_qualification(
+                data, valuation_cutoff=resolve_valuation_cutoff(valuation_cutoff)
+            )
     except CutoffError:
         raise
     except Exception:
-        _pq = None
+        _pq = OutputQualification.BLOCKED
 
     def _apply_price_qualification() -> None:
+        # Single authoritative decision: the price-relative evidence state for
+        # the whole card is _pq (resolved once above). Every price-relative field
+        # is scrubbed/marked from this state — never inferred from a headline
+        # string, the median's presence, or SOLVED status (T18-A13, M11/M13).
         if _pq is None or _pq is OutputQualification.NOT_APPLICABLE:
             return
         if _pq is OutputQualification.QUALIFIED:
             return
         marker = qualification_marker(_pq)
         if _pq is OutputQualification.BLOCKED:
-            # A comparison against a price we already refused to trust must not
-            # be printed as a verdict. Withhold the price-relative statements;
-            # keep the model-derived ranges (they are model output, not the price).
+            # A comparison against a price we already refused to trust must not be
+            # printed as a verdict, in ANY field. Withhold every price-relative
+            # conclusion; keep only model-derived facts (coverage, scenario span).
             v.median_vs_price_label = "价格基准异常"
             v.median_vs_price_detail = (
                 "当前价基准不可信（未来/过期报价），未与中位估值对比"
@@ -344,6 +379,8 @@ def build_valuation_verdict(
                     f"三档跨度 {_bv:.2f} → {_sv:.2f} → {_uv:.2f}"
                     "（当前价基准异常，未与市价对比）"
                 )
+            elif v.scenario_summary:
+                v.scenario_summary = _drop_price_clauses(v.scenario_summary)
             if v.fair_value_estimate_label:
                 v.fair_value_estimate_label = "当前价基准异常，未与市价对比"
             # A headline of 高估/低估 is a price comparison; cap it.
@@ -353,13 +390,18 @@ def build_valuation_verdict(
             if v.headline_summary:
                 v.headline_summary = (
                     "⚠️ 当前价基准不可信（未来/过期报价），未与市价对比；"
-                    "以下仅为模型自身估值｜" + v.headline_summary
+                    "以下仅为模型自身估值｜" + _drop_price_clauses(v.headline_summary)
                 )
             else:
                 v.headline_summary = "⚠️ 当前价基准不可信（未来/过期报价），未与市价对比。"
+            # The reasoning line is rendered as 判断依据; drop any comparison.
+            if v.reasoning:
+                v.reasoning = _drop_price_clauses(v.reasoning)
             return
         # UNVERIFIABLE: keep the numbers (model output) but flag every
-        # price-relative comparison so none reads as verified.
+        # price-relative comparison so none reads as verified. ``reasoning`` is
+        # assembled from median_vs_price_detail *after* this call, so it inherits
+        # the marker; every other field is marked here (T18-A13, M11/M13).
         if v.median_vs_price_detail:
             v.median_vs_price_detail += marker
         if v.scenario_summary:
@@ -370,6 +412,8 @@ def build_valuation_verdict(
             v.headline_summary = (
                 "⚠️ 价格基准未核实（估值结论仅供参考）｜" + v.headline_summary
             )
+        if v.reasoning and marker.strip() not in v.reasoning:
+            v.reasoning += marker
 
     median = getattr(agreement, "median_value", None)
     n_applicable = getattr(agreement, "n_applicable", 0)
@@ -500,14 +544,13 @@ def build_valuation_verdict(
             f"{v.model_coverage_label}，一致性 {agreement_txt}"
             f"｜⚠️ 低覆盖（质量因子 {quality_factor:.2f}）：结论仅为方向性参考"
         )
-    if v.median_vs_price_detail:
-        reasoning_bits.append(v.median_vs_price_detail)
     if median_is_weighted:
         reasoning_bits.append("参考值已按模型质量加权（APPROXIMATE / 终值主导模型降权）")
     if low is not None and high is not None and median is not None and median > 0:
         spread = (high - low) / median * 100.0
         reasoning_bits.append(f"估值离散度 {spread:.1f}%（{agreement_level}）")
-    v.reasoning = "；".join(reasoning_bits)
+    # ``median_vs_price_detail`` is appended after _apply_price_qualification so
+    # the reasoning line inherits its marker/withholding (T18-A13, M13).
 
     # Final headline (combine all signals). Hard floor: <2 solved models → no call.
     if median is None or n_solved < 2:
@@ -515,6 +558,9 @@ def build_valuation_verdict(
         v.headline_emoji = "⚪"
         v.headline_summary = "可用估值模型 < 2 个，不给出明确高估/低估结论（以上中位对比仅作参考）"
         _apply_price_qualification()
+        if v.median_vs_price_detail:
+            reasoning_bits.insert(1, v.median_vs_price_detail)
+        v.reasoning = "；".join(reasoning_bits)
         _attach_math_audit(v, price, effective_median, scenarios, agreement)
         return v
 
@@ -692,6 +738,9 @@ def build_valuation_verdict(
     if n_solved < n_applicable - 1 and not caveats:
         v.headline_summary += f"｜⚠️ {n_applicable - n_solved} 个模型失败未参与（需注意数据质量）"
     _apply_price_qualification()
+    if v.median_vs_price_detail:
+        reasoning_bits.insert(1, v.median_vs_price_detail)
+    v.reasoning = "；".join(reasoning_bits)
     _attach_math_audit(v, price, effective_median, scenarios, agreement)
     return v
 

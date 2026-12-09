@@ -54,6 +54,7 @@ class PriceBasisStatus(str, Enum):
     PRICE_FUTURE = "price_future"       # quote dated after the cutoff (look-ahead)
     PRICE_STALE = "price_stale"         # quote older than the freshness window
     SHARE_FUTURE = "share_future"       # share-count date after the cutoff
+    EVIDENCE_UNTRUSTED = "evidence_untrusted"  # a supplied timestamp cannot be trusted
 
 
 class PriceBasisReason(str, Enum):
@@ -66,6 +67,9 @@ class PriceBasisReason(str, Enum):
     PRICE_BEFORE_STALE_WINDOW = "price_before_stale_window"
     SHARE_AFTER_CUTOFF = "share_after_cutoff"
     PRICE_OR_SHARES_INVALID = "price_or_shares_invalid"
+    PRICE_TIMESTAMP_UNTRUSTED = "price_timestamp_untrusted"
+    SHARE_DATE_UNTRUSTED = "share_count_date_untrusted"
+    AS_OF_UNTRUSTED = "market_as_of_untrusted"
 
 
 #: Default freshness window. Generous on purpose: the gate must fire on a clearly
@@ -119,24 +123,70 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
 
 
 def _as_utc(value: Any) -> Optional[datetime]:
-    """Coerce to a timezone-aware UTC datetime, or None.
+    """Coerce a *trustworthy* timestamp to an aware UTC datetime, or None.
 
-    A naive datetime is assumed UTC (the codebase stores ``utcnow()`` throughout).
-    A string is parsed as ISO-8601 when possible. Anything else is None — the gate
-    treats an unparseable timestamp as *absent*, never as "now".
+    Backwards-compatible thin wrapper over :func:`_coerce_ts` that discards the
+    untrusted flag. Callers inside the gate use :func:`_coerce_ts` so a supplied
+    but untrusted value blocks rather than being read.
     """
+    return _coerce_ts(value)[0]
+
+
+def _coerce_ts(value: Any) -> tuple[Optional[datetime], bool]:
+    """Return ``(utc_datetime | None, untrusted)`` for an evidence timestamp.
+
+    Only an *exact* ``datetime`` is trusted. Its ``replace``/``astimezone`` cannot
+    be overridden, so the instant it reports is the instant it holds. A
+    ``datetime`` subclass is refused (``untrusted=True``) without calling any of
+    its methods: a subclass can lie in ``astimezone``/``replace`` or in the
+    comparison operators the temporal checks rely on, which would let a future
+    quote certify as in-window (T18-A09 F-01).
+
+    An exact ``datetime`` may still carry an attacker-supplied ``tzinfo``; the
+    ``astimezone`` normalisation below *does* invoke that ``tzinfo``, so its
+    ``utcoffset``/``dst`` can raise any exception type (``RuntimeError``,
+    ``TypeError``, …), not just the three the interpreter raises for an
+    out-of-range offset. Any such exception is caught and mapped to
+    ``untrusted=True`` (T18-A11): an ordinary failure to convert evidence must
+    never escape the gate and let a consumer treat the price as unqualified-but-
+    printable. ``BaseException`` (``KeyboardInterrupt``/``SystemExit``) is
+    deliberately not caught.
+
+    An ISO-8601 string is parsed to an exact ``datetime`` first. Only an *exact*
+    ``str`` is accepted: a ``str`` subclass can override ``strip``/``replace``
+    and raise, so it is refused as untrusted without invoking those methods.
+    ``None`` / unparseable input is *absent* (``(None, False)``), which the gate
+    records as UNVERIFIABLE — absence is not untrustworthiness.
+    """
+    if value is None:
+        return None, False
     if isinstance(value, datetime):
+        if type(value) is not datetime:
+            return None, True
         dt = value
-    elif isinstance(value, str) and value.strip():
+    elif isinstance(value, str):
+        if type(value) is not str:
+            return None, True
         try:
-            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            text = value.strip()
+        except Exception:
+            return None, True
+        if not text:
+            return None, False
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            return None, False
+        except Exception:
+            return None, True
     else:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return None, False
+    try:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc), False
+        return dt.astimezone(timezone.utc), False
+    except Exception:
+        return None, True
 
 
 class CutoffError(ValueError):
@@ -237,8 +287,11 @@ def assess_price_basis(
     """Qualify the market snapshot in ``data`` for a per-share valuation.
 
     Fail-closed on definite violations (a dated future/stale quote, a dated future
-    share count). Explicitly ``UNVERIFIABLE`` when a required timestamp is absent.
-    Never fabricates a timestamp, never upgrades a status.
+    share count, or a supplied timestamp that is not a trustworthy ``datetime``).
+    Explicitly ``UNVERIFIABLE`` when a required timestamp is absent. Never
+    fabricates a timestamp, never upgrades a status. A supplied ``valuation_cutoff``
+    that is a ``datetime`` subclass or carries a hostile ``tzinfo`` is refused with
+    ``CutoffError`` (an exact naive/aware datetime or ISO string is normalised).
 
     ``data`` is a :class:`data.models.FinancialData`. Only ``data.market`` is read.
 
@@ -290,15 +343,57 @@ def assess_price_basis(
     # not silently trusted, and not blocked (a live quote is legitimately
     # timestamp-less here). A future-dated fetch proxy is still a real look-ahead
     # signal and is caught.
-    genuine_ts = _as_utc(
-        getattr(market, "price_timestamp", None)
-        or getattr(market, "quote_timestamp", None)
-    )
-    proxy_ts = _as_utc(getattr(market, "as_of", None))
+    # T18-A13 (B-01): read each evidence attribute exactly once. A duck-typed
+    # ``market`` whose ``price_timestamp`` is a side-effecting property could
+    # otherwise be read twice — a clean value on the None-check and a future
+    # value on the coercion (TOCTOU → QUALIFIED), or a clean value then a raise
+    # that escapes the gate. Capturing once makes the value validated identical
+    # to the value used for the whole decision.
+    _price_ts = getattr(market, "price_timestamp", None)
+    _raw_quote_ts = _price_ts if _price_ts is not None else getattr(market, "quote_timestamp", None)
+    genuine_ts, price_untrusted = _coerce_ts(_raw_quote_ts)
+    proxy_ts, proxy_untrusted = _coerce_ts(getattr(market, "as_of", None))
+    # T18-A11 (A10-F03): the fetch proxy must not silently lose its untrusted
+    # flag. ``as_of`` is only a look-ahead signal, so a hostile proxy is not
+    # itself a quote-timestamp defect — but a supplied-but-untrusted proxy must
+    # not be read as ordinary absence. Treat it like an untrusted quote timestamp
+    # (block) unless a stronger price defect is already recorded.
+    if proxy_untrusted and not price_untrusted:
+        blocks = True
+        status = PriceBasisStatus.EVIDENCE_UNTRUSTED
+        reason_code = PriceBasisReason.AS_OF_UNTRUSTED
+        reasons.append(
+            "market snapshot timestamp (as_of) is not a trustworthy datetime "
+            "(subclass or hostile tzinfo); its instant cannot be verified"
+        )
 
-    cutoff = _as_utc(valuation_cutoff)
+    # A cutoff is a decision input. A *lying* cutoff (a datetime subclass, or a
+    # hostile tzinfo) is refused outright rather than coerced: it can move the
+    # future/stale decision (T18-A09 F-01 A9). An exact datetime (naive ⇒ UTC per
+    # the repo's utcnow convention) or an ISO string is normalised as before, so
+    # direct callers keep their existing behaviour.
+    cutoff: Optional[datetime] = None
+    if valuation_cutoff is not None:
+        cutoff, cutoff_untrusted = _coerce_ts(valuation_cutoff)
+        if cutoff_untrusted:
+            raise CutoffError(
+                "valuation cutoff is not a trustworthy datetime (subclass or "
+                "hostile tzinfo); supply an exact UTC datetime"
+            )
 
-    if genuine_ts is not None and cutoff is not None:
+    # A supplied-but-untrusted quote timestamp is a definite integrity defect: the
+    # gate must not read it, and must not fall back to "no timestamp" (UNVERIFIABLE),
+    # which would let a lying future quote certify as in-window.
+    if price_untrusted:
+        blocks = True
+        status = PriceBasisStatus.EVIDENCE_UNTRUSTED
+        reason_code = PriceBasisReason.PRICE_TIMESTAMP_UNTRUSTED
+        reasons.append(
+            "price timestamp is not a trustworthy datetime (subclass or hostile "
+            "tzinfo); its instant cannot be verified"
+        )
+
+    if not blocks and genuine_ts is not None and cutoff is not None:
         if genuine_ts > cutoff + future_tolerance:
             blocks = True
             status = PriceBasisStatus.PRICE_FUTURE
@@ -338,7 +433,17 @@ def assess_price_basis(
             )
 
     # --- 2. Share-count effective date: future. ------------------------------
-    share_date = _as_utc(getattr(market, "sec_shares_period_end", None))
+    share_date, share_untrusted = _coerce_ts(
+        getattr(market, "sec_shares_period_end", None)
+    )
+    if share_untrusted and not blocks:
+        blocks = True
+        status = PriceBasisStatus.EVIDENCE_UNTRUSTED
+        reason_code = PriceBasisReason.SHARE_DATE_UNTRUSTED
+        reasons.append(
+            "share-count effective date is not a trustworthy datetime (subclass "
+            "or hostile tzinfo); its instant cannot be verified"
+        )
     if share_date is not None and cutoff is not None:
         if share_date > cutoff + future_tolerance:
             blocks = True
