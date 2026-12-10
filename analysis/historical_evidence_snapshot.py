@@ -637,6 +637,7 @@ _CODE_TO_SNAPSHOT = {
     "RESTATEMENT_CONFLICT": SnapshotReasonCode.RESTATEMENT_CONFLICT,
     "DUPLICATE_ACCESSION_CONFLICT": SnapshotReasonCode.RESTATEMENT_CONFLICT,
     "CONFLICTING_FILINGS": SnapshotReasonCode.RESTATEMENT_CONFLICT,
+    "MULTIPLE_OBSERVATIONS": SnapshotReasonCode.RESTATEMENT_CONFLICT,
     "AMENDMENT_SCOPE_UNKNOWN": SnapshotReasonCode.RESTATEMENT_CONFLICT,
     "AMENDMENT_UNCERTAIN": SnapshotReasonCode.RESTATEMENT_CONFLICT,
     "CIK_MISSING": SnapshotReasonCode.ACCESSION_CIK_MISMATCH,
@@ -1094,9 +1095,16 @@ def compose_snapshot(
                 policy=policy,
                 require_concept_mapping=True,
             )
+            # Group-level conflict/ambiguity refusals from M4. MULTIPLE_OBSERVATIONS
+            # is a refusal too: equal values across distinct filings are not
+            # equivalence (which filing owns the number is ambiguous).
             conflict_codes = {
                 code.value for code in m4_snapshot.reason_codes
-            } & {"CONFLICTING_FILINGS", "DUPLICATE_ACCESSION_CONFLICT"}
+            } & {
+                "CONFLICTING_FILINGS",
+                "DUPLICATE_ACCESSION_CONFLICT",
+                "MULTIPLE_OBSERVATIONS",
+            }
             if conflict_codes:
                 for name, _ in group:
                     conflict_names.add(name)

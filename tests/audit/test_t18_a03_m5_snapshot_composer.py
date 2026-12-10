@@ -47,6 +47,7 @@ from data.filing_facts import (
     SecProvenance,
     availability_for,
 )
+from data.pit_cutoff_resolver import PitCutoffReasonCode
 from data.sec_concept_resolver import (
     ConceptDefinition,
     ConceptIdentity,
@@ -1011,6 +1012,172 @@ class TestM4ConflictIntegration:
         )
         assert res.snapshot.status is not SnapshotStatus.QUALIFIED
         assert res.qualified is None
+
+
+# ---------------------------------------------------------------------------
+# H2. FIX2 — M4 MULTIPLE_OBSERVATIONS ambiguity refusal
+# ---------------------------------------------------------------------------
+
+
+class TestM4MultipleObservations:
+    def test_required_same_value_multi_filing_refused(self):
+        res = _compose(
+            required=("a", "b"),
+            observations={
+                "a": _obs(value=1.0, accession="0000320193-24-000001"),
+                "b": _obs(value=1.0, accession="0000320193-24-000002"),
+            },
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        assert res.snapshot.status is SnapshotStatus.PARTIAL
+        assert res.qualified is None
+        assert "RESTATEMENT_CONFLICT" in _codes(res.snapshot)
+        for record in res.snapshot.facts.values():
+            assert record.qualification_status is QualificationStatus.REJECTED
+            assert "RESTATEMENT_CONFLICT" in record.reason_codes
+
+    def test_optional_same_value_multi_filing_refused(self):
+        res = _compose(
+            required=("revenue",),
+            optional=("a", "b"),
+            observations={
+                "revenue": _obs(value=2.0, concept="Revenues"),
+                "a": _obs(value=1.0, accession="0000320193-24-000001", concept="OperatingIncomeLoss"),
+                "b": _obs(value=1.0, accession="0000320193-24-000002", concept="OperatingIncomeLoss"),
+            },
+            mappings={
+                "revenue": _mapping("us-gaap:Revenues"),
+                "a": _mapping("us-gaap:OperatingIncomeLoss"),
+                "b": _mapping("us-gaap:OperatingIncomeLoss"),
+            },
+        )
+        assert res.snapshot.status is SnapshotStatus.PARTIAL
+        assert res.qualified is None
+        assert "RESTATEMENT_CONFLICT" in _codes(res.snapshot)
+        assert res.snapshot.facts["a"].qualification_status is QualificationStatus.REJECTED
+        assert res.snapshot.facts["b"].qualification_status is QualificationStatus.REJECTED
+        assert res.snapshot.facts["revenue"].qualification_status is QualificationStatus.QUALIFIED
+
+    def test_mixed_required_optional_conflicts_refused(self):
+        res = _compose(
+            required=("revenue", "a", "b"),
+            optional=("c", "d"),
+            observations={
+                "revenue": _obs(value=2.0, concept="Revenues"),
+                "a": _obs(value=1.0, accession="0000320193-24-000001", concept="OperatingIncomeLoss"),
+                "b": _obs(value=1.0, accession="0000320193-24-000002", concept="OperatingIncomeLoss"),
+                "c": _obs(value=3.0, accession="0000320193-24-000003", concept="NetIncomeLoss"),
+                "d": _obs(value=3.0, accession="0000320193-24-000004", concept="NetIncomeLoss"),
+            },
+            mappings={
+                "revenue": _mapping("us-gaap:Revenues"),
+                "a": _mapping("us-gaap:OperatingIncomeLoss"),
+                "b": _mapping("us-gaap:OperatingIncomeLoss"),
+                "c": _mapping("us-gaap:NetIncomeLoss"),
+                "d": _mapping("us-gaap:NetIncomeLoss"),
+            },
+        )
+        assert res.snapshot.status is SnapshotStatus.PARTIAL
+        assert res.qualified is None
+        assert "RESTATEMENT_CONFLICT" in _codes(res.snapshot)
+        for name in ("a", "b", "c", "d"):
+            assert res.snapshot.facts[name].qualification_status is QualificationStatus.REJECTED
+        assert res.snapshot.facts["revenue"].qualification_status is QualificationStatus.QUALIFIED
+
+    def test_m4_group_conflict_codes_are_all_handled(self):
+        group_codes = {
+            PitCutoffReasonCode.CONFLICTING_FILINGS,
+            PitCutoffReasonCode.DUPLICATE_ACCESSION_CONFLICT,
+            PitCutoffReasonCode.MULTIPLE_OBSERVATIONS,
+        }
+        assert group_codes <= set(PitCutoffReasonCode)
+        assert group_codes == {
+            PitCutoffReasonCode.CONFLICTING_FILINGS,
+            PitCutoffReasonCode.DUPLICATE_ACCESSION_CONFLICT,
+            PitCutoffReasonCode.MULTIPLE_OBSERVATIONS,
+        }
+        # CONFLICTING_FILINGS
+        conflict = _compose(
+            required=("a", "b"),
+            observations={
+                "a": _obs(value=1.0, accession="0000320193-24-000001"),
+                "b": _obs(value=999.0, accession="0000320193-24-000002"),
+            },
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        assert conflict.qualified is None
+        # DUPLICATE_ACCESSION_CONFLICT
+        duplicate = _compose(
+            required=("a", "b"),
+            observations={"a": _obs(value=1.0), "b": _obs(value=999.0)},
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        assert duplicate.qualified is None
+        # MULTIPLE_OBSERVATIONS
+        multiple = _compose(
+            required=("a", "b"),
+            observations={
+                "a": _obs(value=1.0, accession="0000320193-24-000001"),
+                "b": _obs(value=1.0, accession="0000320193-24-000002"),
+            },
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        assert multiple.qualified is None
+        for result in (conflict, duplicate, multiple):
+            assert "RESTATEMENT_CONFLICT" in _codes(result.snapshot)
+
+    def test_other_refusal_reason_does_not_qualify_fact(self):
+        late = availability_for(date(2024, 12, 31))
+        required = _compose(observations={"revenue": _obs(availability=late)})
+        assert required.snapshot.status is SnapshotStatus.PARTIAL
+        assert required.qualified is None
+        assert required.snapshot.facts["revenue"].qualification_status is QualificationStatus.REJECTED
+        assert "FUTURE_INFORMATION" in required.snapshot.facts["revenue"].reason_codes
+        assert "RESTATEMENT_CONFLICT" not in required.snapshot.facts["revenue"].reason_codes
+
+        optional = _compose(
+            required=("revenue",),
+            optional=("ebit",),
+            observations={
+                "revenue": _obs(),
+                "ebit": _obs(concept="OperatingIncomeLoss", availability=late),
+            },
+            mappings={
+                "revenue": _mapping(),
+                "ebit": _mapping("us-gaap:OperatingIncomeLoss"),
+            },
+        )
+        assert optional.snapshot.facts["ebit"].qualification_status is QualificationStatus.REJECTED
+        assert "FUTURE_INFORMATION" in optional.snapshot.facts["ebit"].reason_codes
+        assert "RESTATEMENT_CONFLICT" not in optional.snapshot.facts["ebit"].reason_codes
+        assert optional.snapshot.status is SnapshotStatus.QUALIFIED
+        assert optional.qualified is not None
+
+    def test_same_value_multi_filing_input_order_stable(self):
+        forward = _compose(
+            required=("a", "b"),
+            observations={
+                "a": _obs(value=1.0, accession="0000320193-24-000001"),
+                "b": _obs(value=1.0, accession="0000320193-24-000002"),
+            },
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        reverse = _compose(
+            required=("a", "b"),
+            observations={
+                "b": _obs(value=1.0, accession="0000320193-24-000002"),
+                "a": _obs(value=1.0, accession="0000320193-24-000001"),
+            },
+            mappings={"a": _mapping(), "b": _mapping()},
+        )
+        assert forward.snapshot.status is reverse.snapshot.status
+        assert forward.snapshot.fingerprint() == reverse.snapshot.fingerprint()
+        for name in ("a", "b"):
+            assert (
+                forward.snapshot.facts[name].qualification_status
+                is reverse.snapshot.facts[name].qualification_status
+            )
+            assert forward.snapshot.facts[name].reason_codes == reverse.snapshot.facts[name].reason_codes
 
 
 # ---------------------------------------------------------------------------
