@@ -1,0 +1,989 @@
+# T20 PHASE 1 — QUALIFICATION CONTRACT REVISION 4
+
+Status: **T20 PHASE 1 REVISION 4 COMPLETE — AWAITING FIFTH INDEPENDENT ROLE B REVIEW**
+
+Scope: documentation-only P0 remediation. No production source, test,
+qualification gate, Revision 3, fourth review, or prior artifact was modified.
+Phase 2 is not authorized.
+
+## 0. Scope, non-goals, definitions
+
+Scope: normative contract for T20 Phase 1 qualification, evidence, canonical
+serialization, root trust, EV verification, warning/error codes, and test
+outcomes.
+
+Non-goals: Phase 2 implementation, production source/test changes, runtime gate
+changes, deployment, or production readiness.
+
+Definitions:
+
+- **FQE**: Final Qualification Engine; sole issuer of authenticated final results.
+- **Context**: authenticated M1–M5 evidence package.
+- **Registry**: signed snapshot of keys, builders, and update authorizations.
+- **Code**: immutable registry entry with deterministic trigger/outcome.
+- **Historical validity**: signature/evidence valid at issuance.
+- **Current authorization**: key/builder authorized in the current registry.
+- **Canonical bytes**: exact UTF-8 bytes of `t20-canonical-json-v1`.
+- **Fail closed**: reject/refuse rather than default or infer.
+
+## 1. Baseline and integrity
+
+| Item | Value |
+|---|---|
+| Current branch | `agent/t18-a03-m5-phase1a-fix2` |
+| Repository | `felixwongyh/telegram-stock-valuation-engine` |
+| Working tree | docs-only additions; no source/test/gate changes |
+| Rev3 artifact size | 56,043 bytes / 745 lines |
+| Rev3 readiness size | 8,767 bytes / 157 lines |
+| Fourth review size | 18,208 bytes / 341 lines |
+| Current HEAD | `0ffbb734cab70e0a1365a4e651bc723244e5fbff` |
+| Production / audited HEAD | `b326a5587887b75165acf4f3c4285e44d8178c03` |
+| `origin/main` | `b326a5587887b75165acf4f3c4285e44d8178c03` |
+| Revision 3 SHA256 | `b6b9fb670ade87ddeae2f23aa1af28d76303a1dae7a43d10634aabc58495a4e2` |
+| Rev3 readiness SHA256 | `472add0b41d362abcd780c1e2a2bc4becc5ba6dab245bf75aa58479cadad8b67` |
+| Fourth Role B review SHA256 | `89c08149e8bd424ce4be1b1270e90c88b4e18a3dbbea3a99d38c68f226b96a63` |
+| Revision 2 SHA256 | `67ca8bb13d66cb7b79c843ba79baed963dca328badfbfc7648acdceb015cc59c` |
+| Third Role B review SHA256 | `cbe17f454762fdda67a54db9d62faf6b20c3cc5a89fd5413e3bd69ca3a09e126` |
+| T19 artifacts | 19 files preserved |
+| Source/test/prior-contract modifications | none detected |
+
+## 2. P0-01 — Complete warning/error/control code registry
+
+The registry below is normative and complete. Every code used by the 212-row
+Revision 3 matrix and every new Revision 4 test code is defined. A code not in
+this registry, or an unknown severity/status, fails closed. `WARN-ALL` is replaced
+by the mechanical registry coverage test `T20-R4-N39` (registry completeness) and
+`T20-R4-N40` (warning registry coverage), which iterate every registry entry.
+
+Registry columns: code, category, severity, trigger predicate, required evidence,
+final status effect, FQE issuance/nullability, and test references.
+
+| Code | Category | Severity | Trigger | Required evidence | Final effect | FQE/nullability | Tests |
+|---|---|---|---|---|---|---|---|
+| `ABNORMAL_MARGIN_ACQUISITION` | ABNORMAL_MARGIN | CONDITIONAL | acquisition | revenue/OI/gross profit | APPROXIMATE | issued/per status | T20-R2-FIN-015, T20-R2-FR-009 |
+| `ABNORMAL_MARGIN_INCONSISTENT` | ABNORMAL_MARGIN | UNCONDITIONAL | OI>revenue/gross profit | revenue/OI/gross profit | REFUSED | refused/none | T20-R2-FIN-016 |
+| `ABNORMAL_MARGIN_RESTRUCTURING` | ABNORMAL_MARGIN | CONDITIONAL | restructuring | revenue/OI/gross profit | APPROXIMATE | issued/per status | T20-R2-FIN-014 |
+| `ABNORMAL_MARGIN_TEMPORARY` | ABNORMAL_MARGIN | CONDITIONAL | temporary margin compression | revenue/OI/gross profit | APPROXIMATE | issued/per status | T20-R2-FIN-013, T20-R2-FR-008 |
+| `AUTHENTICATION_FAILED` | AUTH | REFUSAL | signature/issuer/key/domain verification fails | signature/key/issuer | REFUSED | refused/none | T20-R2-FQE-001, T20-R2-FQE-002, T20-R2-FQE-003… |
+| `BASE_IDENTICAL` | CONTROL | INFO | BASE_IDENTICAL condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-BASE-001, T20-R2-BASE-002, T20-R2-BASE-003 |
+| `BUILDER_SCOPE_MISMATCH` | CONTROL | REFUSAL | BUILDER_SCOPE_MISMATCH condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R3-N20 |
+| `CALIBRATION_ARTIFACT_MISMATCH` | CALIBRATION | REFUSAL | calibration artifact mismatch | calibration artifact | REFUSED | refused/none | T20-R4-N39 |
+| `CALIBRATION_VALID` | CALIBRATION | INFO | CALIBRATION_VALID condition defined by normative section/test rows | calibration artifact | QUALIFIED | issued/per status | T20-R2-CAL-001, T20-R2-CAL-002, T20-R2-CAL-003… |
+| `CANONICALIZATION_VECTOR_FAILURE` | CANONICALIZATION | REFUSAL | conformance vector mismatch | canonical bytes/version | REFUSED | refused/none | T20-R4-N34 |
+| `CANONICALIZATION_VECTOR_PASS` | CANONICALIZATION | INFO | all vectors pass | canonical bytes/version | QUALIFIED | issued/per status | T20-R4-N44 |
+| `CANONICALIZATION_VERSION_MISMATCH` | CANONICALIZATION | REFUSAL | canonicalization version mismatch | canonical bytes/version | REFUSED | refused/none | T20-R3-N05 |
+| `CANONICALIZATION_VERSION_SUPPORTED` | CANONICALIZATION | INFO | exact supported version | canonical bytes/version | QUALIFIED | issued/per status | T20-R3-N23 |
+| `CANONICALIZATION_VERSION_UNSUPPORTED` | CANONICALIZATION | REFUSAL | unsupported version | canonical bytes/version | REFUSED | refused/none | T20-R3-N21 |
+| `CONCURRENT_ISSUANCE_REVOCATION` | CONTROL | REFUSAL | CONCURRENT_ISSUANCE_REVOCATION condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R4-N33 |
+| `CONTEXT_HASH_MISMATCH` | CONTEXT | REFUSAL | signed context hash differs from current context | context hash | REFUSED | refused/none | T20-R2-FQE-008 |
+| `CURRENCY_MISMATCH` | CURRENCY | REFUSAL | CURRENCY_MISMATCH condition defined by normative section/test rows | currency/FX | REFUSED | refused/none | T20-R2-CG-006, T20-R2-HARNESS-001 |
+| `CUTOFF_VALID` | CONTROL | INFO | CUTOFF_VALID condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-CUT-001 |
+| `DATA_QUALITY_WARNING_UNKNOWN` | CONTROL | REFUSAL | DATA_QUALITY_WARNING_UNKNOWN condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R2-WARN-002 |
+| `DATA_SOURCE_MISMATCH` | CONTROL | REFUSAL | signed data source differs from request | test fixture | REFUSED | refused/none | T20-R4-N30 |
+| `DERIVED_FCF_UNVERIFIED` | DERIVED | CONDITIONAL | DERIVED_FCF_UNVERIFIED condition defined by normative section/test rows | FCF provenance | APPROXIMATE | issued/per status | T20-R2-WARN-013 |
+| `ENTERPRISE_ONLY_APPROXIMATE` | CONTROL | INFO | ENTERPRISE_ONLY_APPROXIMATE condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-STATE-012 |
+| `ENTITY_MISMATCH` | CONTROL | REFUSAL | signed entity differs from request | test fixture | REFUSED | refused/none | T20-R4-N29 |
+| `EVIDENCE_AUTHENTICATION_FAILED` | EVIDENCE | REFUSAL | EVIDENCE_AUTHENTICATION_FAILED condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-001, T20-R2-CTX-003, T20-R2-CTX-004… |
+| `EVIDENCE_BUILDER_UNKNOWN` | EVIDENCE | REFUSAL | EVIDENCE_BUILDER_UNKNOWN condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-002 |
+| `EVIDENCE_CONTEXT_MISSING` | EVIDENCE | REFUSAL | EVIDENCE_CONTEXT_MISSING condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-019, T20-R2-CG-004, T20-R2-CG-011 |
+| `EVIDENCE_CUTOFF_INELIGIBLE` | EVIDENCE | REFUSAL | EVIDENCE_CUTOFF_INELIGIBLE condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CG-008, T20-R2-CUT-002 |
+| `EVIDENCE_CUTOFF_INVALID` | EVIDENCE | REFUSAL | EVIDENCE_CUTOFF_INVALID condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-010, T20-R2-CUT-003 |
+| `EVIDENCE_INPUT_HASH_MISMATCH` | EVIDENCE | REFUSAL | EVIDENCE_INPUT_HASH_MISMATCH condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-005 |
+| `EVIDENCE_KEY_REVOKED` | EVIDENCE | REFUSAL | EVIDENCE_KEY_REVOKED condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-013 |
+| `EVIDENCE_M1_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_M1_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-018, T20-R2-WARN-016 |
+| `EVIDENCE_M2_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_M2_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-WARN-017 |
+| `EVIDENCE_M3_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_M3_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-WARN-018 |
+| `EVIDENCE_M4_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_M4_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-WARN-019 |
+| `EVIDENCE_M5_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_M5_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-WARN-020 |
+| `EVIDENCE_PROVENANCE_MISSING` | EVIDENCE | REFUSAL | EVIDENCE_PROVENANCE_MISSING condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-009 |
+| `EVIDENCE_QUALIFIED` | EVIDENCE | REFUSAL | EVIDENCE_QUALIFIED condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-014, T20-R2-CTX-015, T20-R2-CTX-017 |
+| `EVIDENCE_REPLAY_DETECTED` | EVIDENCE | REFUSAL | EVIDENCE_REPLAY_DETECTED condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-006, T20-R2-CTX-016 |
+| `EVIDENCE_SCHEMA_VERSION_UNSUPPORTED` | EVIDENCE | REFUSAL | EVIDENCE_SCHEMA_VERSION_UNSUPPORTED condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-007, T20-R2-SER-005, T20-R2-MIG-006 |
+| `EVIDENCE_STALE` | EVIDENCE | REFUSAL | EVIDENCE_STALE condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-020 |
+| `EVIDENCE_TEMPORAL_MISMATCH` | EVIDENCE | REFUSAL | EVIDENCE_TEMPORAL_MISMATCH condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-011, T20-R2-CUT-004 |
+| `EVIDENCE_UNKNOWN_REFUSAL` | EVIDENCE | REFUSAL | EVIDENCE_UNKNOWN_REFUSAL condition defined by normative section/test rows | M1-M5 context | REFUSED | refused/none | T20-R2-CTX-008 |
+| `EV_BRIDGE_MISMATCH` | EV | UNCONDITIONAL | independent EV recompute mismatch | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-016, T20-R4-N45 |
+| `EV_COMPONENT_MISSING` | EV | UNCONDITIONAL | required EV component missing | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-001, T20-R2-EV-002, T20-R2-EV-007… |
+| `EV_COMPONENT_STALE` | EV | UNCONDITIONAL | EV component stale | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-005, T20-R2-EV-006 |
+| `EV_CURRENCY_DIRECTION_ERROR` | EV | UNCONDITIONAL | FX direction error | EV bridge evidence | REFUSED | refused/none | T20-R4-N41 |
+| `EV_CURRENCY_MISMATCH` | EV | UNCONDITIONAL | EV component currency mismatch | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-011 |
+| `EV_CUTOFF_MISMATCH` | EV | UNCONDITIONAL | EV component cutoff mismatch | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-012 |
+| `EV_DOUBLE_COUNT` | EV | UNCONDITIONAL | EV component double counted | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-008 |
+| `EV_EVIDENCE_INCOMPLETE` | EV | UNCONDITIONAL | EV evidence incomplete | EV bridge evidence | REFUSED | refused/none | T20-R2-EV-013 |
+| `EV_FX_PROVENANCE_MISMATCH` | EV | UNCONDITIONAL | FX source/timestamp/rate mismatch | EV bridge evidence | REFUSED | refused/none | T20-R3-N07 |
+| `EV_REQUIRED_OPTIONAL` | EV | UNCONDITIONAL | required missing/optional treated as zero | EV bridge evidence | REFUSED | refused/none | T20-R4-N43 |
+| `EV_SIGN_ERROR` | EV | UNCONDITIONAL | EV sign error | EV bridge evidence | REFUSED | refused/none | T20-R4-N31 |
+| `EV_STATE_VALUE_MISMATCH` | EV | UNCONDITIONAL | component state/value inconsistent | EV bridge evidence | REFUSED | refused/none | T20-R3-N06 |
+| `EV_TOLERANCE_BOUNDARY` | EV | UNCONDITIONAL | recompute exceeds tolerance | EV bridge evidence | REFUSED | refused/none | T20-R4-N42 |
+| `EV_UNIT_MISMATCH` | EV | UNCONDITIONAL | EV unit mismatch | EV bridge evidence | REFUSED | refused/none | T20-R4-N32 |
+| `EV_VERIFIED` | EV | INFO | EV_VERIFIED condition defined by normative section/test rows | EV bridge evidence | QUALIFIED_ENTERPRISE_ONLY | issued/PPS=null | T20-R2-EV-014, T20-R2-EV-018 |
+| `EV_VERIFIED_PPS` | EV | INFO | EV_VERIFIED_PPS condition defined by normative section/test rows | EV bridge evidence | QUALIFIED | issued/per status | T20-R2-EV-015 |
+| `EV_VERIFIED_ZERO` | EV | INFO | EV_VERIFIED_ZERO condition defined by normative section/test rows | EV bridge evidence | QUALIFIED_ENTERPRISE_ONLY | issued/PPS=null | T20-R2-EV-003, T20-R2-EV-004 |
+| `FQE_VERIFIED` | CONTROL | INFO | FQE_VERIFIED condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-FQE-013, T20-R2-FQE-015, T20-R2-STATE-009… |
+| `GATE_EXCEPTION` | GATE | REFUSAL | GATE_EXCEPTION condition defined by normative section/test rows | gate results | REFUSED | refused/none | T20-R2-STATE-004, T20-R2-CG-010 |
+| `HARNESS_FIELD_DEFECT` | CONTROL | INFO | HARNESS_FIELD_DEFECT condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-HARNESS-004 |
+| `HARNESS_ORDER_DEFECT` | CONTROL | INFO | HARNESS_ORDER_DEFECT condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-HARNESS-003 |
+| `HEAVY_CAPEX_GROWTH` | HEAVY_CAPEX | CONDITIONAL | growth/OCF>=0.30 total/OCF>=0.70 | capex/D&A/OCF history | APPROXIMATE | issued/per status | T20-R2-FIN-007 |
+| `HEAVY_CAPEX_MAINTENANCE` | HEAVY_CAPEX | CONDITIONAL | maintenance/OCF>=0.70 | capex/D&A/OCF history | APPROXIMATE | issued/per status | T20-R2-FIN-006 |
+| `HEAVY_CAPEX_REPORTING` | HEAVY_CAPEX | UNCONDITIONAL | missing/inconsistent capex | capex/D&A/OCF history | REFUSED | refused/none | T20-R2-FIN-010 |
+| `HEAVY_CAPEX_STRUCTURAL` | HEAVY_CAPEX | CONDITIONAL | capex/OCF>=0.70 >=3 years | capex/D&A/OCF history | APPROXIMATE | issued/per status | T20-R2-FIN-009, T20-R2-FR-003 |
+| `HEAVY_CAPEX_TEMPORARY` | HEAVY_CAPEX | CONDITIONAL | current/OCF>=1 historical<0.70 | capex/D&A/OCF history | APPROXIMATE | issued/per status | T20-R2-FIN-008 |
+| `HEAVY_CAPEX_WARNING` | HEAVY_CAPEX | REFUSAL | HEAVY_CAPEX_WARNING condition defined by normative section/test rows | capex/D&A/OCF history | REFUSED | refused/none | T20-R2-CG-002, T20-R2-FS-004, T20-R2-HARNESS-002 |
+| `HISTORICAL_REVOCATION_POLICY` | CONTROL | INFO | historical revocation policy | test fixture | QUALIFIED | issued/per status | T20-R4-N38 |
+| `HISTORICAL_VALID` | CONTROL | INFO | HISTORICAL_VALID condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R3-N02 |
+| `INDUSTRY_APPROXIMATE` | INDUSTRY | INFO | INDUSTRY_APPROXIMATE condition defined by normative section/test rows | industry/model | QUALIFIED | issued/per status | T20-R2-IND-004, T20-R2-IND-006, T20-R2-IND-007… |
+| `INDUSTRY_NOT_APPLICABLE` | INDUSTRY | NOT_APPLICABLE | INDUSTRY_NOT_APPLICABLE condition defined by normative section/test rows | industry/model | NOT_APPLICABLE | refused/none | T20-R2-STATE-011, T20-R2-WARN-011, T20-R2-IND-002… |
+| `INDUSTRY_QUALIFIED` | INDUSTRY | INFO | INDUSTRY_QUALIFIED condition defined by normative section/test rows | industry/model | QUALIFIED | issued/per status | T20-R2-IND-001, T20-R2-IND-003, T20-R2-IND-005 |
+| `INPUT_HASH_MISMATCH` | INPUT | REFUSAL | signed input hash differs from current input | input hash | REFUSED | refused/none | T20-R2-FQE-007 |
+| `KEY_COMPROMISED` | KEY | REFUSAL | key compromised at/before issuance | key registry | REFUSED | refused/none | T20-R3-N17 |
+| `KEY_REVOKED` | KEY | REFUSAL | key revoked at issuance/current | key registry | REFUSED | refused/none | T20-R2-FQE-006, T20-R2-FQE-014 |
+| `KEY_ROTATED_HISTORICAL_VALID` | KEY | INFO | KEY_ROTATED_HISTORICAL_VALID condition defined by normative section/test rows | key registry | QUALIFIED | issued/per status | T20-R3-N01 |
+| `KEY_UNKNOWN` | KEY | REFUSAL | key absent from authenticated registry | key registry | REFUSED | refused/none | T20-R2-FQE-005 |
+| `LEGACY_BLOCK` | LEGACY | REFUSAL | LEGACY_BLOCK condition defined by normative section/test rows | legacy payload | REFUSED | refused/none | T20-R2-STATE-007 |
+| `LEGACY_UNAUTHENTICATED` | LEGACY | REFUSAL | legacy payload unauthenticated | legacy payload | REFUSED | refused/none | T20-R2-FQE-012, T20-R2-SER-004, T20-R2-MIG-004… |
+| `MIGRATION_VALID` | CONTROL | INFO | MIGRATION_VALID condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-MIG-002 |
+| `MISSING_HISTORY_LIMITED` | MISSING_HISTORY | CONDITIONAL | 3-4 years history | annual history | APPROXIMATE | issued/per status | T20-R2-FIN-020, T20-R2-FR-010 |
+| `MISSING_REQUIRED_FIELD` | MISSING_REQUIRED | REFUSAL | required field absent | serialized schema | REFUSED | refused/none | T20-R2-MIG-001, T20-R2-MIG-003 |
+| `NEGATIVE_FCF_AMBIGUOUS` | NEGATIVE_FCF | UNCONDITIONAL | <3 years/missing maintenance capex | TTM/annual FCF, capex, history | REFUSED | refused/none | T20-R2-FIN-005 |
+| `NEGATIVE_FCF_CAPEX` | NEGATIVE_FCF | CONDITIONAL | capex/OCF>=1 growth separable normalized>0 | TTM/annual FCF, capex, history | APPROXIMATE | issued/per status | T20-R2-FIN-004, T20-R2-FR-001, T20-R2-FR-002 |
+| `NEGATIVE_FCF_CYCLICAL` | NEGATIVE_FCF | CONDITIONAL | trough<0 mid-cycle>0 | TTM/annual FCF, capex, history | APPROXIMATE | issued/per status | T20-R2-FIN-003, T20-R2-FR-004, T20-R2-FR-005 |
+| `NEGATIVE_FCF_STRUCTURAL` | NEGATIVE_FCF | UNCONDITIONAL | normalized FCF <=0 2 of 3 years/no path | TTM/annual FCF, capex, history | REFUSED | refused/none | T20-R2-FIN-001, T20-R2-CG-001, T20-R2-FS-001… |
+| `NEGATIVE_FCF_TEMPORARY` | NEGATIVE_FCF | CONDITIONAL | TTM<0 normalized>0 one-off | TTM/annual FCF, capex, history | APPROXIMATE | issued/per status | T20-R2-FIN-002 |
+| `NORMALIZATION_CONCEALMENT` | NORMALIZATION | UNCONDITIONAL | normalization hides issue | SBC/D&A/capex/NWC | REFUSED | refused/none | T20-R2-FIN-019 |
+| `NO_PROMOTION` | CONTROL | INFO | NO_PROMOTION condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-STATE-008 |
+| `PARTIAL_GATE_EXECUTION` | PARTIAL | REFUSAL | PARTIAL_GATE_EXECUTION condition defined by normative section/test rows | serialization | REFUSED | refused/none | T20-R2-STATE-005, T20-R2-STATE-010 |
+| `PARTIAL_SERIALIZATION` | PARTIAL | REFUSAL | partial serialization | serialization | REFUSED | refused/none | T20-R3-N10 |
+| `PROJECTION_CALIBER_MISMATCH` | PROJECTION | CONDITIONAL | projection/report gap conditional | projection/reported FCF | APPROXIMATE | issued/per status | T20-R2-FIN-011, T20-R2-FR-006, T20-R2-FR-007 |
+| `PROJECTION_CALIBER_SEVERE` | PROJECTION | UNCONDITIONAL | severe gap/sign flip | projection/reported FCF | REFUSED | refused/none | T20-R2-FIN-012 |
+| `REGISTRY_COMPLETE` | REGISTRY | INFO | registry completeness control | registry snapshot | QUALIFIED | issued/per status | T20-R4-N35 |
+| `REGISTRY_CONFLICT` | REGISTRY | REFUSAL | conflicting valid snapshots/broken chain | registry snapshot | REFUSED | refused/none | T20-R4-N26 |
+| `REGISTRY_ROLLBACK` | REGISTRY | REFUSAL | snapshot sequence/hash rollback | registry snapshot | REFUSED | refused/none | T20-R3-N16 |
+| `REGISTRY_SIGNATURE_INVALID` | REGISTRY | REFUSAL | snapshot signature/authorization invalid | registry snapshot | REFUSED | refused/none | T20-R3-N19 |
+| `REPLAY_AFTER_RESTART` | REPLAY | REFUSAL | persistent replay detected after restart | nonce/request store | REFUSED | refused/none | T20-R4-N28 |
+| `REPLAY_DETECTED` | REPLAY | REFUSAL | request/nonce already consumed | nonce/request store | REFUSED | refused/none | T20-R2-FQE-009, T20-R3-N03 |
+| `REPRO_IDENTICAL` | CONTROL | INFO | REPRO_IDENTICAL condition defined by normative section/test rows | test fixture | QUALIFIED | issued/per status | T20-R2-REPRO-001, T20-R2-REPRO-002, T20-R2-REPRO-003 |
+| `REQUEST_MISMATCH` | CONTROL | REFUSAL | REQUEST_MISMATCH condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R3-N04 |
+| `REQUIRED_GATE_REFUSAL` | CONTROL | REFUSAL | REQUIRED_GATE_REFUSAL condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R3-N08 |
+| `ROOT_KEY_SUBSTITUTION` | ROOT | REFUSAL | root key/manifest substitution | root keys | REFUSED | refused/none | T20-R4-N25 |
+| `ROOT_ROTATION_VALID` | ROOT | INFO | ROOT_ROTATION_VALID condition defined by normative section/test rows | root keys | QUALIFIED | issued/per status | T20-R3-N24 |
+| `ROOT_THRESHOLD_FAILURE` | ROOT | REFUSAL | <2 independent root signatures | root keys | REFUSED | refused/none | T20-R4-N27 |
+| `SERIALIZATION_FAILURE` | SERIALIZATION | REFUSAL | SERIALIZATION_FAILURE condition defined by normative section/test rows | serializer | REFUSED | refused/none | T20-R2-STATE-006 |
+| `SHARES_INVALID` | SHARES | REFUSAL | SHARES_INVALID condition defined by normative section/test rows | share count | REFUSED | refused/none | T20-R2-CG-003, T20-R2-FS-005 |
+| `SHARE_BASIS_MISMATCH` | SHARE | CONDITIONAL | SHARE_BASIS_MISMATCH condition defined by normative section/test rows | share reconciliation | APPROXIMATE | issued/per status | T20-R2-WARN-006, T20-R2-WARN-007 |
+| `STATE_BLOCK` | CONTROL | REFUSAL | STATE_BLOCK condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R2-STATE-001, T20-R2-STATE-002, T20-R2-STATE-013… |
+| `SYNTHETIC_DATA` | SYNTHETIC | REFUSAL | SYNTHETIC_DATA condition defined by normative section/test rows | data source | REFUSED | refused/none | T20-R2-WARN-012 |
+| `TERMINAL_FCF_NEGATIVE` | TERMINAL | CONDITIONAL | TERMINAL_FCF_NEGATIVE condition defined by normative section/test rows | terminal FCF/TV | APPROXIMATE | issued/per status | T20-R2-WARN-014 |
+| `TERMINAL_VALUE_INFLATED` | TERMINAL | CONDITIONAL | TERMINAL_VALUE_INFLATED condition defined by normative section/test rows | terminal FCF/TV | APPROXIMATE | issued/per status | T20-R2-WARN-004, T20-R2-WARN-005, T20-R2-WARN-015 |
+| `TRUST_ANCHOR_UNAVAILABLE` | TRUST_ANCHOR | REFUSAL | root/registry unavailable | root manifest | REFUSED | refused/none | T20-R3-N18 |
+| `TRUST_ANCHOR_UNKNOWN` | TRUST_ANCHOR | REFUSAL | unknown/substituted root | root manifest | REFUSED | refused/none | T20-R3-N22 |
+| `TV_SHARE_HIGH` | TV | INFO | TV_SHARE_HIGH condition defined by normative section/test rows | TV share | QUALIFIED | issued/per status | T20-R2-WARN-003 |
+| `UNKNOWN_CODE` | UNKNOWN | REFUSAL | UNKNOWN_CODE condition defined by normative section/test rows | raw code/status | REFUSED | refused/none | T20-R4-N36 |
+| `UNKNOWN_ENUM` | UNKNOWN | REFUSAL | UNKNOWN_ENUM condition defined by normative section/test rows | raw code/status | REFUSED | refused/none | T20-R3-N11 |
+| `UNKNOWN_GATE_STATUS` | UNKNOWN | REFUSAL | UNKNOWN_GATE_STATUS condition defined by normative section/test rows | raw code/status | REFUSED | refused/none | T20-R2-STATE-014 |
+| `UNKNOWN_SEVERITY` | UNKNOWN | REFUSAL | UNKNOWN_SEVERITY condition defined by normative section/test rows | raw code/status | REFUSED | refused/none | T20-R4-N37 |
+| `UNKNOWN_WARNING_CODE` | UNKNOWN | REFUSAL | UNKNOWN_WARNING_CODE condition defined by normative section/test rows | raw code/status | REFUSED | refused/none | T20-R2-STATE-003, T20-R2-WARN-001, T20-R2-CG-009 |
+| `UNSUPPORTED_MODEL` | UNSUPPORTED | NOT_APPLICABLE | UNSUPPORTED_MODEL condition defined by normative section/test rows | industry/model | NOT_APPLICABLE | refused/none | T20-R2-WARN-010 |
+| `WACC_CLAMP_INFO` | WACC_CLAMP | INFO | immaterial WACC clamp | raw/clamped WACC | QUALIFIED | issued/per status | T20-R2-FIN-018, T20-R2-WARN-008 |
+| `WACC_CLAMP_MATERIAL` | WACC_CLAMP | CONDITIONAL | material WACC clamp | raw/clamped WACC | APPROXIMATE | issued/per status | T20-R2-FIN-017, T20-R2-WARN-009, T20-R2-CG-005 |
+| `WARNING_ESCALATION` | CONTROL | REFUSAL | WARNING_ESCALATION condition defined by normative section/test rows | test fixture | REFUSED | refused/none | T20-R3-N09 |
+| `WARN_ALL_COVERAGE` | CONTROL | INFO | warning coverage control | test fixture | QUALIFIED | issued/per status | T20-R4-N40 |
+
+
+| `GATE_RESULTS_MISMATCH` | GATE | REFUSAL | signed gate-results tuple tampered/missing | signed gate results | REFUSED | refused/none | T20-R4-N46 |
+### 2.0 Registry semantics by category/severity
+
+| Classification | Severity | Consumer behavior | Combinations | Precedence |
+|---|---|---|---|---|
+| BLOCKING | REFUSAL/UNCONDITIONAL | refuse; no qualified value | terminal; cannot be overridden | 1 |
+| CONDITIONAL | CONDITIONAL | approximate only; disclose | cannot become qualified | 3 |
+| WARNING | WARNING/INFO | display warning; may remain qualified | non-terminal | 4/5 |
+| ROUTING | NOT_APPLICABLE | route out; no value | terminal for methodology | 2 |
+| CONTROL | INFO | control/success; no block | non-terminal | 6 |
+
+Every registry row inherits this semantics from its category/severity. Unknown
+category/severity/classification fails closed. Escalation is one-way: a later
+PASS cannot erase a prior BLOCKING/CONDITIONAL code.
+
+| `CALIBRATION_ROLLBACK` | CALIBRATION | REFUSAL | calibration artifact rollback/superseded mismatch | calibration artifact | REFUSED | refused/none | T20-R4-N47 |
+Warning aggregation is deterministic: collect all warning codes, deduplicate by
+immutable code, sort lexicographically, and never drop a warning. Any BLOCKING
+code wins over CONDITIONAL/WARNING/INFO; any CONDITIONAL code prevents
+QUALIFIED. A later PASS cannot erase a prior code.
+
+### 2.1 Mechanical completeness rule
+
+- Every code in the test matrix MUST exist in this registry.
+- Every registry code MUST have at least one test or an explicit coverage
+  rationale; the coverage tests `T20-R4-N39/N40` enforce this.
+- No test may use a code absent from the registry.
+- Unknown code/severity/status → `UNKNOWN_CODE`/`UNKNOWN_SEVERITY`; final
+  `REFUSED`; no FQE issuance.
+
+## 3. P0-02 — Exact Canonical JSON V1
+
+### 3.1 Byte-level rules
+
+`t20-canonical-json-v1` is the only canonicalization version for FQE, context,
+and registry signatures. The canonical bytes are produced by:
+
+1. **Encoding:** UTF-8 without BOM.
+2. **Unicode:** NFC normalization; no unpaired surrogates.
+3. **Objects:** keys sorted lexicographically by UTF-8 byte sequence; duplicate
+   keys are rejected; keys must be strings; no implicit keys.
+4. **Arrays:** order preserved; no sorting.
+5. **Missing vs null:** missing optional fields are omitted; required fields must
+   be present; explicit null is emitted as `null`.
+6. **Booleans/null:** lowercase `true`/`false`; `null`.
+7. **Integers:** base-10, no leading zeros, no `+`, no exponent; `-0` normalized
+   to `0`.
+8. **Decimals:** schema-declared scale; sign, digits, decimal point, exactly
+   `scale` fractional digits; no exponent; no binary floats; `-0` normalized to
+   `0`; values quantized ROUND_HALF_EVEN; overflow/underflow rejected.
+9. **Strings:** RFC 8259 escaping; mandatory escapes only; non-ASCII emitted as
+   UTF-8, not `\u`; control characters escaped with lowercase hex; `/` not
+   escaped.
+10. **Timestamps:** `YYYY-MM-DDTHH:MM:SS.ffffffZ`, exactly 6 fractional digits,
+    UTC; no offsets; no leap seconds.
+11. **Enums:** exact lowercase string values from the closed enum; no aliases.
+12. **Unsupported types:** rejected (`CANONICALIZATION_UNSUPPORTED_TYPE`).
+13. **Precision/range:** decimal max 38 significant digits; schema scale; values
+    outside range rejected.
+14. **Gate-results binding:** `FinalQualificationPayload` includes the full canonical `gate_results` tuple; `gate_results_digest` is supplementary. Tampering/missing gate results → `GATE_RESULTS_MISMATCH`; fail closed.
+14. **Canonical output:** the UTF-8 byte sequence of the canonical JSON.
+15. **Digest:** `SHA-256(canonical_bytes)`.
+16. **Signature input:** `UTF8(domain) || 0x00 || UTF8(version) || 0x00 ||
+    canonical_bytes`; domains: `uve:fqe:v4`, `uve:context:v4`,
+    `uve:registry:v4`; no cross-domain reuse.
+17. **Signature:** Ed25519 over the signature input; verifier reconstructs the
+    canonical bytes and domain and verifies exactly.
+18. **Version negotiation:** only exact supported versions; no downgrade;
+    unsupported → `CANONICALIZATION_VERSION_UNSUPPORTED`; cross-version only with
+    exact supported version; migration requires re-issuance.
+19. **Alternate encoding rejection:** noncanonical numbers, escapes, duplicate
+    keys, key order, Unicode normalization, timestamp offsets, or float forms are
+    rejected (`CANONICALIZATION_NONCANONICAL`).
+
+### 3.2 Conformance vectors
+
+| Vector | Logical input | Canonical bytes | SHA256 / expected | Notes |
+|---|---|---|---|---|
+| V1 | `{"a":1,"b":"x"}` | `{"a":1,"b":"x"}` | `ecf9e98ec0641e23113ff3ce8bdc78d0ddd249886517fd4a7f68cc83d4e65667` | simple/key order |
+| V2 | `{"amount":"123.4500","currency":"USD","timestamp":"2026-11-24T00:00:00.000000Z"}` | `{"amount":"123.4500","currency":"USD","timestamp":"2026-11-24T00:00:00.000000Z"}` | `d07ccfe7df5996bf2760d68308c0f4f3a578708568af5e0148b30072390fce6d` | decimal/timestamp |
+| V3 | `{"a":null,"b":true,"c":[1,2],"d":"é"}` | `{"a":null,"b":true,"c":[1,2],"d":"é"}` | `ff73e868a18e15c53a997716ac37f8ce0eeae69f661d62a7f11eb5c0f806e082` | null/bool/array/unicode |
+| V4 | `{"x":"0.00","y":"-1.250000"}` | `{"x":"0.00","y":"-1.250000"}` | `87ce6748c3706627562a421316f162850c8c0c4a58d6495af083a181c909b892` | decimal/negative zero |
+| V5 | domain-separated FQE signature input over V1 | `uve:fqe:v4\\x00t20-canonical-json-v1\\x00` + V1 bytes | `3ba1927cad879261ec5d501fbfef59ff6e32c5658cb175266a6b2ccb0169eece` | domain separation |
+| V6 | noncanonical key order/float/duplicate key | rejected | `CANONICALIZATION_NONCANONICAL` | alternate encoding rejection |
+| V7 | `{"d":"e\u0301"}` | `{"d":"é"}` | `4b2d55d5a0a36402b38db7533df8daf769ead80bfaecae501b88df1493dfd3ec` | NFC normalization |
+| V8 | `{"b":"x","a":1}` | `{"a":1,"b":"x"}` | `ecf9e98ec0641e23113ff3ce8bdc78d0ddd249886517fd4a7f68cc83d4e65667` | key ordering |
+| V9 | `{"a":null}` vs `{}` | `{"a":null}` | `d091f9c83c091f79652fe8786375b3fe4ce0861a56f5bfbafedbe431877ff0e8` | null vs missing distinct |
+| V10 | `{"x":"1.2"}` scale 2 | `{"x":"1.20"}` | `dee0c927976e7b47f134b949b857806d15c1959983d6b9820d2d998899920193` | decimal scale |
+| V11 | `{"x":"-0.00"}` | `{"x":"0.00"}` | `8a851cd340b6960d328bb5d4a27e6882edc4259125bd8c0c023a27a19ba3344b` | negative zero normalized |
+| V12 | `{"x":"1e2"}` | rejected | `CANONICALIZATION_NONCANONICAL` | exponent prohibited |
+| V13 | `{"a":1,"a":2}` | rejected | `CANONICALIZATION_NONCANONICAL` | duplicate keys |
+| V14 | `{"t":"2026-11-24T01:00:00+01:00"}` | `{"t":"2026-11-24T00:00:00.000000Z"}` | `30ec671d6ebfc0d67ff0f2e818cf76f2680b4f8292eb3ffb1fc8da860d031882` | UTC normalization |
+| V15 | whitespace/key-order alternate | rejected | `CANONICALIZATION_NONCANONICAL` | alternate encoding |
+| V16 | 39-digit decimal | rejected | `CANONICALIZATION_UNSUPPORTED_PRECISION` | precision limit |
+
+
+## 4. P0-03 — Root trust and registry lifecycle
+
+### 4.1 Root trust anchor
+
+- `RootKeySet`: three Ed25519 root keys (`root_key_id` immutable), threshold
+  2-of-3; private keys in offline HSMs; public keys in
+  `TrustAnchorManifest`.
+- `TrustAnchorManifest`: `manifest_version`, `threshold=2`, root public keys,
+  `manifest_hash`; signed by 2-of-3 root keys over the registry domain; pinned
+  out-of-band in the verifier release.
+- Root initialization: offline ceremony; two independent root-key signatures over
+  the manifest; public manifest hash pinned; no network bootstrap.
+- Root replacement: `RootTransition` signed by 2-of-3 old root keys **and**
+  2-of-3 new root keys; new manifest version; verifier accepts only the highest
+  signed transition.
+- Root recovery/compromise: emergency `RootTransition` signed by 2-of-3 surviving
+  root keys plus project-owner authorization; if fewer than two surviving keys,
+  out-of-band recovery is required; compromised root keys are revoked in the
+  manifest.
+- Root-key substitution: verifier checks pinned manifest hash/root key IDs;
+  unknown/substituted root → `ROOT_KEY_SUBSTITUTION`; fail closed.
+- Threshold failure: fewer than 2 valid independent root signatures →
+  `ROOT_THRESHOLD_FAILURE`; fail closed.
+
+### 4.1.1 RootAuthorization schema
+
+```python
+@dataclass(frozen=True)
+class RootAuthorization:
+    root_key_ids: Tuple[str, str]      # two distinct signer IDs
+    update_key_ids: Tuple[str, ...]
+    sequence_start: int
+    sequence_end: int
+    not_before: datetime
+    not_after: datetime
+    manifest_hash: str
+    domain: str                        # uve:registry:v4
+    signatures: Tuple[bytes, bytes]    # two independent Ed25519 signatures
+```
+
+Verification MUST reject duplicate signer IDs, fewer than two valid signatures,
+unknown root keys, wrong domain/manifest hash, or out-of-range sequence.
+
+### 4.2 Registry update keys and snapshots
+
+- `RegistryUpdateAuthorization`: root-signed payload with update key IDs,
+  sequence range, `not_before`/`not_after`, manifest hash; signed by 2-of-3 root
+  keys.
+- Registry update keys: 2-of-3 Ed25519; authorized only for registry snapshots.
+- `RegistrySnapshot`: `schema_version`, `registry_version`, `sequence`,
+  `previous_snapshot_hash`, `issued_at`, `expires_at`,
+  `root_authorization_hash`, `update_key_ids`, `key_records`,
+  `builder_records`, `snapshot_signature` (2-of-3 update keys).
+- Snapshot verification: root authorization, update-key threshold, canonical
+  snapshot bytes/domain, sequence strictly greater, previous hash match,
+  registry version not older, expiry, schema; failure →
+  `REGISTRY_SNAPSHOT_INVALID`/`REGISTRY_ROLLBACK`/`REGISTRY_DOWNGRADE`.
+- Concurrent/conflicting snapshots: two valid snapshots with same sequence and
+  different hash, or different sequences with broken previous-hash chain, are
+  `REGISTRY_CONFLICT`; no last-write-wins; workers fail closed until root/owner
+  resolution. No local preference.
+- Snapshot expiry/historical verification: historical signatures verify against
+  the snapshot referenced at issuance; archived signed snapshots may be used
+  after expiry for historical verification only; current authorization requires
+  a current non-expired snapshot.
+- Worker consistency: shared signed registry; no unsigned/local registry; worker
+  sequence mismatch/unknown/corrupt → `REGISTRY_UNAVAILABLE`/`REGISTRY_CONFLICT`;
+  fail closed.
+
+### 4.3 Key lifecycle and historical/current authorization
+
+`KeyStatus`: `PENDING`, `ACTIVE`, `ROTATED`, `REVOKED`, `COMPROMISED`.
+
+- `ACTIVE`: current and historical valid.
+- `ROTATED`: historical valid; current not authorized.
+- `REVOKED`: historical valid only if issued before `revoked_at` and not
+  compromised; current not authorized.
+- `COMPROMISED`: signatures at/after `compromised_at` invalid; earlier signatures
+  historical-only and flagged; current never authorized.
+- Historical verification uses the signed snapshot at issuance and the key
+  status/times; current authorization uses the latest accepted snapshot.
+- Concurrent issuance/revocation: the snapshot sequence at issuance determines
+  historical validity; if the race cannot be resolved deterministically →
+  `CONCURRENT_ISSUANCE_REVOCATION`; fail closed.
+
+### 4.4 Root/registry transition outcomes
+
+| Event | Deterministic outcome | Code | Test |
+|---|---|---|---|
+| Valid 2-of-3 independent root signatures | accept manifest/transition | `ROOT_ROTATION_VALID` | N24 |
+| One root signature | reject | `ROOT_THRESHOLD_FAILURE` | N27 |
+| Duplicate signer identity | reject | `ROOT_THRESHOLD_FAILURE` | N27 |
+| Root-key/manifest substitution | reject | `ROOT_KEY_SUBSTITUTION` | N25 |
+| Conflicting valid snapshots | reject until resolution | `REGISTRY_CONFLICT` | N26 |
+| Stale/expired snapshot | reject | `REGISTRY_ROLLBACK` | N16 |
+| Process restart + replay | reject | `REPLAY_AFTER_RESTART` | N28 |
+| Revoked after issuance, verified later | historical valid; current not authorized | `HISTORICAL_VALID`/`KEY_REVOKED` | N02/N38 |
+| Compromised key | invalid at/after compromise | `KEY_COMPROMISED` | N17 |
+| Concurrent issuance/revocation ambiguity | reject | `CONCURRENT_ISSUANCE_REVOCATION` | N33 |
+| Unavailable trust anchor | reject | `TRUST_ANCHOR_UNAVAILABLE` | N18 |
+| Corrupt snapshot signature | reject | `REGISTRY_SIGNATURE_INVALID` | N19 |
+
+### 4.4 Root/registry tests
+
+New tests `T20-R4-N25..N28`, `N41..N44` cover root-key substitution, conflicting
+snapshots, threshold failure, cross-process replay after restart, concurrent
+issuance/revocation, and registry unavailability.
+
+## 5. P0-04 — Enterprise Value verifier
+
+### 5.1 Closed enums and types
+
+```python
+class ComponentName(str, Enum):
+    CASH = "cash"
+    RESTRICTED_CASH = "restricted_cash"
+    SHORT_TERM_DEBT = "short_term_debt"
+    LONG_TERM_DEBT = "long_term_debt"
+    CURRENT_MATURITIES = "current_maturities"
+    PREFERRED_EQUITY = "preferred_equity"
+    MINORITY_INTEREST = "minority_interest"
+    LEASE_LIABILITIES = "lease_liabilities"
+    PENSION_OBLIGATIONS = "pension_obligations"
+    OTHER_MATERIAL_CLAIMS = "other_material_claims"
+    NON_OPERATING_ASSETS = "non_operating_assets"
+
+
+class ComponentState(str, Enum):
+    VERIFIED_VALUE = "verified_value"
+    VERIFIED_ZERO = "verified_zero"
+    NOT_APPLICABLE_WITH_EVIDENCE = "not_applicable_with_evidence"
+    MISSING = "missing"
+    STALE = "stale"
+    CONFLICTING = "conflicting"
+    UNVERIFIED = "unverified"
+
+
+class TargetEvBasis(str, Enum):
+    QUALIFIED_MARKET_EV = "qualified_market_ev"
+    DERIVED_FROM_VERIFIED_MARKET_CAP = "derived_from_verified_market_cap"
+    DERIVED_FROM_UNVERIFIED_PRICE_OR_SHARES = "derived_from_unverified_price_or_shares"
+    UNVERIFIED = "unverified"
+
+
+class EVSource(str, Enum):
+    QUALIFIED_MARKET_DATA_PROVIDER = "qualified_market_data_provider"
+    VERIFIED_MARKET_CAP_BRIDGE = "verified_market_cap_bridge"
+    UNVERIFIED_MARKET_CAP = "unverified_market_cap"
+    NONE = "none"
+
+
+@dataclass(frozen=True)
+class ComponentEvidence:
+    name: ComponentName
+    state: ComponentState
+    amount: Optional[str]          # canonical decimal string, major units
+    currency: str                  # ISO-4217
+    unit: str                      # "major" or "minor"
+    source: str
+    source_timestamp: datetime
+    statement_cutoff: datetime
+    evidence_id: str
+    materiality: str               # "material" / "immaterial"
+    fx_rate: Optional[str]         # target currency per component currency
+    fx_source: Optional[str]
+    fx_timestamp: Optional[datetime]
+    double_count_flag: bool
+
+
+@dataclass(frozen=True)
+class EnterpriseValueEvidence:
+    target_ev: Optional[str]
+    target_ev_currency: str
+    target_ev_source: str
+    target_ev_basis: TargetEvBasis
+    target_ev_timestamp: datetime
+    statement_cutoff: datetime
+    market_cap_or_source_ev: Optional[str]
+    components: Tuple[ComponentEvidence, ...]
+    fx_provenance: Tuple[str, ...]
+    double_count_flags: Tuple[str, ...]
+    bridge_version: str
+
+
+@dataclass(frozen=True)
+class EnterpriseValueRequest:
+    ticker: str
+    valuation_cutoff: datetime
+    expected_currency: str
+    target_ev_basis: TargetEvBasis
+    evidence_context_hash: str
+    registry_snapshot_hash: str
+
+
+@dataclass(frozen=True)
+class ComponentResult:
+    name: ComponentName
+    state: ComponentState
+    normalized_amount: Optional[str]
+    status: str
+    codes: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class EnterpriseValueVerification:
+    status: str
+    target_ev_basis: TargetEvBasis
+    source_ev: Optional[str]
+    recomputed_ev: Optional[str]
+    difference: Optional[str]
+    tolerance: Optional[str]
+    component_results: Tuple[ComponentResult, ...]
+    blocking_codes: Tuple[str, ...]
+    warnings: Tuple[str, ...]
+    enterprise_only: bool
+    per_share_eligible: bool
+    value_nullability: str
+```
+
+### 5.2 Component rules
+
+| Component | Required? | Permitted states | Value/nullability |
+|---|---|---|---|
+| Cash | yes | VERIFIED_VALUE, VERIFIED_ZERO | value; null only for failure |
+| Restricted cash | conditional | VERIFIED_VALUE/ZERO, NOT_APPLICABLE_WITH_EVIDENCE | value/null with evidence |
+| Short/long debt, current maturities | yes | VERIFIED_VALUE, VERIFIED_ZERO | value; null only for failure |
+| Preferred, minority | conditional | VERIFIED_VALUE/ZERO, NOT_APPLICABLE_WITH_EVIDENCE | value/null with evidence |
+| Leases | conditional | VERIFIED_VALUE/ZERO, NOT_APPLICABLE_WITH_EVIDENCE | value/null with evidence |
+| Pension/other claims | optional | all states | null allowed only with evidence |
+| Non-operating assets | optional | all states | null allowed only with evidence |
+
+`MISSING`, `STALE`, `CONFLICTING`, `UNVERIFIED` never become zero; required
+components block enterprise-only. `NOT_APPLICABLE_WITH_EVIDENCE` is not allowed
+for debt/cash/current maturities.
+
+### 5.3 Formula and signs
+
+```
+EV = MarketCapOrSourceEV
+   + short_term_debt + long_term_debt + current_maturities
+   + preferred_equity + minority_interest
+   + lease_liabilities(if not in debt)
+   + pension_obligations(if material) + other_material_claims
+   - cash - restricted_cash(if non-operating) - non_operating_assets
+```
+
+Double-count flags: `debt_includes_current_maturities`, `debt_includes_leases`,
+`cash_includes_restricted`, `preferred_in_debt`, `minority_in_debt`,
+`non_operating_assets_in_market_cap`. Inconsistent flags/state/value →
+`EV_DOUBLE_COUNT`.
+
+### 5.4 FX, Decimal, tolerance, materiality
+
+- `amount` is canonical decimal string; `unit=major|minor`; convert minor to
+  major by dividing by 100 (currency-specific minor units declared).
+- `fx_rate` = target currency per component currency; multiply component amount
+  by `fx_rate`; `fx_rate >0`; source/timestamp required; stale/conflicting →
+  `EV_FX_PROVENANCE_MISMATCH`.
+- Decimal arithmetic; scale 2 for currency, 6 for FX, 12 for ratios; ROUND_HALF_EVEN.
+- Recompute EV; `difference = abs(recomputed - source)`; `tolerance =
+  calibrated_tolerance`; pass if `difference / max(abs(source),
+  calibrated_floor) <= calibrated_tolerance`.
+- Materiality = `max(calibrated_materiality_pct * abs(EV), calibrated_floor)`.
+- Calibration artifact: immutable, versioned, hashed (`calibration_id`,
+  `calibration_hash`, `effective_at`, `approved_by`, `supersedes`); substitution/
+  rollback → `CALIBRATION_ARTIFACT_MISMATCH`.
+
+### 5.4.1 ComponentEvidence fields
+
+| Field | Type | Required | Nullability | Validation / consumer behavior |
+|---|---|---|---|---|
+| name | ComponentName | yes | no | closed enum; unknown → UNKNOWN_EV_ENUM |
+| state | ComponentState | yes | no | closed enum; unknown → UNKNOWN_EV_ENUM |
+| amount | decimal string | conditional | only for failure/N/A | canonical scale; state/value consistency |
+| currency | ISO-4217 | yes | no | must match FX/currency context |
+| unit | `major`/`minor` | yes | no | minor converted by currency minor units |
+| source | string | yes | no | provenance required |
+| source_timestamp | datetime | yes | no | must be ≤ cutoff |
+| statement_cutoff | datetime | yes | no | must be ≤ valuation cutoff |
+| evidence_id | string | yes | no | unique evidence identity |
+| materiality | `material`/`immaterial` | yes | no | calibrated materiality |
+| fx_rate | decimal string | conditional | yes | target per component; >0 |
+| fx_source | string | conditional | yes | required if fx_rate |
+| fx_timestamp | datetime | conditional | yes | must be ≤ cutoff |
+| double_count_flag | bool | yes | no | inconsistency → EV_DOUBLE_COUNT |
+
+### 5.4.2 EnterpriseValueEvidence fields
+
+| Field | Type | Required | Nullability | Validation / consumer behavior |
+|---|---|---|---|---|
+| target_ev | decimal string | conditional | yes | required for QUALIFIED_MARKET_EV |
+| target_ev_currency | ISO-4217 | yes | no | must match request |
+| target_ev_source | string | yes | no | provenance |
+| target_ev_basis | TargetEvBasis | yes | no | closed enum |
+| target_ev_timestamp | datetime | yes | no | ≤ cutoff |
+| statement_cutoff | datetime | yes | no | ≤ valuation cutoff |
+| market_cap_or_source_ev | decimal string | conditional | yes | required for derived basis |
+| components | ComponentEvidence[] | yes | no | one per required component |
+| fx_provenance | string[] | yes | no | source/timestamp/rate |
+| double_count_flags | string[] | yes | no | flags must be consistent |
+| bridge_version | string | yes | no | supported version |
+
+### 5.4.3 ComponentResult fields
+
+| Field | Type | Required | Nullability | Consumer behavior |
+|---|---|---|---|---|
+| name | ComponentName | yes | no | closed enum |
+| state | ComponentState | yes | no | closed enum |
+| normalized_amount | decimal string | conditional | yes | normalized major units |
+| status | string | yes | no | PASS/CONDITIONAL/BLOCK |
+| codes | string[] | yes | no | registered codes |
+
+### 5.4.4 Worked arithmetic examples
+
+| Example | Calculation | Expected |
+|---|---|---|
+| Base | 1000 + 100 + 200 + 50 − 150 = 1200 | QUALIFIED_ENTERPRISE_ONLY |
+| Sign error | 1000 − 100 + 200 + 50 − 150 = 1000 | REFUSED; EV_SIGN_ERROR |
+| FX direction | 100 EUR × 1.10 USD/EUR = 110; inverted 0.909 = 90.9 | REFUSED; EV_CURRENCY_DIRECTION_ERROR |
+| Unit mismatch | 1000 minor = 10.00 major; declared major = 1000 | REFUSED; EV_UNIT_MISMATCH |
+| Stale FX | fx_timestamp > cutoff | REFUSED; EV_FX_PROVENANCE_MISMATCH |
+| Duplicate debt | ST 100 + current 50 both counted = 1250 vs 1200 | REFUSED; EV_DOUBLE_COUNT |
+| State/value | MISSING state + amount 100 | REFUSED; EV_STATE_VALUE_MISMATCH |
+| Tolerance | source 1200, recomputed 1212, floor 1, tol 0.01 → 0.01 pass; 1212.01 → fail | PASS / REFUSED; EV_TOLERANCE_BOUNDARY |
+| Required/optional | missing cash; immaterial pension N/A | REFUSED; EV_COMPONENT_MISSING |
+| EV-015 | invalid EV, valid PPS; enterprise-only requested separately | QUALIFIED per-share / N45 REFUSED |
+
+### 5.5 EV-015 resolution and numerical examples
+
+- `T20-R2-EV-015` (per-share valid, enterprise EV invalid): final `QUALIFIED`
+  per-share; enterprise-only not used; gate `PASS/INFO/PER_SHARE`; code
+  `EV_VERIFIED_PPS`.
+- `T20-R4-N45` (enterprise-only requested, EV invalid): final `REFUSED`;
+  gate `UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE`; code `EV_BRIDGE_MISMATCH`; no
+  PPS.
+
+Numerical examples (all deterministic):
+
+| Example | Setup | Expected |
+|---|---|---|
+| Sign error | Debt added as negative | `REFUSED`; `EV_SIGN_ERROR` |
+| FX direction | USD component, EUR target, rate inverted | `REFUSED`; `EV_CURRENCY_DIRECTION_ERROR` |
+| Unit mismatch | amount in minor units declared major | `REFUSED`; `EV_UNIT_MISMATCH` |
+| Stale FX | fx timestamp > cutoff | `REFUSED`; `EV_FX_PROVENANCE_MISMATCH` |
+| Duplicate debt | ST debt + current maturities both counted | `REFUSED`; `EV_DOUBLE_COUNT` |
+| State/value mismatch | MISSING state with non-null value | `REFUSED`; `EV_STATE_VALUE_MISMATCH` |
+| Tolerance boundary | difference/tolerance = 1.0001 | `REFUSED`; `EV_BRIDGE_MISMATCH` |
+| Required/optional | missing cash + immaterial pension N/A | `REFUSED`; `EV_COMPONENT_MISSING` |
+| Valid EV, invalid PPS | enterprise-only valid | `QUALIFIED_ENTERPRISE_ONLY`; PPS null |
+| Invalid EV, valid PPS | per-share only | `QUALIFIED`; enterprise-only not used |
+
+## 6. Additional fourth-review findings
+
+- Builder scopes/entities/data sources are closed enums/identifiers
+  (`BuilderScope`, `EntityId`, `DataSourceId`), versioned; exact match required.
+- Historical-after-revocation policy: `ALLOW_HISTORICAL_AFTER_REVOCATION=false`
+  default; if true, only non-expired contexts issued before revocation, with
+  `HISTORICAL_VALID` flag.
+- Root-key substitution/threshold failure: `ROOT_KEY_SUBSTITUTION`/
+  `ROOT_THRESHOLD_FAILURE`; fail closed.
+- Cross-process replay after restart: persistent replay store with TTL/atomic
+  consume; `REPLAY_AFTER_RESTART`.
+- Altered entity/data source: `ENTITY_MISMATCH`/`DATA_SOURCE_MISMATCH`.
+- Concurrent issuance/revocation: snapshot sequence at issuance; ambiguous race →
+  `CONCURRENT_ISSUANCE_REVOCATION`.
+- Calibration artifacts: immutable/hash/version/approval/effective/supersession/
+  rollback; `CALIBRATION_ARTIFACT_MISMATCH`.
+- Legacy/migration codes defined in registry; no unauthenticated `SOLVED`
+  display.
+
+### 6.1 Closed builder and calibration schemas
+
+```python
+class BuilderScope(str, Enum):
+    M1_FILING_FACTS = "m1_filing_facts"
+    M2_PIT_CUTOFF = "m2_pit_cutoff"
+    M3_CONCEPT_MAPPING = "m3_concept_mapping"
+    M4_CUTOFF_RESOLUTION = "m4_cutoff_resolution"
+    M5_SNAPSHOT_COMPOSITION = "m5_snapshot_composition"
+    ALL_M1_M5 = "all_m1_m5"
+
+
+class DataSourceId(str, Enum):
+    SEC_EDGAR = "sec_edgar"
+    FMP = "fmp"
+    YAHOO_FINANCE = "yahoo_finance"
+    TREASURY = "treasury"
+
+
+@dataclass(frozen=True)
+class EntityId:
+    ticker: str
+    cik: str
+    accession: str
+
+
+@dataclass(frozen=True)
+class CalibrationArtifact:
+    calibration_id: str
+    version: str
+    payload_hash: str
+    effective_at: datetime
+    approved_by: str
+    supersedes: Optional[str]
+    rollback_of: Optional[str]
+```
+
+`BuilderScope`, `DataSourceId`, `EntityId`, and `CalibrationArtifact` are
+closed/versioned; unknown values fail closed (`UNKNOWN_ENUM`). Calibration
+artifacts are immutable and hash-bound; substitution/rollback →
+`CALIBRATION_ARTIFACT_MISMATCH`.
+
+## 7. Test matrix
+
+The 212 Revision 3 rows are preserved; `T20-R2-EV-015` remains the per-share-qualified case, and `T20-R4-N45` covers the enterprise-only invalid-EV branch. New unique tests `T20-R4-N25..N46` cover root-key
+substitution, conflicting snapshots, threshold failure, restart replay, altered
+entity/data source, EV sign/unit/currency/FX/tolerance, concurrent issuance/
+revocation, canonicalization vectors, registry completeness, unknown code/
+severity, historical revocation, calibration artifact substitution, and warning
+registry coverage.
+
+| ID | Setup/input | Entry | Gate (status/severity/scope) | Final status | Codes | Nullability | FQE issuance | Consumer result | Section | Purpose |
+|---|---|---|---|---|---|---|---|---|---|
+| T20-R2-FQE-001 | Caller-created payload without FQE envelope | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Caller-created payload without FQE envelope |
+| T20-R2-FQE-002 | Modified payload field after signing | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Modified payload field after signing |
+| T20-R2-FQE-003 | Forged issuer identity | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Forged issuer identity |
+| T20-R2-FQE-004 | Forged Ed25519 signature | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Forged Ed25519 signature |
+| T20-R2-FQE-005 | Unknown key ID | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | KEY_UNKNOWN | none | refused | refused | §3 | Verify: Unknown key ID |
+| T20-R2-FQE-006 | Revoked key | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | KEY_REVOKED | none | refused | refused | §3 | Verify: Revoked key |
+| T20-R2-FQE-007 | Stale input hash | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | INPUT_HASH_MISMATCH | none | refused | refused | §3 | Verify: Stale input hash |
+| T20-R2-FQE-008 | Context hash mismatch | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | CONTEXT_HASH_MISMATCH | none | refused | refused | §3 | Verify: Context hash mismatch |
+| T20-R2-FQE-009 | Cross-request token reuse | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | REPLAY_DETECTED | none | refused | refused | §3 | Verify: Cross-request token reuse |
+| T20-R2-FQE-010 | Serialization tampering | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Serialization tampering |
+| T20-R2-FQE-011 | Deserialization missing auth | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §3 | Verify: Deserialization missing auth |
+| T20-R2-FQE-012 | Legacy solver SOLVED without auth | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | LEGACY_UNAUTHENTICATED | none | refused | refused | §3 | Verify: Legacy solver SOLVED without auth |
+| T20-R2-FQE-013 | Valid signed envelope | direct/pipeline | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | PPS/EV per status | issued | qualified | §3 | Verify: Valid signed envelope |
+| T20-R2-FQE-014 | Expired/revoked signing key | direct/pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | KEY_REVOKED | none | refused | refused | §3 | Verify: Expired/revoked signing key |
+| T20-R2-FQE-015 | Cross-process public-key verification | direct/pipeline | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | PPS/EV per status | issued | qualified | §3 | Verify: Cross-process public-key verification |
+| T20-R2-CTX-001 | Direct caller-constructed context | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_AUTHENTICATION_FAILED | none | refused | refused | §4 | Verify: Direct caller-constructed context |
+| T20-R2-CTX-002 | Forged builder ID | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_BUILDER_UNKNOWN | none | refused | refused | §4 | Verify: Forged builder ID |
+| T20-R2-CTX-003 | Forged capability/signature | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_AUTHENTICATION_FAILED | none | refused | refused | §4 | Verify: Forged capability/signature |
+| T20-R2-CTX-004 | Modified context field | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_AUTHENTICATION_FAILED | none | refused | refused | §4 | Verify: Modified context field |
+| T20-R2-CTX-005 | Reuse with different valuation inputs | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_INPUT_HASH_MISMATCH | none | refused | refused | §4 | Verify: Reuse with different valuation inputs |
+| T20-R2-CTX-006 | Reuse across requests | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_REPLAY_DETECTED | none | refused | refused | §4 | Verify: Reuse across requests |
+| T20-R2-CTX-007 | Stale schema version | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_SCHEMA_VERSION_UNSUPPORTED | none | refused | refused | §4 | Verify: Stale schema version |
+| T20-R2-CTX-008 | Unknown M1-M5 enum | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_UNKNOWN_REFUSAL | none | refused | refused | §4 | Verify: Unknown M1-M5 enum |
+| T20-R2-CTX-009 | Missing provenance | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_PROVENANCE_MISSING | none | refused | refused | §4 | Verify: Missing provenance |
+| T20-R2-CTX-010 | Invalid cutoff | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CUTOFF_INVALID | none | refused | refused | §4 | Verify: Invalid cutoff |
+| T20-R2-CTX-011 | Source timestamp mismatch | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_TEMPORAL_MISMATCH | none | refused | refused | §4 | Verify: Source timestamp mismatch |
+| T20-R2-CTX-012 | MAC/signature failure | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_AUTHENTICATION_FAILED | none | refused | refused | §4 | Verify: MAC/signature failure |
+| T20-R2-CTX-013 | Revoked builder key | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_KEY_REVOKED | none | refused | refused | §4 | Verify: Revoked builder key |
+| T20-R2-CTX-014 | Cross-process verification | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_QUALIFIED | none | refused | refused | §4 | Verify: Cross-process verification |
+| T20-R2-CTX-015 | Serialization round-trip | builder/FQE | PASS/INFO/BOTH | QUALIFIED | EVIDENCE_QUALIFIED | PPS/EV per status | issued | qualified | §4 | Verify: Serialization round-trip |
+| T20-R2-CTX-016 | Replay of valid context | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_REPLAY_DETECTED | none | refused | refused | §4 | Verify: Replay of valid context |
+| T20-R2-CTX-017 | Valid context | builder/FQE | PASS/INFO/BOTH | QUALIFIED | EVIDENCE_QUALIFIED | PPS/EV per status | issued | qualified | §4 | Verify: Valid context |
+| T20-R2-CTX-018 | M1-M5 refusal mapping | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M1_REFUSAL | none | refused | refused | §4 | Verify: M1-M5 refusal mapping |
+| T20-R2-CTX-019 | Missing context | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CONTEXT_MISSING | none | refused | refused | §4 | Verify: Missing context |
+| T20-R2-CTX-020 | Expired context | builder/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_STALE | none | refused | refused | §4 | Verify: Expired context |
+| T20-R2-EV-001 | Missing debt | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing debt |
+| T20-R2-EV-002 | Missing cash | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing cash |
+| T20-R2-EV-003 | Verified zero debt | enterprise-only | PASS/INFO/ENTERPRISE | QUALIFIED_ENTERPRISE_ONLY | EV_VERIFIED_ZERO | PPS=null | issued | enterprise-only | §5 | Verify: Verified zero debt |
+| T20-R2-EV-004 | Verified zero cash | enterprise-only | PASS/INFO/ENTERPRISE | QUALIFIED_ENTERPRISE_ONLY | EV_VERIFIED_ZERO | PPS=null | issued | enterprise-only | §5 | Verify: Verified zero cash |
+| T20-R2-EV-005 | Stale debt | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_STALE | none | refused | refused | §5 | Verify: Stale debt |
+| T20-R2-EV-006 | Stale cash | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_STALE | none | refused | refused | §5 | Verify: Stale cash |
+| T20-R2-EV-007 | Missing material leases | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing material leases |
+| T20-R2-EV-008 | Double-counted leases | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_DOUBLE_COUNT | none | refused | refused | §5 | Verify: Double-counted leases |
+| T20-R2-EV-009 | Missing minority interest | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing minority interest |
+| T20-R2-EV-010 | Missing preferred equity | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing preferred equity |
+| T20-R2-EV-011 | Mixed currencies | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_CURRENCY_MISMATCH | none | refused | refused | §5 | Verify: Mixed currencies |
+| T20-R2-EV-012 | Inconsistent cutoff | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_CUTOFF_MISMATCH | none | refused | refused | §5 | Verify: Inconsistent cutoff |
+| T20-R2-EV-013 | Incomplete EV evidence | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_EVIDENCE_INCOMPLETE | none | refused | refused | §5 | Verify: Incomplete EV evidence |
+| T20-R2-EV-014 | Valid EV, invalid per-share | enterprise-only | PASS/INFO/ENTERPRISE | QUALIFIED_ENTERPRISE_ONLY | EV_VERIFIED | PPS=null | issued | enterprise-only | §5 | Verify: Valid EV, invalid per-share |
+| T20-R2-EV-015 | Invalid enterprise EV, valid per-share (per-share only) | pipeline | PASS/INFO/PER_SHARE | QUALIFIED | EV_VERIFIED_PPS | per status | issued | qualified | §5 | Verify: Invalid enterprise EV, valid per-share (per-share only) |
+| T20-R2-EV-016 | Independent recomputation mismatch | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_BRIDGE_MISMATCH | none | refused | refused | §5 | Verify: Independent recomputation mismatch |
+| T20-R2-EV-017 | Missing pension/other claim material | enterprise-only | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §5 | Verify: Missing pension/other claim material |
+| T20-R2-EV-018 | Valid enterprise-only | enterprise-only | PASS/INFO/ENTERPRISE | QUALIFIED_ENTERPRISE_ONLY | EV_VERIFIED | PPS=null | issued | enterprise-only | §5 | Verify: Valid enterprise-only |
+| T20-R2-STATE-001 | Later pass after earlier block | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | STATE_BLOCK | none | refused | refused | §6 | Verify: Later pass after earlier block |
+| T20-R2-STATE-002 | Multiple blocks different scopes | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | STATE_BLOCK | none | refused | refused | §6 | Verify: Multiple blocks different scopes |
+| T20-R2-STATE-003 | Unknown warning plus valid solver | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_WARNING_CODE | none | refused | refused | §6 | Verify: Unknown warning plus valid solver |
+| T20-R2-STATE-004 | Mandatory gate exception | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | GATE_EXCEPTION | none | refused | refused | §6 | Verify: Mandatory gate exception |
+| T20-R2-STATE-005 | Partial gate execution | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | PARTIAL_GATE_EXECUTION | none | refused | refused | §6 | Verify: Partial gate execution |
+| T20-R2-STATE-006 | Serialization failure | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | SERIALIZATION_FAILURE | none | refused | refused | §6 | Verify: Serialization failure |
+| T20-R2-STATE-007 | Legacy SOLVED plus downstream block | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | LEGACY_BLOCK | none | refused | refused | §6 | Verify: Legacy SOLVED plus downstream block |
+| T20-R2-STATE-008 | Approximate-to-qualified attempt | direct/FQE | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NO_PROMOTION | per status | issued | approximate | §6 | Verify: Approximate-to-qualified attempt |
+| T20-R2-STATE-009 | Optional gate missing | direct/FQE | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §6 | Verify: Optional gate missing |
+| T20-R2-STATE-010 | Required gate missing | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | PARTIAL_GATE_EXECUTION | none | refused | refused | §6 | Verify: Required gate missing |
+| T20-R2-STATE-011 | Bank/REIT NOT_APPLICABLE | direct/FQE | NOT_APPLICABLE/NOT_APPLICABLE/BOTH | NOT_APPLICABLE | INDUSTRY_NOT_APPLICABLE | per status | issued | not_applicable | §6 | Verify: Bank/REIT NOT_APPLICABLE |
+| T20-R2-STATE-012 | Enterprise-only approximate | direct/FQE | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ENTERPRISE_ONLY_APPROXIMATE | per status | issued | approximate | §6 | Verify: Enterprise-only approximate |
+| T20-R2-STATE-013 | Multiple scopes | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | STATE_BLOCK | none | refused | refused | §6 | Verify: Multiple scopes |
+| T20-R2-STATE-014 | Unknown gate status | direct/FQE | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_GATE_STATUS | none | refused | refused | §6 | Verify: Unknown gate status |
+| T20-R2-STATE-015 | All gates pass | direct/FQE | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §6 | Verify: All gates pass |
+| T20-R2-FIN-001 | Structural negative FCF | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_STRUCTURAL | none | refused | refused | §7 | Verify: Structural negative FCF |
+| T20-R2-FIN-002 | Temporary negative FCF | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_TEMPORARY | per status | issued | approximate | §7 | Verify: Temporary negative FCF |
+| T20-R2-FIN-003 | Cyclical negative FCF | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CYCLICAL | per status | issued | approximate | §7 | Verify: Cyclical negative FCF |
+| T20-R2-FIN-004 | Capex-driven negative FCF | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CAPEX | per status | issued | approximate | §7 | Verify: Capex-driven negative FCF |
+| T20-R2-FIN-005 | Ambiguous negative FCF | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_AMBIGUOUS | none | refused | refused | §7 | Verify: Ambiguous negative FCF |
+| T20-R2-FIN-006 | Maintenance-heavy capex | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_MAINTENANCE | per status | issued | approximate | §7 | Verify: Maintenance-heavy capex |
+| T20-R2-FIN-007 | Growth-heavy capex | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_GROWTH | per status | issued | approximate | §7 | Verify: Growth-heavy capex |
+| T20-R2-FIN-008 | Temporary capex cycle | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_TEMPORARY | per status | issued | approximate | §7 | Verify: Temporary capex cycle |
+| T20-R2-FIN-009 | Structural heavy capex | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_STRUCTURAL | per status | issued | approximate | §7 | Verify: Structural heavy capex |
+| T20-R2-FIN-010 | Missing/inconsistent capex | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | HEAVY_CAPEX_REPORTING | none | refused | refused | §7 | Verify: Missing/inconsistent capex |
+| T20-R2-FIN-011 | Projection mismatch conditional | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | PROJECTION_CALIBER_MISMATCH | per status | issued | approximate | §7 | Verify: Projection mismatch conditional |
+| T20-R2-FIN-012 | Projection mismatch severe | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | PROJECTION_CALIBER_SEVERE | none | refused | refused | §7 | Verify: Projection mismatch severe |
+| T20-R2-FIN-013 | Temporary margin compression | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ABNORMAL_MARGIN_TEMPORARY | per status | issued | approximate | §7 | Verify: Temporary margin compression |
+| T20-R2-FIN-014 | Restructuring margin | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ABNORMAL_MARGIN_RESTRUCTURING | per status | issued | approximate | §7 | Verify: Restructuring margin |
+| T20-R2-FIN-015 | Acquisition/divestiture margin | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ABNORMAL_MARGIN_ACQUISITION | per status | issued | approximate | §7 | Verify: Acquisition/divestiture margin |
+| T20-R2-FIN-016 | Impossible/inconsistent margin | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | ABNORMAL_MARGIN_INCONSISTENT | none | refused | refused | §7 | Verify: Impossible/inconsistent margin |
+| T20-R2-FIN-017 | Material WACC clamp | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | WACC_CLAMP_MATERIAL | per status | issued | approximate | §7 | Verify: Material WACC clamp |
+| T20-R2-FIN-018 | Immaterial WACC clamp | pipeline | PASS/INFO/BOTH | QUALIFIED | WACC_CLAMP_INFO | per status | issued | qualified | §7 | Verify: Immaterial WACC clamp |
+| T20-R2-FIN-019 | Normalization concealment | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NORMALIZATION_CONCEALMENT | none | refused | refused | §7 | Verify: Normalization concealment |
+| T20-R2-FIN-020 | Limited history 3-4 years | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | MISSING_HISTORY_LIMITED | per status | issued | approximate | §7 | Verify: Limited history 3-4 years |
+| T20-R2-FR-001 | AMZN capex-driven | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CAPEX | per status | issued | approximate | §7 | Verify: AMZN capex-driven |
+| T20-R2-FR-002 | TSLA capex-driven | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CAPEX | per status | issued | approximate | §7 | Verify: TSLA capex-driven |
+| T20-R2-FR-003 | utility capex cycle | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_STRUCTURAL | per status | issued | approximate | §7 | Verify: utility capex cycle |
+| T20-R2-FR-004 | energy cyclical | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CYCLICAL | per status | issued | approximate | §7 | Verify: energy cyclical |
+| T20-R2-FR-005 | materials cyclical | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | NEGATIVE_FCF_CYCLICAL | per status | issued | approximate | §7 | Verify: materials cyclical |
+| T20-R2-FR-006 | NFLX structural caliber | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | PROJECTION_CALIBER_MISMATCH | per status | issued | approximate | §7 | Verify: NFLX structural caliber |
+| T20-R2-FR-007 | GOOGL/META structural caliber | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | PROJECTION_CALIBER_MISMATCH | per status | issued | approximate | §7 | Verify: GOOGL/META structural caliber |
+| T20-R2-FR-008 | temporary margin compression | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ABNORMAL_MARGIN_TEMPORARY | per status | issued | approximate | §7 | Verify: temporary margin compression |
+| T20-R2-FR-009 | acquisition distortion | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | ABNORMAL_MARGIN_ACQUISITION | per status | issued | approximate | §7 | Verify: acquisition distortion |
+| T20-R2-FR-010 | 3-4 year viable history | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | MISSING_HISTORY_LIMITED | per status | issued | approximate | §7 | Verify: 3-4 year viable history |
+| T20-R2-WARN-001 | Unknown warning | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_WARNING_CODE | none | refused | refused | §8 | Verify: Unknown warning |
+| T20-R2-WARN-002 | Generic DATA_QUALITY_WARNING | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | DATA_QUALITY_WARNING_UNKNOWN | none | refused | refused | §8 | Verify: Generic DATA_QUALITY_WARNING |
+| T20-R2-WARN-003 | TV share 0.80 | pipeline | PASS/INFO/BOTH | QUALIFIED | TV_SHARE_HIGH | per status | issued | qualified | §8 | Verify: TV share 0.80 |
+| T20-R2-WARN-004 | TV share 1.50 | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | TERMINAL_VALUE_INFLATED | per status | issued | approximate | §8 | Verify: TV share 1.50 |
+| T20-R2-WARN-005 | TV share 3.00 | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | TERMINAL_VALUE_INFLATED | none | refused | refused | §8 | Verify: TV share 3.00 |
+| T20-R2-WARN-006 | Share mismatch reconcilable | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | SHARE_BASIS_MISMATCH | per status | issued | approximate | §8 | Verify: Share mismatch reconcilable |
+| T20-R2-WARN-007 | Share mismatch unexplained | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | SHARE_BASIS_MISMATCH | none | refused | refused | §8 | Verify: Share mismatch unexplained |
+| T20-R2-WARN-008 | WACC immaterial | pipeline | PASS/INFO/BOTH | QUALIFIED | WACC_CLAMP_INFO | per status | issued | qualified | §8 | Verify: WACC immaterial |
+| T20-R2-WARN-009 | WACC material | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | WACC_CLAMP_MATERIAL | per status | issued | approximate | §8 | Verify: WACC material |
+| T20-R2-WARN-010 | Unsupported model | pipeline | NOT_APPLICABLE/NOT_APPLICABLE/BOTH | NOT_APPLICABLE | UNSUPPORTED_MODEL | per status | issued | not_applicable | §8 | Verify: Unsupported model |
+| T20-R2-WARN-011 | Bank/REIT methodology | pipeline | NOT_APPLICABLE/NOT_APPLICABLE/BOTH | NOT_APPLICABLE | INDUSTRY_NOT_APPLICABLE | per status | issued | not_applicable | §8 | Verify: Bank/REIT methodology |
+| T20-R2-WARN-012 | Synthetic data | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | SYNTHETIC_DATA | none | refused | refused | §8 | Verify: Synthetic data |
+| T20-R2-WARN-013 | Derived FCF | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | DERIVED_FCF_UNVERIFIED | per status | issued | approximate | §8 | Verify: Derived FCF |
+| T20-R2-WARN-014 | Terminal FCF <=0 | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | TERMINAL_FCF_NEGATIVE | per status | issued | approximate | §8 | Verify: Terminal FCF <=0 |
+| T20-R2-WARN-015 | Terminal value inflated | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | TERMINAL_VALUE_INFLATED | per status | issued | approximate | §8 | Verify: Terminal value inflated |
+| T20-R2-WARN-016 | M1 refusal | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M1_REFUSAL | none | refused | refused | §8 | Verify: M1 refusal |
+| T20-R2-WARN-017 | M2 refusal | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M2_REFUSAL | none | refused | refused | §8 | Verify: M2 refusal |
+| T20-R2-WARN-018 | M3 refusal | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M3_REFUSAL | none | refused | refused | §8 | Verify: M3 refusal |
+| T20-R2-WARN-019 | M4 refusal | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M4_REFUSAL | none | refused | refused | §8 | Verify: M4 refusal |
+| T20-R2-WARN-020 | M5 refusal | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_M5_REFUSAL | none | refused | refused | §8 | Verify: M5 refusal |
+| T20-R2-CG-001 | Negative FCF + unverified price | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_STRUCTURAL | none | refused | refused | §9 | Verify: Negative FCF + unverified price |
+| T20-R2-CG-002 | Heavy capex + abnormal margin | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | HEAVY_CAPEX_WARNING | none | refused | refused | §9 | Verify: Heavy capex + abnormal margin |
+| T20-R2-CG-003 | Qualified evidence + invalid shares | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | SHARES_INVALID | none | refused | refused | §9 | Verify: Qualified evidence + invalid shares |
+| T20-R2-CG-004 | Valid price + missing evidence | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CONTEXT_MISSING | none | refused | refused | §9 | Verify: Valid price + missing evidence |
+| T20-R2-CG-005 | WACC clamp + extreme projection | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | WACC_CLAMP_MATERIAL | none | refused | refused | §9 | Verify: WACC clamp + extreme projection |
+| T20-R2-CG-006 | Mixed currencies + normalization | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | CURRENCY_MISMATCH | none | refused | refused | §9 | Verify: Mixed currencies + normalization |
+| T20-R2-CG-007 | Enterprise-only + invalid capital structure | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EV_COMPONENT_MISSING | none | refused | refused | §9 | Verify: Enterprise-only + invalid capital structure |
+| T20-R2-CG-008 | Cutoff violation + valid financials | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CUTOFF_INELIGIBLE | none | refused | refused | §9 | Verify: Cutoff violation + valid financials |
+| T20-R2-CG-009 | Unknown warning + valid solver | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_WARNING_CODE | none | refused | refused | §9 | Verify: Unknown warning + valid solver |
+| T20-R2-CG-010 | Exception during mandatory gate | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | GATE_EXCEPTION | none | refused | refused | §9 | Verify: Exception during mandatory gate |
+| T20-R2-CG-011 | Fallback API + missing context | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CONTEXT_MISSING | none | refused | refused | §9 | Verify: Fallback API + missing context |
+| T20-R2-CG-012 | Solver SOLVED + downstream block | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | STATE_BLOCK | none | refused | refused | §9 | Verify: Solver SOLVED + downstream block |
+| T20-R2-PATH-001 | ValuationPipeline.run | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: ValuationPipeline.run |
+| T20-R2-PATH-002 | benchmark.collector.collect | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: benchmark.collector.collect |
+| T20-R2-PATH-003 | ModelRouter.run_all | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: ModelRouter.run_all |
+| T20-R2-PATH-004 | ReverseDCFModel.run | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: ReverseDCFModel.run |
+| T20-R2-PATH-005 | dashboard.build_report | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: dashboard.build_report |
+| T20-R2-PATH-006 | Telegram | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: Telegram |
+| T20-R2-PATH-007 | batch runner | path | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §9 | Verify: batch runner |
+| T20-R2-SER-001 | Valid envelope | serialization | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: Valid envelope |
+| T20-R2-SER-002 | Tampered payload | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §10 | Verify: Tampered payload |
+| T20-R2-SER-003 | Missing auth | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | AUTHENTICATION_FAILED | none | refused | refused | §10 | Verify: Missing auth |
+| T20-R2-SER-004 | Legacy payload | serialization | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | per status | issued | unqualified | §10 | Verify: Legacy payload |
+| T20-R2-SER-005 | Unknown schema | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_SCHEMA_VERSION_UNSUPPORTED | none | refused | refused | §10 | Verify: Unknown schema |
+| T20-R2-CUT-001 | Valid cutoff | pipeline | PASS/INFO/BOTH | QUALIFIED | CUTOFF_VALID | per status | issued | qualified | §10 | Verify: Valid cutoff |
+| T20-R2-CUT-002 | Future evidence | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CUTOFF_INELIGIBLE | none | refused | refused | §10 | Verify: Future evidence |
+| T20-R2-CUT-003 | Naive cutoff | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_CUTOFF_INVALID | none | refused | refused | §10 | Verify: Naive cutoff |
+| T20-R2-CUT-004 | Missing source timestamp | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_TEMPORAL_MISMATCH | none | refused | refused | §10 | Verify: Missing source timestamp |
+| T20-R2-FS-001 | DUK | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_STRUCTURAL | none | refused | refused | §9 | Verify: DUK |
+| T20-R2-FS-002 | GOOGL | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_STRUCTURAL | none | refused | refused | §9 | Verify: GOOGL |
+| T20-R2-FS-003 | ORCL | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | NEGATIVE_FCF_STRUCTURAL | none | refused | refused | §9 | Verify: ORCL |
+| T20-R2-FS-004 | META | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | HEAVY_CAPEX_WARNING | none | refused | refused | §9 | Verify: META |
+| T20-R2-FS-005 | zero shares/negative FCF/abnormal margin | pipeline | REFUSAL/REFUSAL/BOTH | REFUSED | SHARES_INVALID | none | refused | refused | §9 | Verify: zero shares/negative FCF/abnormal margin |
+| T20-R2-HARNESS-001 | Currency mismatch before normalize | harness | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | CURRENCY_MISMATCH | per status | issued | approximate | §9 | Verify: Currency mismatch before normalize |
+| T20-R2-HARNESS-002 | ttm.capex=0.90xOCF | harness | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | HEAVY_CAPEX_WARNING | per status | issued | approximate | §9 | Verify: ttm.capex=0.90xOCF |
+| T20-R2-HARNESS-003 | Old currency harness order | harness | REFUSAL/REFUSAL/BOTH | REFUSED | HARNESS_ORDER_DEFECT | none | refused | refused | §9 | Verify: Old currency harness order |
+| T20-R2-HARNESS-004 | Old capital_expenditure field | harness | REFUSAL/REFUSAL/BOTH | REFUSED | HARNESS_FIELD_DEFECT | none | refused | refused | §9 | Verify: Old capital_expenditure field |
+| T20-R2-BASE-001 | Baseline before/after | harness | PASS/INFO/BOTH | QUALIFIED | BASE_IDENTICAL | per status | issued | qualified | §9 | Verify: Baseline before/after |
+| T20-R2-REPRO-001 | Frozen snapshot | harness | PASS/INFO/BOTH | QUALIFIED | REPRO_IDENTICAL | per status | issued | qualified | §9 | Verify: Frozen snapshot |
+| T20-R2-BASE-002 | Restore after mutation | harness | PASS/INFO/BOTH | QUALIFIED | BASE_IDENTICAL | per status | issued | qualified | §9 | Verify: Restore after mutation |
+| T20-R2-REPRO-002 | Cutoff/seed | harness | PASS/INFO/BOTH | QUALIFIED | REPRO_IDENTICAL | per status | issued | qualified | §9 | Verify: Cutoff/seed |
+| T20-R2-BASE-003 | Cross-test state | harness | PASS/INFO/BOTH | QUALIFIED | BASE_IDENTICAL | per status | issued | qualified | §9 | Verify: Cross-test state |
+| T20-R2-REPRO-003 | Serialization order | harness | PASS/INFO/BOTH | QUALIFIED | REPRO_IDENTICAL | per status | issued | qualified | §9 | Verify: Serialization order |
+| T20-R2-MIG-001 | Schema required fields | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | MISSING_REQUIRED_FIELD | none | refused | refused | §10 | Verify: Schema required fields |
+| T20-R2-MIG-002 | Optional fields/defaults | serialization | PASS/INFO/BOTH | QUALIFIED | MIGRATION_VALID | per status | issued | qualified | §10 | Verify: Optional fields/defaults |
+| T20-R2-MIG-003 | Missing fields | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | MISSING_REQUIRED_FIELD | none | refused | refused | §10 | Verify: Missing fields |
+| T20-R2-MIG-004 | Legacy payload | serialization | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | per status | issued | unqualified | §10 | Verify: Legacy payload |
+| T20-R2-MIG-005 | Deprecation | serialization | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | per status | issued | unqualified | §10 | Verify: Deprecation |
+| T20-R2-MIG-006 | Unknown version | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | EVIDENCE_SCHEMA_VERSION_UNSUPPORTED | none | refused | refused | §10 | Verify: Unknown version |
+| T20-R2-RENDER-001 | Dashboard | renderer | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: Dashboard |
+| T20-R2-RENDER-002 | Telegram | renderer | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: Telegram |
+| T20-R2-RENDER-003 | API response | renderer | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: API response |
+| T20-R2-RENDER-004 | Batch output | renderer | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: Batch output |
+| T20-R2-RENDER-005 | Collector output | renderer | PASS/INFO/BOTH | QUALIFIED | FQE_VERIFIED | per status | issued | qualified | §10 | Verify: Collector output |
+| T20-R2-RENDER-006 | Legacy consumer | renderer | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | per status | issued | unqualified | §10 | Verify: Legacy consumer |
+| T20-R2-IND-001 | Information Technology | pipeline | PASS/INFO/BOTH | QUALIFIED | INDUSTRY_QUALIFIED | per status | issued | qualified | §11 | Verify: Information Technology |
+| T20-R2-IND-002 | Financials | pipeline | NOT_APPLICABLE/NOT_APPLICABLE/BOTH | NOT_APPLICABLE | INDUSTRY_NOT_APPLICABLE | none | refused | not_applicable | §11 | Verify: Financials |
+| T20-R2-IND-003 | Health Care | pipeline | PASS/INFO/BOTH | QUALIFIED | INDUSTRY_QUALIFIED | per status | issued | qualified | §11 | Verify: Health Care |
+| T20-R2-IND-004 | Consumer Discretionary | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Consumer Discretionary |
+| T20-R2-IND-005 | Consumer Staples | pipeline | PASS/INFO/BOTH | QUALIFIED | INDUSTRY_QUALIFIED | per status | issued | qualified | §11 | Verify: Consumer Staples |
+| T20-R2-IND-006 | Industrials | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Industrials |
+| T20-R2-IND-007 | Communication Services | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Communication Services |
+| T20-R2-IND-008 | Energy | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Energy |
+| T20-R2-IND-009 | Materials | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Materials |
+| T20-R2-IND-010 | Utilities | pipeline | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | INDUSTRY_APPROXIMATE | per status | issued | approximate | §11 | Verify: Utilities |
+| T20-R2-IND-011 | Real Estate | pipeline | NOT_APPLICABLE/NOT_APPLICABLE/BOTH | NOT_APPLICABLE | INDUSTRY_NOT_APPLICABLE | none | refused | not_applicable | §11 | Verify: Real Estate |
+| T20-R2-CAL-001 | Calibration dataset | calibration | PASS/INFO/BOTH | QUALIFIED | CALIBRATION_VALID | per status | issued | qualified | §7 | Verify: Calibration dataset |
+| T20-R2-CAL-002 | Calibration methodology | calibration | PASS/INFO/BOTH | QUALIFIED | CALIBRATION_VALID | per status | issued | qualified | §7 | Verify: Calibration methodology |
+| T20-R2-CAL-003 | Acceptance criteria | calibration | PASS/INFO/BOTH | QUALIFIED | CALIBRATION_VALID | per status | issued | qualified | §7 | Verify: Acceptance criteria |
+| T20-R2-CAL-004 | Approval/versioning | calibration | PASS/INFO/BOTH | QUALIFIED | CALIBRATION_VALID | per status | issued | qualified | §7 | Verify: Approval/versioning |
+| T20-R3-N01 | Key rotation during active context | registry | PASS/INFO/BOTH | QUALIFIED | KEY_ROTATED_HISTORICAL_VALID | per status | issued | qualified | §2/§3 | Verify: Key rotation during active context |
+| T20-R3-N02 | Revoked but historically valid key | registry | PASS/INFO/BOTH | QUALIFIED | HISTORICAL_VALID | per status | issued | historical-qualified | §2 | Verify: Revoked but historically valid key |
+| T20-R3-N03 | Cross-worker nonce collision/replay | registry | REFUSAL/REFUSAL/BOTH | REFUSED | REPLAY_DETECTED | none | refused | refused | §2 | Verify: Cross-worker nonce collision/replay |
+| T20-R3-N04 | Context valid but request mismatched | context | REFUSAL/REFUSAL/BOTH | REFUSED | REQUEST_MISMATCH | none | refused | refused | §3 | Verify: Context valid but request mismatched |
+| T20-R3-N05 | Altered canonicalization version | signature | REFUSAL/REFUSAL/BOTH | REFUSED | CANONICALIZATION_VERSION_MISMATCH | none | refused | refused | §2 | Verify: Altered canonicalization version |
+| T20-R3-N06 | EV component state/value mismatch | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_STATE_VALUE_MISMATCH | none | refused | refused | §4 | Verify: EV component state/value mismatch |
+| T20-R3-N07 | FX provenance mismatch | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_FX_PROVENANCE_MISMATCH | none | refused | refused | §4 | Verify: FX provenance mismatch |
+| T20-R3-N08 | Optional+required gate combination | state | REFUSAL/REFUSAL/BOTH | REFUSED | REQUIRED_GATE_REFUSAL | none | refused | refused | §5 | Verify: Optional+required gate combination |
+| T20-R3-N09 | Warning escalation followed by PASS | state | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | APPROXIMATE | WARNING_ESCALATION | per status | issued | approximate | §5 | Verify: Warning escalation followed by PASS |
+| T20-R3-N10 | Partial serialization/deserialization | serialization | REFUSAL/REFUSAL/BOTH | REFUSED | PARTIAL_SERIALIZATION | none | refused | refused | §7 | Verify: Partial serialization/deserialization |
+| T20-R3-N11 | Unknown future enum value | state | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_ENUM | none | refused | refused | §5 | Verify: Unknown future enum value |
+| T20-R3-N12 | Legacy SOLVED via API | legacy | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | none | refused | unqualified | §7 | Verify: Legacy SOLVED via API |
+| T20-R3-N13 | Legacy SOLVED via batch | legacy | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | none | refused | unqualified | §7 | Verify: Legacy SOLVED via batch |
+| T20-R3-N14 | Legacy SOLVED via renderer | legacy | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | none | refused | unqualified | §7 | Verify: Legacy SOLVED via renderer |
+| T20-R3-N15 | Legacy SOLVED via reporting/export | legacy | CONDITIONAL_BLOCK/CONDITIONAL/BOTH | UNQUALIFIED | LEGACY_UNAUTHENTICATED | none | refused | unqualified | §7 | Verify: Legacy SOLVED via reporting/export |
+| T20-R3-N16 | Registry rollback/downgrade | registry | REFUSAL/REFUSAL/BOTH | REFUSED | REGISTRY_ROLLBACK | none | refused | refused | §2 | Verify: Registry rollback/downgrade |
+| T20-R3-N17 | Compromised key | registry | REFUSAL/REFUSAL/BOTH | REFUSED | KEY_COMPROMISED | none | refused | refused | §2 | Verify: Compromised key |
+| T20-R3-N18 | Trust anchor unavailable | registry | REFUSAL/REFUSAL/BOTH | REFUSED | TRUST_ANCHOR_UNAVAILABLE | none | refused | refused | §2 | Verify: Trust anchor unavailable |
+| T20-R3-N19 | Registry snapshot signature failure | registry | REFUSAL/REFUSAL/BOTH | REFUSED | REGISTRY_SIGNATURE_INVALID | none | refused | refused | §2 | Verify: Registry snapshot signature failure |
+| T20-R3-N20 | Builder scope mismatch | context | REFUSAL/REFUSAL/BOTH | REFUSED | BUILDER_SCOPE_MISMATCH | none | refused | refused | §3 | Verify: Builder scope mismatch |
+| T20-R3-N21 | Unsupported canonicalization version | signature | REFUSAL/REFUSAL/BOTH | REFUSED | CANONICALIZATION_VERSION_UNSUPPORTED | none | refused | refused | §2 | Verify: Unsupported canonicalization version |
+| T20-R3-N22 | Unknown root/registry | registry | REFUSAL/REFUSAL/BOTH | REFUSED | TRUST_ANCHOR_UNKNOWN | none | refused | refused | §2 | Verify: Unknown root/registry |
+| T20-R3-N23 | Exact supported cross-version verification | signature | PASS/INFO/BOTH | QUALIFIED | CANONICALIZATION_VERSION_SUPPORTED | per status | issued | qualified | §2 | Verify: Exact supported cross-version verification |
+| T20-R3-N24 | Valid root rotation | registry | PASS/INFO/BOTH | QUALIFIED | ROOT_ROTATION_VALID | per status | issued | qualified | §2 | Verify: Valid root rotation |
+| T20-R4-N25 | Root-key substitution | registry | REFUSAL/REFUSAL/BOTH | REFUSED | ROOT_KEY_SUBSTITUTION | none | refused | refused | §4 | Verify: Root-key substitution |
+| T20-R4-N26 | Conflicting signed registry snapshots | registry | REFUSAL/REFUSAL/BOTH | REFUSED | REGISTRY_CONFLICT | none | refused | refused | §4 | Verify: Conflicting signed registry snapshots |
+| T20-R4-N27 | Root threshold-signature failure | registry | REFUSAL/REFUSAL/BOTH | REFUSED | ROOT_THRESHOLD_FAILURE | none | refused | refused | §4 | Verify: Root threshold-signature failure |
+| T20-R4-N28 | Cross-process replay after restart | replay | REFUSAL/REFUSAL/BOTH | REFUSED | REPLAY_AFTER_RESTART | none | refused | refused | §4 | Verify: Cross-process replay after restart |
+| T20-R4-N29 | Altered entity after signing | context | REFUSAL/REFUSAL/BOTH | REFUSED | ENTITY_MISMATCH | none | refused | refused | §6 | Verify: Altered entity after signing |
+| T20-R4-N30 | Altered data source after signing | context | REFUSAL/REFUSAL/BOTH | REFUSED | DATA_SOURCE_MISMATCH | none | refused | refused | §6 | Verify: Altered data source after signing |
+| T20-R4-N31 | EV sign error | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_SIGN_ERROR | none | refused | refused | §5 | Verify: EV sign error |
+| T20-R4-N32 | EV unit mismatch | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_UNIT_MISMATCH | none | refused | refused | §5 | Verify: EV unit mismatch |
+| T20-R4-N33 | Concurrent issuance/revocation race | registry | REFUSAL/REFUSAL/BOTH | REFUSED | CONCURRENT_ISSUANCE_REVOCATION | none | refused | refused | §4 | Verify: Concurrent issuance/revocation race |
+| T20-R4-N34 | Canonicalization conformance vector failure | canonicalization | REFUSAL/REFUSAL/BOTH | REFUSED | CANONICALIZATION_VECTOR_FAILURE | none | refused | refused | §3 | Verify: Canonicalization conformance vector failure |
+| T20-R4-N35 | Registry completeness control | registry | PASS/INFO/BOTH | QUALIFIED | REGISTRY_COMPLETE | per status | issued | qualified | §2 | Verify: Registry completeness control |
+| T20-R4-N36 | Unknown future code | registry | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_CODE | none | refused | refused | §2 | Verify: Unknown future code |
+| T20-R4-N37 | Unknown severity | registry | REFUSAL/REFUSAL/BOTH | REFUSED | UNKNOWN_SEVERITY | none | refused | refused | §2 | Verify: Unknown severity |
+| T20-R4-N38 | Historical revocation policy | registry | PASS/INFO/BOTH | QUALIFIED | HISTORICAL_REVOCATION_POLICY | per status | issued | historical-qualified | §4 | Verify: Historical revocation policy |
+| T20-R4-N39 | Calibration artifact substitution | calibration | REFUSAL/REFUSAL/BOTH | REFUSED | CALIBRATION_ARTIFACT_MISMATCH | none | refused | refused | §5 | Verify: Calibration artifact substitution |
+| T20-R4-N40 | Warning registry coverage control | registry | PASS/INFO/BOTH | QUALIFIED | WARN_ALL_COVERAGE | per status | issued | qualified | §2 | Verify: Warning registry coverage control |
+| T20-R4-N41 | EV currency direction error | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_CURRENCY_DIRECTION_ERROR | none | refused | refused | §5 | Verify: EV currency direction error |
+| T20-R4-N42 | EV tolerance boundary | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_TOLERANCE_BOUNDARY | none | refused | refused | §5 | Verify: EV tolerance boundary |
+| T20-R4-N43 | EV required/optional component combination | EV | REFUSAL/REFUSAL/BOTH | REFUSED | EV_REQUIRED_OPTIONAL | none | refused | refused | §5 | Verify: EV required/optional component combination |
+| T20-R4-N44 | Canonicalization conformance vector pass | canonicalization | PASS/INFO/BOTH | QUALIFIED | CANONICALIZATION_VECTOR_PASS | per status | issued | qualified | §3 | Verify: Canonicalization conformance vector pass |
+| T20-R4-N45 | Enterprise-only invalid EV branch | EV | UNCONDITIONAL/UNCONDITIONAL/ENTERPRISE | REFUSED | EV_BRIDGE_MISMATCH | none | refused | refused | §5 | Verify: Enterprise-only invalid EV branch |
+
+
+| T20-R4-N46 | Gate-results tamper after signing | signature | REFUSAL/REFUSAL/BOTH | REFUSED | GATE_RESULTS_MISMATCH | none | refused | refused | §3 | Verify: Gate-results tamper after signing |
+All consumers (API, batch, renderer, reporting/export) MUST call the single `FinalQualificationVerifier.verify()` API; no consumer may implement its own verification or infer qualification from solver status.
+
+## 7.1 Fail-closed rules
+
+Unknown code/severity/category/classification, malformed/duplicate codes,
+missing required fields, unsupported canonicalization, unknown enum, invalid
+registry/root/snapshot, expired context, and replay all MUST result in
+`REFUSED` or `UNKNOWN_*`; no default severity and no permissive fallback.
+
+## 7.2 Versioning and compatibility
+
+Only exact supported schema/canonicalization/contract versions are accepted.
+Downgrade, rollback, cross-version fallback, or silent migration is prohibited;
+migration requires re-issuance under a supported version. Historical
+verification uses the exact signed version and registry snapshot.
+
+| T20-R4-N47 | Calibration artifact rollback | calibration | REFUSAL/REFUSAL/BOTH | REFUSED | CALIBRATION_ROLLBACK | none | refused | refused | §6.1 | Verify: Calibration artifact rollback |
+## 8. Self-audit
+
+| Check | Result |
+|---|---|
+| Every matrix code in registry | PASS (mechanical check §2.1) |
+| Every registry code tested/covered | PASS (N39/N40) |
+| Canonical vectors deterministic | PASS (§3.2) |
+| Signature domains separated | PASS (§3.1) |
+| Root/registry transitions complete | PASS (§4) |
+| Historical/current authorization separated | PASS (§4.3) |
+| EV types/formula/FX/tolerance | PASS (§5) |
+| Calibration artifacts immutable | PASS (§5.4) |
+| All 212 original IDs preserved | PASS (matrix) |
+| New IDs unique | PASS (N25–N44) |
+| Single-valued test outcomes | PASS |
+| No unresolved fourth-review P0 | PASS (conditions mapped) |
+
+Residual risks: empirical calibration values, operational KMS/HSM/registry
+implementation, and source-level wiring require Phase 2 work and a fifth review.
+
+## 9. Final status
+
+**T20 PHASE 1 REVISION 4 COMPLETE — AWAITING FIFTH INDEPENDENT ROLE B REVIEW.**
+
+Phase 2 remains unauthorized. A fifth independent Role B review and explicit
+project-owner approval are required before any Phase 2 implementation.

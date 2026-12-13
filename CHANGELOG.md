@@ -1,3 +1,75 @@
+## T23 — Production qualification remediation (authoritative final status)
+
+### Defects
+- `Solved` was a solver status, not an investment-grade decision. The report
+  re-derived a few checks and still trusted `rd_status`; price-basis and M1–M5
+  evidence were not mandatory.
+- Cached/serialized facts could remain `SOLVED` after the evidence authorizing
+  the solve was gone.
+- Missing or malformed evidence could not reliably prevent a SOLVED row.
+
+### Fixes
+- New `analysis/final_qualification.py`: `FinalStatus`, `FinalQualification`,
+  `FINAL_QUALIFICATION_SCHEMA`, `evaluate_final_qualification()`.
+- Mandatory gates: eligibility, numerical, economic, financial, evidence,
+  price_basis. Missing/malformed inputs fail closed.
+- `models/base.run()` attaches the final decision to every model result;
+  `models/router.run_all()` threads cutoff/qualification context.
+- `benchmark/collector._finalize_facts()` attaches it to every fact, including
+  fetch failures and routed-out tickers.
+- `benchmark/report._final_status()` delegates to the engine; `TickerReport`
+  carries `qualification`.
+- `reporting/dashboard` renders the final qualification for ReverseDCF rows.
+- Legacy records are requalified or explicitly `LEGACY_UNQUALIFIED`; an old
+  `rd_status = "Solved"` string is not evidence.
+
+### Results
+- Full suite: **4326 passed / 23 skipped / 0 failed / 0 errors**.
+- T19 replay: **0 SOLVED rows**; GE/NKE blocked; every row carries qualification.
+- Current frozen 50-ticker replay: **15 LEGACY_UNQUALIFIED / 5
+  SOLVED_OUTSIDE_ECONOMIC_BAND / 12 DATA_ERROR / 9 NO_SOLUTION_MATHEMATICAL /
+  9 MODEL_NOT_APPLICABLE = 50**. The 15 mathematically solved names are not
+  promoted to SOLVED because this snapshot has no production M1–M5 evidence
+  context.
+- Design: `docs/design/T23_FINAL_QUALIFICATION.md`.
+- Audit: `docs/audit/T23_QUALIFICATION_REMEDIATION.md`.
+
+## Session #58 — Revenue mapping + economic SOLVED gate (RDCF quality remediation)
+
+### Defects
+- Yahoo `TotalRevenue` was empty for a subset of tickers, leaving TTM revenue
+  `None` and making every revenue-driven projection meaningless.
+- Reverse DCF could return `Solved` after inverting a projection FCF that was
+  materially different from the reported FCF (MSFT 144%, GOOGL 984%, META
+  3285%), or with a negative/zero base FCF (GOOGL, ORCL, DUK).
+
+### Fixes
+- `data/providers.py`: added `OperatingRevenue` as a per-period fallback to
+  `TotalRevenue` for annual and quarterly statements (no double counting; the
+  preferred field wins per period). Cache schema bumped to **v6**; a cache with
+  no TTM revenue is a miss, not a valid empty statement.
+- `models/reverse_dcf.py`: added `_economic_solved_gate()` after model
+  eligibility. A converged root is demoted unless it has a positive finite base
+  FCF, a verified FCF-caliber reconciliation within `solved_fcf_reconciliation_tol`
+  (0.50), and non-extreme implied growth.
+- `config.py`: `SolverStatus.DATA_INCONSISTENT`; `benchmark/report.py` maps it to
+  `DATA_ERROR`; dashboard label added.
+- Golden status baselines updated with per-ticker justification; live/frozen raw
+  facts separated (`raw_facts.json` live, `raw_facts_20261123.json` frozen).
+
+### Results
+- Full suite: **4304 passed / 23 skipped / 1 known historical fixture error**
+  (`scripts/test_phase1_refactoring.py::test_share_count`).
+- Fresh 50-ticker campaign (snapshot 20261212, schema v6):
+  **15 SOLVED / 5 SOLVED_OUTSIDE_ECONOMIC_BAND / 12 DATA_ERROR /
+  9 NO_SOLUTION_MATHEMATICAL / 9 MODEL_NOT_APPLICABLE = 50**.
+- All 15 SOLVED names have positive base FCF, FCF gap <= 0.50, finite implied
+  CAGR, and residual <= 1e-4. The three named false-SOLVED cases
+  (MSFT/GOOGL/META) are now `DATA_ERROR`.
+
+---
+
+
 ## Session #56 P0 — FinTech / Bank 路由分离
 
 ### 缺陷

@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from analysis.evidence_context_builder import context_provenance_digest
 from analysis.valuation_qualification import (
     QualificationStatus,
     ValuationEvidenceContext,
@@ -171,19 +172,47 @@ def _good_fcf_sources():
     return {"operating_cash_flow": ocf, "capex": capex}, maps
 
 
-def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF):
+def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF, data=None):
     rev_obs, rev_map = revenue or _good_revenue()
     sh_obs, sh_map = shares or _good_shares()
     if fcf is None:
         fcf = _good_fcf_sources()
     fcf_obs, fcf_maps = fcf
-    return ValuationEvidenceContext(
+    ctx = ValuationEvidenceContext(
         cutoff=cutoff,
         facts={"revenue": rev_obs, "shares_outstanding": sh_obs},
         mappings={"revenue": rev_map, "shares_outstanding": sh_map},
         derived={"free_cash_flow": fcf_obs},
         derived_mappings={"free_cash_flow": fcf_maps},
+        ticker="AAPL",
+        security_identifier="AAPL",
+        share_basis="ttm",
+        share_concept="EntityCommonStockSharesOutstanding",
+        currency="USD",
+        source_records={
+            ACC: {
+                "cik": "0000320193",
+                "period_end": PERIOD_END,
+                "filed": FILED,
+                "source_sha256": SHA,
+                "unit": "USD",
+            }
+        },
     )
+    object.__setattr__(ctx, "provenance_digest", context_provenance_digest(ctx))
+    # T35: the context is bound to the exact data snapshot the model consumes.
+    # The fixture's positive data is the default synthetic snapshot; tests that
+    # deliberately use a different statement set must build a matching context.
+    from analysis.valuation_input_identity import valuation_data_fingerprint
+
+    object.__setattr__(
+        ctx,
+        "valuation_input_digest",
+        valuation_data_fingerprint(data or _model_data(), valuation_cutoff=cutoff),
+    )
+    from tests.support.t33_provenance import issue_context_attestation
+    object.__setattr__(ctx, "provenance_attestation", issue_context_attestation(ctx))
+    return ctx
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +229,14 @@ def _model_data(revenue=383_285_000_000.0, shares=15_200_000_000.0):
     # Align TTM to the qualified evidence values so a valid context binds.
     data.ttm.revenue = revenue
     data.ttm.shares_outstanding = shares
+    data.ttm.period_end = PERIOD_END.isoformat()
+    data.ttm.currency = "USD"
+    data.market.currency = "USD"
+    data.market.as_of = CUTOFF
+    # T27: target issuer identity must be explicit; it is never inferred from
+    # the evidence context.
+    data.cik = "0000320193"
+    data.market.security_identifier = "AAPL"
     return data
 
 

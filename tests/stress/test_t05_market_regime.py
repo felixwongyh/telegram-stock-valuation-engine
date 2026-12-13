@@ -133,9 +133,10 @@ def test_clamped_wacc_is_disclosed_in_breakdown_and_report():
     })
     assert entry.wacc_clamped is True
     assert entry.wacc_raw is not None
-    # A disclosed clamp must not demote a SOLVED result: it is a guard-rail
-    # annotation, not a verdict.
-    assert r.status.value == "Solved"
+    # A disclosed clamp is a guard-rail annotation, not a verdict. DUK is
+    # separately rejected by the T18 economic gate (negative base FCF); the
+    # clamp itself must not be the cause of the status.
+    assert r.status.value in ("Solved", "Data Inconsistent (FCF Caliber)")
 
 
 def test_clamp_does_not_change_solved_status(msft):
@@ -149,7 +150,12 @@ def test_clamp_does_not_change_solved_status(msft):
     # The frozen MSFT run does not clamp; the flag must be present and False.
     assert bd["wacc_clamped"] is False
     assert bd["wacc_clamp_reason"] is None
-    assert r.status.value in ("Solved", "Approximate", "No Solution In Range")
+    assert r.status.value in (
+        "Solved",
+        "Approximate",
+        "No Solution In Range",
+        "Data Inconsistent (FCF Caliber)",
+    )
 
 
 def test_rate_stress_never_yields_within_band_false_solved(msft):

@@ -98,7 +98,29 @@ def test_model_agreement_table_never_prints_nan_share_count() -> None:
 def _report_status(**over):
     from benchmark.report import _final_status
 
-    facts = {"ticker": "TEST", "rd_status": "Solved"}
+    facts = {
+        "ticker": "TEST",
+        "rd_status": "Solved",
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {
+            "passed": True,
+            "checks": {
+                "finite_price_and_shares": True,
+                "finite_target_wacc_tg": True,
+                "projection_inputs_ok": True,
+                "model_applicable": True,
+                "no_blocking_data_quality": True,
+                "solver_converged": True,
+                "residual_within_tolerance": True,
+                "outputs_finite": True,
+                "band_and_root_recorded": True,
+                "root_independently_recomputed": True,
+            },
+        },
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+        "price_qualification": "qualified",
+    }
     facts.update(over)
     return _final_status(facts, None)
 
@@ -134,5 +156,6 @@ def test_benchmark_report_still_reports_a_clean_solve() -> None:
         rd_growth_band_verdict="SOLVED_WITHIN_BASE_BAND",
         rd_implied_revenue_cagr=0.08,
     )
-    assert status == "SOLVED"
+    # Serialized facts cannot authorize SOLVED without a trusted proof.
+    assert status == "UNQUALIFIED"
     assert reason

@@ -63,9 +63,12 @@ def test_solved_count_is_locked_by_the_status_matrix():
     the guard exists so a future reader does not think it is unowned."""
     from tests.test_status_matrix import EXPECTED
 
-    assert EXPECTED["Solved"] == 31, (
+    # T18 RDCF economic gate: ten previously solved names are refused because
+    # their projection FCF did not reconcile to reported FCF (or base FCF <= 0).
+    # The per-ticker justification lives in tests/stress/t03_status_golden.json.
+    assert EXPECTED["Solved"] == 21, (
         "the Solved baseline moved; if this is intentional, justify it per "
-        "ticker and update GOLDEN_READINESS_REPORT.md first"
+        "ticker and update the status golden first"
     )
 
 

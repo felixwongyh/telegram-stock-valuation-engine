@@ -61,9 +61,19 @@ def test_golden_fingerprints_are_unchanged_this_phase():
         if key:
             changed_keys.add(key)
 
-    assert changed_keys <= {"recon_checks"}, (
+    # T18 RDCF economic gate legitimately moves ReverseDCF from display-only
+    # to failed for MSFT/NOW/ORCL; those four model-agreement fields are the
+    # reviewed consequence, recorded in tests/golden/report_fingerprints.json.
+    allowed = {
+        "recon_checks",
+        "agreement_level",
+        "n_applicable",
+        "n_display_only",
+        "n_failed",
+    }
+    assert changed_keys <= allowed, (
         "this phase changed golden fields it must not touch: "
-        f"{sorted(changed_keys - {'recon_checks'})}")
+        f"{sorted(changed_keys - allowed)}")
 
 
 # ------------------------------------------------ no unsupported origin claims

@@ -42,6 +42,7 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.PRICE_BASIS_UNVERIFIED.value: "不适用（价格基准无法核实）",
     SolverStatus.MODEL_INELIGIBLE.value: "不适用（模型资格未通过）",
     SolverStatus.CLASSIFICATION_UNVERIFIED.value: "不适用（业务身份证据不足）",
+    SolverStatus.DATA_INCONSISTENT.value: "数据不一致（FCF 口径未调和）",
 }
 
 #: Neutral label for a driver whose status could not be classified safely.
@@ -77,6 +78,10 @@ _BREAKDOWN_RENDER_KEYS = (
     "value_per_share_wacc_hi",
     "wacc_lo_industry",
     "wacc_hi_industry",
+    "final_qualification",
+    "final_status",
+    "qualification_input_identity",
+    "qualification_input_fingerprint",
 )
 
 
@@ -527,6 +532,9 @@ def _normalize_implied(implied: Any) -> Optional[Dict[str, Any]]:
         "reverse_dcf_status": _exact_str_or_none(field("reverse_dcf_status")),
         "terminal_fcf_negative": _exact_bool_or_none(field("terminal_fcf_negative")),
         "terminal_value_inflated": _exact_bool_or_none(field("terminal_value_inflated")),
+        "final_status": _exact_str_or_none(field("final_status")),
+        "qualified": _exact_bool_or_none(field("qualified")),
+        "diagnostic_only": _exact_bool_or_none(field("diagnostic_only")),
         "notes": notes_field("notes"),
         "implied_constraint_notes": notes_field("implied_constraint_notes"),
     }
@@ -1246,7 +1254,35 @@ class ValuationReportBuilder:
             if r.is_success() and r.value_per_share is not None:
                 pps = r.value_per_share
                 _display_only = not r.is_formal_evidence()
-                if name in _EXCLUDED_FROM_MEDIAN:
+                _bd = getattr(r, "breakdown", None)
+                _fq = _bd.get("final_qualification") if type(_bd) is dict else None
+                _reverse_unqualified = False
+                _current_q = None
+                if name == "ReverseDCF":
+                    try:
+                        from analysis.final_qualification import (
+                            validate_current_result_qualification,
+                        )
+
+                        _raw_result = r
+                        try:
+                            _raw_result = object.__getattribute__(r, "_r")
+                        except Exception:  # noqa: BLE001 - raw result or view
+                            pass
+                        _current_q = validate_current_result_qualification(_raw_result, data)
+                        _fq = _current_q.as_dict()
+                        _reverse_unqualified = (
+                            _current_q.final_status != "SOLVED"
+                        )
+                    except Exception:  # noqa: BLE001 - unverified means unqualified
+                        _reverse_unqualified = True
+                        _fq = None
+                if name == "ReverseDCF" and _reverse_unqualified:
+                    lines.append(
+                        f"• **{name}:** {_fmt_share(pps)}  "
+                        "（未资格化诊断值，非估值结论）"
+                    )
+                elif name in _EXCLUDED_FROM_MEDIAN:
                     # ReverseDCF solves for the growth that justifies the CURRENT
                     # price, so its "value" is the current price by construction —
                     # labeling it 估值合理/高估 is a tautology. Show it as a
@@ -1277,9 +1313,20 @@ class ValuationReportBuilder:
                     lines.append(f"• **{name}:** {_fmt_share(pps)}  （较当前价格 {diff:+.1%}）{label}{_marker}")
                 else:
                     lines.append(f"• **{name}:** {_fmt_share(pps)}")
-                # ``r.breakdown`` is already a normalised plain dict (or None);
-                # read it once so no sink reaches back into the caller object.
-                _bd = getattr(r, "breakdown", None)
+                if name == "ReverseDCF" and type(_bd) is dict:
+                    if isinstance(_fq, dict):
+                        _fs = str(_fq.get("final_status") or "UNQUALIFIED")
+                        _fr = str(_fq.get("reason") or "")
+                        _sealed = bool(
+                            _fs == "SOLVED"
+                            and _current_q is not None
+                            and _current_q.final_status == "SOLVED"
+                        )
+                        _suffix = "" if _sealed else "（未通过当前输入复核）"
+                        lines.append(
+                            f"    ‣ 最终资格: **{_fs}**{_suffix}"
+                            + (f" — {_fr}" if _fr else "")
+                        )
                 if name.startswith("DCF") and type(_bd) is dict:
                     v_low = _bd.get("value_per_share_low_g")
                     v_high = _bd.get("value_per_share_high_g")
@@ -1874,6 +1921,11 @@ class ValuationReportBuilder:
         if norm is None:
             return "N/A"
         _lead: List[str] = []
+        if norm.get("diagnostic_only") is True or norm.get("qualified") is False:
+            _lead.append(
+                "**⚠️ 未资格化诊断值：** 最终资格未通过 → 以下隐含增长/利润率/WACC "
+                "仅用于诊断，不得作为估值结论或交易依据。"
+            )
         if _pq is OutputQualification.BLOCKED:
             _lead.append(
                 "**⚠️ 价格基准异常（未来/过期报价）：** 隐含解以当前价为反解目标，"

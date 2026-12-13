@@ -2016,16 +2016,61 @@ class ValuationResult:
             if key == "_identity":
                 object.__setattr__(clone, key, value if share_identity
                                    else _copy.deepcopy(value, memo))
-            elif key == "_authorized":
-                object.__setattr__(clone, key, False)
+            elif key in {
+                "_authorized",
+                "_qualification_authority",
+                "_qualification_execution",
+                "_qualification_context",
+                "_qualified_snapshot",
+                "_qualification_evidence",
+                "_qualification_cutoff",
+                "_execution_lease_token",
+                "_execution_provenance",
+                "_final_qualification",
+            }:
+                # A clone never inherits the in-process execution record or the
+                # evidence capability behind it.
+                object.__setattr__(clone, key, False if key == "_authorized" else None)
             else:
                 object.__setattr__(clone, key, _copy.deepcopy(value, memo))
+        # A copied result never carries a displayable SOLVED claim. Even if the
+        # copy somehow retained a stale serialized status, the clone is not
+        # authorized and must not present itself as final.
+        cloned_breakdown = getattr(clone, "breakdown", None)
+        if isinstance(cloned_breakdown, dict):
+            if "final_status" in cloned_breakdown:
+                cloned_breakdown["final_status"] = "UNQUALIFIED"
+            cloned_breakdown.pop("final_qualification", None)
         return clone
 
     def __getstate__(self) -> Dict[str, Any]:
-        """Serialization carries the payload but never the authorization."""
+        """Serialization carries the payload but never the authorization.
+
+        A serialized status is a display snapshot, never authority. It is
+        demoted so a consumer that reads the field without revalidating cannot
+        inherit a stale SOLVED claim.
+        """
         state = dict(self.__dict__)
         state["_authorized"] = False
+        for key in (
+            "_final_qualification",
+            "_qualification_authority",
+            "_qualification_execution",
+            "_qualification_context",
+            "_qualified_snapshot",
+            "_qualification_evidence",
+            "_qualification_cutoff",
+            "_execution_lease_token",
+            "_execution_provenance",
+        ):
+            state[key] = None
+        breakdown = state.get("breakdown")
+        if isinstance(breakdown, dict):
+            snapshot = dict(breakdown)
+            if "final_status" in snapshot:
+                snapshot["final_status"] = "UNQUALIFIED"
+            snapshot.pop("final_qualification", None)
+            state["breakdown"] = snapshot
         return state
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
@@ -2477,6 +2522,8 @@ class ValuationModel(ABC):
         # popped so it is never passed into ``calculate`` (which has no such
         # parameter). ``None`` keeps the direct/test caller's live default.
         valuation_cutoff = kwargs.pop("valuation_cutoff", None)
+        qualified_snapshot = kwargs.pop("qualified_snapshot", None)
+        qualification_context = kwargs.pop("qualification_context", None)
         basis = share_basis_gate(data)
         # ``run`` mutates the result after ``calculate`` returns, so the guard's
         # per-call authorization is deferred and issued once, at the end.
@@ -2503,12 +2550,52 @@ class ValuationModel(ABC):
                         _trusted_identity_of(self),
                     )
                 )
-            result = self.calculate(data, profile, **kwargs)
+            # T25 P0-1: the reverse-DCF evidence gate must run inside
+            # ``calculate`` on the same context the final gate later uses.
+            # Dropping it here let ``calculate`` solve unbound while ``run``
+            # blessed the result with the context as evidence.
+            calc_kwargs = dict(kwargs)
+            if self.model_name == ModelName.REVERSE_DCF.value:
+                if qualification_context is not None:
+                    calc_kwargs["qualification_context"] = qualification_context
+                if qualified_snapshot is not None:
+                    calc_kwargs["qualified_snapshot"] = qualified_snapshot
+            result = self.calculate(data, profile, **calc_kwargs)
             result = self._validate(result)
             result = apply_share_basis_gate(data, result)
             result = apply_price_basis_gate(
                 data, result, valuation_cutoff=valuation_cutoff
             )
+            if self.model_name == ModelName.REVERSE_DCF.value:
+                from analysis.final_qualification import (
+                    _begin_result_execution,
+                    _end_result_execution,
+                    _finalize_result,
+                    _issue_execution_provenance,
+                )
+
+                _run_provenance = _issue_execution_provenance(result)
+                object.__setattr__(result, "_execution_provenance", _run_provenance)
+                _lease_token = _begin_result_execution(result, provenance=_run_provenance)
+                try:
+                    _finalize_result(
+                        result,
+                        data,
+                        valuation_cutoff=valuation_cutoff,
+                        qualification_context=qualification_context,
+                        qualified_snapshot=qualified_snapshot,
+                        _execution_token=_lease_token,
+                    )
+                except Exception as exc:  # noqa: BLE001 - final gate fails closed
+                    if isinstance(getattr(result, "breakdown", None), dict):
+                        result.breakdown["final_qualification"] = {
+                            "schema_version": "t29-final-qualification-v1",
+                            "final_status": "DATA_ERROR",
+                            "reason": f"final qualification failed: {type(exc).__name__}: {exc}",
+                        }
+                        result.breakdown["final_status"] = "DATA_ERROR"
+                finally:
+                    _end_result_execution(result, _lease_token)
             return _authorize_result(
                 _stamp_identity(result, _trusted_identity_of(self))
             )

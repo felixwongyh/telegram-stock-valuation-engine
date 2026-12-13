@@ -25,8 +25,11 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
+from analysis.final_qualification import (
+    FinalStatus,
+    evaluate_final_qualification,
+)
 from benchmark.registry import BY_TICKER
-from config import GrowthBandVerdict
 
 # ---- final status vocabulary (§1.1) --------------------------------------
 SOLVED = "SOLVED"
@@ -53,6 +56,12 @@ DATA_QUALITY_WARNING = "DATA_QUALITY_WARNING"
 #: usable enough to produce a figure). Fail-closed default for "a number exists
 #: but it is not a solve".
 APPROXIMATE = "APPROXIMATE"
+#: A mathematically solved result that failed a mandatory production gate
+#: (M1–M5 evidence, verified price basis). It is not a solve.
+UNQUALIFIED = FinalStatus.UNQUALIFIED.value
+#: A pre-contract cached record that cannot be requalified. It is explicitly
+#: legacy, never silently promoted.
+LEGACY_UNQUALIFIED = FinalStatus.LEGACY_UNQUALIFIED.value
 
 _STATUS_MAP = {
     "Solved": SOLVED,
@@ -62,6 +71,9 @@ _STATUS_MAP = {
     # Finite inputs whose projection overflowed to inf/nan: no meaningful EV
     # exists to invert, so this is a data failure - not "no root" (Session #52).
     "Data Quality Error (Non-Finite Projection)": DATA_ERROR,
+    # Finite inputs whose FCF definitions do not reconcile: no defensible SOLVED
+    # result, but not a numerical-domain failure either.
+    "Data Inconsistent (FCF Caliber)": DATA_ERROR,
     "Multiple Roots In Range": MULTIPLE_ROOTS,
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,
@@ -105,6 +117,11 @@ class TickerReport:
     relative_residual: Optional[float]
     final_status: str
     final_status_reason: str
+    #: Full T23 final-qualification contract (gates, blockers, schema). The
+    #: final_status above is derived from this object, never from rd_status.
+    qualification: dict[str, Any] = field(default_factory=dict)
+    #: T25: implied/solver outputs are diagnostic unless final_status == SOLVED.
+    qualified_outputs: bool = False
     nwc_estimator_method: Optional[str] = None
     nwc_confidence: Optional[str] = None
     growth_band: Optional[str] = None
@@ -166,131 +183,26 @@ def _run_snapshot_id(raw: dict[str, dict[str, Any]]) -> str:
 
 
 def _final_status(facts: dict[str, Any], entry: Any) -> tuple[str, str]:
-    """Derive the explicit final status plus a human reason. Never blank."""
-    raw = facts.get("rd_status")
+    """Authoritative final status for one fact row.
 
-    # T17: a routed-out name must never carry a solver status. If both are set
-    # the record is internally contradictory; the routing decision is the
-    # conservative reading, so honour it rather than reporting a solve for a
-    # business the classifier already declined.
-    if facts.get("rd_routed_out") and raw is not None:
-        reason = facts.get("rd_routed_out_reason") or "routed out by classifier"
-        bt = facts.get("business_type") or "unknown business type"
-        return (
-            MODEL_NOT_APPLICABLE,
-            f"reverse DCF not applicable ({bt}); {reason}",
-        )
-
-    if facts.get("fetch_error"):
-        kind = facts.get("failure_kind")
-        label = f"[{kind}] " if kind else ""
-        return DATA_ERROR, f"fetch failed: {label}{facts['fetch_error']}"
-
-    if raw is None:
-        # Router declined. This is the §1.1 hole: None must not be reported as
-        # "nothing to say".
-        if facts.get("rd_routed_out"):
-            reason = facts.get("rd_routed_out_reason") or "routed out by classifier"
-            bt = facts.get("business_type") or "unknown business type"
-            return (
-                MODEL_NOT_APPLICABLE,
-                f"reverse DCF not applicable ({bt}); {reason}",
-            )
-        if entry is not None and not entry.expect_applicable:
-            bt = facts.get("business_type") or "unknown business type"
-            return MODEL_NOT_APPLICABLE, f"not applicable by registry ({bt})"
-        return DATA_ERROR, "no reverse-DCF status and no recorded routing reason"
-
-    mapped = _STATUS_MAP.get(raw)
-    if mapped is None:
-        raise ValueError(f"{facts.get('ticker')}: unmapped rd_status {raw!r}")
-
-    meta = facts.get("rd_solver_meta") or {}
-    rr = meta.get("relative_residual")
-
-    # T16-03: a dataset mixing currencies cannot yield a meaningful per-share
-    # valuation - the price and the cash flows are in different units. The
-    # solver already demotes this, but the report is the last line of defence:
-    # never report SOLVED when the currencies disagree, whatever the upstream
-    # status says.
-    currency_mismatch = facts.get("currency_mismatch") or []
-    if currency_mismatch:
-        return DATA_ERROR, (
-            f"mixed currencies {sorted(currency_mismatch)}; price and financial "
-            "statements are not in the same unit, so no per-share valuation is valid"
-        )
-
-    # T18-A07: a reverse DCF solves for the growth that justifies the price, so a
-    # provably future/stale quote (price_qualification == "blocked") makes the
-    # implied growth — and any SOLVED built on it — invalid. The solver already
-    # demotes this, but the report is the last line of defence: never report
-    # SOLVED for a price basis we refused to trust, whatever the upstream status
-    # says. (UNVERIFIABLE is not a proven violation, so it is carried on the row
-    # for transparency but does not by itself demote a solve.)
-    if facts.get("price_qualification") == "blocked":
-        return DATA_ERROR, (
-            "price basis is a definite violation (future/stale quote); "
-            "a reverse-DCF solve against it is not a valid valuation"
-        )
-
-    if mapped == SOLVED:
-        if meta.get("multiple_roots"):
-            return MULTIPLE_ROOTS, "multiple roots detected in range"
-        # T17: convergence must be a recorded ``True``, not merely "not False".
-        # ``converged is False`` let ``0``, ``""`` and the string ``"false"``
-        # through - every one of them a fail-open path to SOLVED.
-        if meta.get("converged") is not True:
-            return NON_CONVERGENT, "solver did not record convergence"
-        # T17: a missing residual is not a passing residual. The old ``rr is not
-        # None`` guard skipped the finiteness test when the residual was absent,
-        # so an unrecorded residual was reported SOLVED.
-        if not isinstance(rr, (int, float)) or isinstance(rr, bool) or not math.isfinite(rr):
-            return DATA_ERROR, f"relative residual {rr!r} is not a finite number"
-        verdict = facts.get("rd_growth_band_verdict")
-        # Compare against the *enum values the solver actually stores*
-        # (``SOLVED_OUTSIDE_BASE_BAND`` ...), not the short suffixes. The two
-        # vocabularies drifted once already: a short-string compare here left
-        # every out-of-band solve reported as plain SOLVED.
-        if verdict in (
-            GrowthBandVerdict.OUTSIDE_BASE_BAND.value,
-            GrowthBandVerdict.EXTREME_GROWTH.value,
-        ):
-            return OUT_OF_BAND, "solved, but implied growth is economically implausible"
-        if verdict == GrowthBandVerdict.DATA_QUALITY_WARNING.value:
-            return DATA_QUALITY_WARNING, "solved, but the cash-flow base is unreliable"
-        # T16-01: fail closed. Only the single verdict that *affirmatively*
-        # states "unique root inside the plausible band" may be reported SOLVED.
-        # Everything else - the two no-root verdicts, an unknown string, a
-        # missing verdict - must not inherit SOLVED by falling off the end of
-        # this function. The old ``return SOLVED`` default made every future
-        # verdict a silent false solve.
-        if verdict != GrowthBandVerdict.WITHIN_BASE_BAND.value:
-            return DATA_ERROR, (
-                f"solver reported Solved but growth-band verdict {verdict!r} is "
-                "not an affirmative in-band solve; refusing to report SOLVED"
-            )
-        # An implied growth rate is the whole output of a reverse DCF. If it is
-        # missing or non-finite there is no valuation to report, in-band verdict
-        # or not (T16-01: NaN/Inf/missing CAGR must never be SOLVED).
-        cagr = facts.get("rd_implied_revenue_cagr")
-        # Reject non-numeric types outright: a numeric *string* is invalid
-        # report-layer state, not a number, and must not be coerced into one.
-        cagr_finite = (
-            isinstance(cagr, (int, float))
-            and not isinstance(cagr, bool)
-            and math.isfinite(cagr)
-        )
-        if not cagr_finite:
-            return DATA_ERROR, f"implied revenue CAGR {cagr!r} is not a finite number"
-        return SOLVED, "unique root inside the price residual bar"
-
-    return mapped, f"solver reported {raw!r}"
+    The solver status is an input, not a decision. This function delegates to
+    the single final qualification engine, so a cached/serialized record cannot
+    be promoted to SOLVED by a reporting-layer mapping. A pre-contract record
+    is requalified from complete fields when possible; otherwise it is
+    LEGACY_UNQUALIFIED.
+    """
+    status = facts.get("rd_status")
+    if status is not None and status not in _STATUS_MAP:
+        raise ValueError(f"unmapped rd_status: {status!r}")
+    qualification = evaluate_final_qualification(facts)
+    return qualification.final_status, qualification.reason_text()
 
 
 def build_entry(ticker: str, facts: dict[str, Any]) -> TickerReport:
     entry = BY_TICKER.get(ticker)
     meta = facts.get("rd_solver_meta") or {}
     status, reason = _final_status(facts, entry)
+    qualification = evaluate_final_qualification(facts)
 
     nwc = facts.get("nwc_shadow") or {}
 
@@ -324,6 +236,8 @@ def build_entry(ticker: str, facts: dict[str, Any]) -> TickerReport:
         relative_residual=meta.get("relative_residual"),
         final_status=status,
         final_status_reason=reason,
+        qualification=qualification.as_dict(),
+        qualified_outputs=(status == SOLVED),
         nwc_estimator_method=nwc.get("method") or facts.get("nwc_estimator_method"),
         nwc_confidence=nwc.get("confidence") or facts.get("nwc_confidence"),
         growth_band=facts.get("rd_growth_band_verdict"),
@@ -363,5 +277,5 @@ __all__ = [
     "TickerReport", "build_report", "build_entry", "snapshot_id",
     "SOLVED", "NO_SOLUTION", "DATA_ERROR", "MODEL_NOT_APPLICABLE",
     "NON_CONVERGENT", "MULTIPLE_ROOTS", "OUT_OF_BAND", "DATA_QUALITY_WARNING",
-    "APPROXIMATE", "SHARE_BASIS_BLOCKED",
+    "APPROXIMATE", "SHARE_BASIS_BLOCKED", "UNQUALIFIED", "LEGACY_UNQUALIFIED",
 ]

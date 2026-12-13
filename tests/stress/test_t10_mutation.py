@@ -37,6 +37,7 @@ GUARD_FILES = [
     "forecasts/fcf_projection.py",
     "models/reverse_dcf.py",
     "benchmark/report.py",
+    "analysis/final_qualification.py",
 ]
 TEST_SUBSET = [
     "tests/stress/test_t01_math_correctness.py",
@@ -90,20 +91,20 @@ MUTATIONS = [
     ),
     Mutation(
         "G5-multiple-roots", "multiple-roots demotion removed",
-        "benchmark/report.py",
-        "        if meta.get(\"multiple_roots\"):\n            return MULTIPLE_ROOTS, \"multiple roots detected in range\"",
-        "        if False:\n            return MULTIPLE_ROOTS, \"multiple roots detected in range\"",
+        "analysis/final_qualification.py",
+        "        if meta.get(\"multiple_roots\") is True:",
+        "        if False:",
     ),
     Mutation(
         "G6-out-of-band", "out-of-band demotion reverted to short-string compare (KI-02)",
-        "benchmark/report.py",
-        "        if verdict in (\n            GrowthBandVerdict.OUTSIDE_BASE_BAND.value,\n            GrowthBandVerdict.EXTREME_GROWTH.value,\n        ):",
-        "        if verdict in (\n            \"OUTSIDE_BASE_BAND\",\n            \"EXTREME_GROWTH\",\n        ):",
+        "analysis/final_qualification.py",
+        "        if band in _OUTSIDE_BANDS:",
+        "        if band in (\"OUTSIDE_BASE_BAND\", \"EXTREME_GROWTH\"):",
     ),
     Mutation(
         "G7-nonfinite-residual", "non-finite residual gate removed",
-        "benchmark/report.py",
-        "        if not isinstance(rr, (int, float)) or isinstance(rr, bool) or not math.isfinite(rr):",
+        "analysis/final_qualification.py",
+        "        if not _finite_number(residual):",
         "        if False:",
     ),
     Mutation(

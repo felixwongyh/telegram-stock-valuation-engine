@@ -1,0 +1,3724 @@
+{
+  "entries": [
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 5057000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.0578467076592746,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "AMD"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type REIT",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type REIT",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "AMT"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -22282000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.7081467387923903,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "AMZN"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 30921000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.36242157211083026,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "AVGO"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf",
+            "evidence": {
+              "base_fcf": -1502000000.0,
+              "failed": [
+                "positive_base_fcf"
+              ],
+              "fcf_reconciliation_gap": 0.2101228708831599,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "BA"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type Bank",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type Bank",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "BAC"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 8643000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.09463363990996351,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "BKNG"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type Insurance",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "BRK-B"
+    },
+    {
+      "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+      "final_status_reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "OUTSIDE_ECONOMIC_BAND",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 9616000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.06960897938959393,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "CAT"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type Insurance",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Insurance; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "CB"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 1337000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.9766081966323749,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "CEG"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 11114000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.09581301804502143,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "COP"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 8458000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.5580673994036697,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "COST"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 11489000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.11749114556715563,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "CRM"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 34074000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.22542666490032134,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "CVX"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -5162000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 2.1637585796436754,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "DUK"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 1822000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.6679982881289576,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "FCX"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 8018000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.5941440176713094,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "GE"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -10662000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 9.84109094940847,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "GOOGL"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type Bank",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type Bank",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "GS"
+    },
+    {
+      "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+      "final_status_reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "OUTSIDE_ECONOMIC_BAND",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 2762700000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.06215045011118871,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "ISRG"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 18171000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.3920722174694982,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "JNJ"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type Bank",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type Bank",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type Bank; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "JPM"
+    },
+    {
+      "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+      "final_status_reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "OUTSIDE_ECONOMIC_BAND",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 14013000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.031140272259469325,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "KO"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 4945000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.79134835141026,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "LIN"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 10991100000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.38535515464542647,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "LLY"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 7309000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.4929629336181768,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "MCD"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 1706000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 32.84652618395617,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "META"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -2508000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 0.8012965938857399,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "MRNA"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 47401000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.4435820153957313,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "MSFT"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; FCF_BASE_QUALITY_BLOCKING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "FCF_BASE_QUALITY_BLOCKING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 4089000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.03806163778983424,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "FCF base quality: heavy_capex",
+            "evidence": {
+              "fcf_base_quality": {
+                "base_fcf": 4089000000.0,
+                "capex": -10732000000.0,
+                "capex_to_ocf": 0.7241076850414951,
+                "note": "\u6ce8\uff1aCapEx \u8fbe\u7ecf\u8425\u73b0\u91d1\u6d41\u7684 72%\uff0cFCF \u57fa\u6570\u5bf9\u518d\u6295\u8d44\u5f3a\u5ea6\u654f\u611f\uff0c\u9690\u542b\u589e\u957f\u5e94\u7ed3\u5408\u8d44\u672c\u5f00\u652f\u5468\u671f\u89e3\u8bfb",
+                "operating_cash_flow": 14821000000.0,
+                "reason": "heavy_capex"
+              }
+            },
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FCF_BASE_QUALITY_BLOCKING"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; FCF_BASE_QUALITY_BLOCKING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "NEE"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 10834999000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.5029118984907293,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "NFLX"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": 1417000000.0,
+              "failed": [
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 2.0141103132721647,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "NKE"
+    },
+    {
+      "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+      "final_status_reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "OUTSIDE_ECONOMIC_BAND",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 2498000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.48084704169234876,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "NUE"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 119765000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.3390256022202754,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "NVDA"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type REIT",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type REIT",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "O"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -33534000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.308659076303839,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "ORCL"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 10678000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.22548844889312444,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "PFE"
+    },
+    {
+      "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+      "final_status_reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "OUTSIDE_ECONOMIC_BAND",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "SOLVED_OUTSIDE_ECONOMIC_BAND",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 14839000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.38666423825527696,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "OUTSIDE_ECONOMIC_BAND; SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "PG"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type REIT",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type REIT",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "PLD"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 3940000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.22588376008755495,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "SLB"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -4159000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 1.5237662755671642,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "SO"
+    },
+    {
+      "final_status": "NO_SOLUTION_MATHEMATICAL",
+      "final_status_reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "NO_SOLUTION",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "NO_SOLUTION_MATHEMATICAL",
+        "gates": {
+          "economic": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {
+              "base_fcf": -1004000000.0,
+              "failed": [
+                "positive_base_fcf",
+                "fcf_caliber_mismatch"
+              ],
+              "fcf_reconciliation_gap": 6.043077511987051,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "positive_base_fcf; fcf_caliber_mismatch",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "NO_SOLUTION; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "No Solution In Range"
+      },
+      "rd_status": null,
+      "ticker": "TSLA"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 6694000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.33357702910991094,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "UNP"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 6224000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.30929725554833465,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "UPS"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 21129000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.16749122232572072,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "V"
+    },
+    {
+      "final_status": "MODEL_NOT_APPLICABLE",
+      "final_status_reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "MODEL_NOT_APPLICABLE: Not applicable for business type REIT",
+          "MODEL_NOT_APPLICABLE",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_EVIDENCE_MISSING",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "MODEL_NOT_APPLICABLE",
+        "gates": {
+          "economic": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_EVIDENCE_MISSING"
+          },
+          "eligibility": {
+            "detail": "Not applicable for business type REIT",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": false,
+            "reason_code": "MODEL_NOT_APPLICABLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "no economic gate result and no base FCF / FCF gap to requalify from",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "MODEL_NOT_APPLICABLE: Not applicable for business type REIT; MODEL_NOT_APPLICABLE; SOLVED_ELIGIBILITY_MISSING; ECONOMIC_EVIDENCE_MISSING; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": null
+      },
+      "rd_status": null,
+      "ticker": "VICI"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 17882000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.16907867113373598,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "VZ"
+    },
+    {
+      "final_status": "DATA_ERROR",
+      "final_status_reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber))",
+          "SOLVED_ELIGIBILITY_MISSING",
+          "ECONOMIC_GATE_FAILED",
+          "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "DATA_ERROR",
+        "gates": {
+          "economic": {
+            "detail": "fcf_caliber_mismatch; extreme_implied_growth",
+            "evidence": {
+              "base_fcf": 13509000000.0,
+              "failed": [
+                "fcf_caliber_mismatch",
+                "extreme_implied_growth"
+              ],
+              "fcf_reconciliation_gap": 0.7715466825960428,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": false,
+            "reason_code": "ECONOMIC_GATE_FAILED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "fcf_caliber_mismatch; extreme_implied_growth",
+            "evidence": {},
+            "name": "financial",
+            "passed": false,
+            "reason_code": "FINANCIAL_GATE_BLOCKED_BY_ECONOMIC"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVER_DATA_ERROR(Data Inconsistent (FCF Caliber)); SOLVED_ELIGIBILITY_MISSING; ECONOMIC_GATE_FAILED; FINANCIAL_GATE_BLOCKED_BY_ECONOMIC; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Data Inconsistent (FCF Caliber)"
+      },
+      "rd_status": null,
+      "ticker": "WMT"
+    },
+    {
+      "final_status": "LEGACY_UNQUALIFIED",
+      "final_status_reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+      "qualification": {
+        "blocking_reasons": [
+          "SOLVED_ELIGIBILITY_MISSING",
+          "EVIDENCE_MISSING"
+        ],
+        "diagnostics": {
+          "require_evidence": true,
+          "require_price_basis": true,
+          "stored_final_status": null,
+          "stored_qualification_present": false
+        },
+        "final_status": "LEGACY_UNQUALIFIED",
+        "gates": {
+          "economic": {
+            "detail": "",
+            "evidence": {
+              "base_fcf": 42964000000.0,
+              "failed": [],
+              "fcf_reconciliation_gap": 0.06187598268316188,
+              "source": "requalified_from_serialized_fields"
+            },
+            "name": "economic",
+            "passed": true,
+            "reason_code": "ECONOMIC_GATE_PASSED"
+          },
+          "eligibility": {
+            "detail": "",
+            "evidence": {},
+            "name": "eligibility",
+            "passed": true,
+            "reason_code": "MODEL_ELIGIBLE"
+          },
+          "evidence": {
+            "detail": "no M1\u2013M5 evidence qualification was serialized",
+            "evidence": {},
+            "name": "evidence",
+            "passed": false,
+            "reason_code": "EVIDENCE_MISSING"
+          },
+          "financial": {
+            "detail": "",
+            "evidence": {},
+            "name": "financial",
+            "passed": true,
+            "reason_code": "FINANCIAL_GATE_PASSED"
+          },
+          "numerical": {
+            "detail": "no serialized SOLVED eligibility result",
+            "evidence": {},
+            "name": "numerical",
+            "passed": false,
+            "reason_code": "SOLVED_ELIGIBILITY_MISSING"
+          },
+          "price_basis": {
+            "detail": "",
+            "evidence": {},
+            "name": "price_basis",
+            "passed": true,
+            "reason_code": "PRICE_BASIS_QUALIFIED"
+          }
+        },
+        "legacy": true,
+        "reason": "SOLVED_ELIGIBILITY_MISSING; EVIDENCE_MISSING",
+        "schema_version": "t23-final-qualification-v1",
+        "solver_status": "Solved"
+      },
+      "rd_status": null,
+      "ticker": "XOM"
+    }
+  ],
+  "source": "benchmark/results/raw_facts.json",
+  "status_tally": {
+    "DATA_ERROR": 12,
+    "LEGACY_UNQUALIFIED": 15,
+    "MODEL_NOT_APPLICABLE": 9,
+    "NO_SOLUTION_MATHEMATICAL": 9,
+    "SOLVED_OUTSIDE_ECONOMIC_BAND": 5
+  },
+  "ticker_count": 50
+}

@@ -1,9 +1,17 @@
-# T18-A03-M5 — PHASE 0 BASELINE
+# T18-A03-M5 — PHASE 0 BASELINE (REVISION 1)
 
-Status: **PHASE 0 BASELINE — ROLE A (M5 TEST ARCHITECT)**
+Status: **PHASE 0 REVISION 1 — ROLE A (M5 TEST ARCHITECT), INCORPORATING ROLE B FINDINGS**
 Task: T18-A03-M5 — End-to-End Historical Evidence Qualification & PIT Snapshot Integration
 Phase: **Phase 0 only** (baseline, scope lock, test design). No production code and no
-existing test was modified. Only this document and `T18_A03_M5_TEST_SPEC.md` were added.
+existing test was modified. This document and `T18_A03_M5_TEST_SPEC.md` were added in
+Revision 0 and revised in Revision 1; `T18_A03_M5_PHASE0_REVISION1.md` records the change
+set. Independent Role B audit: `T18_A03_M5_ROLE_B_REVIEW.md` (verdict **ACCEPT WITH
+REQUIRED CHANGES**).
+
+> **Revision 1 note.** This revision incorporates the independent Role B audit. The three
+> mandatory gaps (GAP-M5-1/2/3) were **independently reproduced by Role B** and are
+> reclassified below; PR #9 is recorded; partial-snapshot aggregate `ELIGIBLE` and the
+> `eligible_facts()` subset behaviour are documented. See §1.3, §6.1, §7, §11.
 
 Governing principle (unchanged): **宁可少一个 SOLVED，也不能多一个错误的 SOLVED.**
 
@@ -77,6 +85,27 @@ prior independent M4 audit flagged — `afc9636` adds the exact-type trust bound
 SecProvenance`), iteration/`eligible_facts` safety, deterministic duplicates, and
 `f20e697` adds UTC-only cutoff normalisation (`_to_utc_for`, `_is_canonical_utc`). M5
 therefore builds on a **remediated** M4, not the `b67289d` snapshot.
+
+### 1.3 PR #9 — merged, but its fix is ABSENT from `origin/main` (Role B finding B-0)
+
+Role B independently inspected PR #9 via the GitHub API and by fetching `pull/9/head`.
+
+| Field | Value |
+|---|---|
+| Title | `fix(benchmark): T18-A13-FIX1 fail-closed hostile price_timestamp serialization (F-R1-2)` |
+| State | merged |
+| Base | `agent/t18-a03-m4-remediation` @ `06989aa` — **not `main`** |
+| Head | `agent/t18-a13-fix1-hostile-price-timestamp` @ `d9c47c49566b537370c8f317d8107344a7d18272` |
+| Merge commit | `2ce73b173375866cedef4b0b75456361c3dce5f3` |
+| In `origin/main`? | **NO** — head and merge commit are not ancestors of `38cf7ab`; the added test `tests/audit/test_t18_a13_fix1_collector_hostile_timestamp.py` is absent |
+| Files | `benchmark/collector.py` (+58/−9), the new audit test |
+
+**Impact.** PR #9 is the benchmark-collector price-basis serialization layer (T18-A13-FIX1),
+orthogonal to the M1–M4 SEC evidence chain, so it does not affect the M5 gap reproductions.
+However, `origin/main` (`38cf7ab`) is **not** the full integration tip: a merged remediation
+commit exists that `main` does not contain. **`main` must not be described as containing
+PR #9.** M5 Phase 1 must decide whether to rebase onto PR #9 once it lands on `main`; it is
+not cherry-picked in Phase 0.
 
 ---
 
@@ -217,7 +246,7 @@ covered.
 | A | Period / period_type consistency | **PC** | M2 period_end/filed tests; M3 `PeriodType`; **no** cross-fact period coherence. |
 | A | Units/values not silently transformed | **PC** | M3 unit mismatch; A04 `test_wrong_unit_mapping_rejected`; M4 value finiteness. |
 | A | PIT eligibility via correct M4 contract | **AC** | A04 `TestGroupDTemporal`; M4 group A/D. |
-| A | Evidence cannot be detached & reused | **NC** (same-concept reuse) | Different-concept reuse covered (M4 group I); **same concept, different accession/entity** reuse not covered. |
+| A | Evidence cannot be detached & reused | **NC → CONFIRMED DEFECT (HIGH)** | Different-concept reuse covered (M4 group I). **Role B reproduced (Rev1 §11):** a mapping whose `source_sha256`/`source_evidence_id` belongs to a different observation/entity is accepted as `ELIGIBLE`; same-concept/different-accession/entity reuse is a real behavioural defect, not merely an untested area. |
 | B | CIK binding | **PC** | M2 `test_expected_cik_mismatch_refused`; M4 lineage. |
 | B | Accession binding | **PC** | M2 accession tests; M4 keyed by accession. |
 | B | Taxonomy / namespace binding | **AC** | M4 group K (`test_k_*`); M3 FIX2/FIX7. |
@@ -291,6 +320,21 @@ The full suite is therefore **not** "zero-error"; the audit-only subset is green
 (1415 passed). Phase 0 did not modify any test or source, so these states are exactly
 those of `origin/main` (`git diff --stat origin/main` empty before adding docs).
 
+### 6.1 Independent Role B test results (Revision 1)
+
+Role B reran the relevant suites on branch `agent/t18-a03-m5-phase0` @ `d6be0ce`
+(no source/test changes):
+
+| Command | Result |
+|---|---|
+| `python -m pytest tests/audit -q` | **1415 passed** |
+| `python -m pytest tests/audit/test_t18_a03_m3_concept_resolver.py tests/audit/test_t18_a03_m4_cutoff_integrity.py tests/audit/test_t18_a04_valuation_qualification.py -q` | **426 passed** |
+| `python -m pytest tests/test_c_f2_env_isolation.py -q` | 1 failed, 10 passed — pre-existing (`tests/audit/test_t16_adversarial_solved.py:24-25` module-level `os.environ`) |
+| `python -m pytest scripts/test_phase1_refactoring.py -q` | 2 passed, 1 error — pre-existing (`fixture 'ticker' not found`) |
+
+The audit subset is green; the full suite is **not** zero-error (the two pre-existing
+items above plus the order-dependent `test_nested_pins_restore_to_the_outer_value`).
+
 ---
 
 ## 7. Known integration gaps (the reason M5 exists)
@@ -313,22 +357,38 @@ well tested):
 6. **Restated/comparative facts have no period-level policy.** M2/M4 resolve same-key
    conflicts, but there is no snapshot-level "latest admissible restatement wins within a
    period" contract.
-7. **No snapshot-level completeness/partial representation.** `QualifiedInputs.ok` is a
-   boolean; a partial snapshot is not explicitly represented as *partial* with named
-   missing/incoherent fields.
+7. **No snapshot-level completeness/partial representation (CONFIRMED DEFECT, HIGH).**
+   `QualifiedInputs.ok` is a boolean; a partial snapshot is not explicitly represented as
+   *partial* with named missing/incoherent fields. Worse, at the M4 layer
+   `resolve_cutoff_snapshot` returns aggregate `ELIGIBLE` when only *one* fact is eligible,
+   and `eligible_facts()` then returns that subset while other required facts are
+   `INELIGIBLE` (Role B reproduced; Revision 1 §11.3).
 8. **No snapshot fingerprint over facts + mappings + cutoff.** Per-verdict and M4 snapshot
    fingerprints exist; a multi-fact evidence-snapshot fingerprint does not.
 9. **No M1→M2 digest-link test.** `provenance.source_sha256` is never asserted equal to
    the M1 stored artifact digest in an end-to-end test.
 10. **No hash-seed determinism test.** Ordering is covered in-process; `PYTHONHASHSEED`
     variation is not.
+11. **Mapping identity evidence is not bound to the observation (CONFIRMED DEFECT, HIGH).**
+    M4 `_bind_mapping_identity` checks only source local name + taxonomy; a mapping whose
+    `source_sha256`/`source_evidence_id` belongs to a different observation/entity is
+    accepted as `ELIGIBLE` (Role B reproduced; Revision 1 §11.1).
+12. **No entity (CIK) coherence across facts (CONFIRMED DEFECT, HIGH).** The snapshot group
+    key is `(concept, unit, period_end)`; different-concept facts from different CIKs
+    compose to aggregate `ELIGIBLE` (Role B reproduced; Revision 1 §11.2).
 
 ---
 
 ## 8. Limitations and unresolved questions (require a Role B decision)
 
-These are **contract ambiguities**, not defects. Each must be decided before M5 test
-implementation, because the test spec depends on the answer.
+These are **contract ambiguities / design decisions** (distinct from the confirmed defects in
+§7 and §11). **Numbering note:** the **Role B architecture questions Q1–Q5** (Composition /
+Entity / Period / M4 identity / A02) are **locked** in Revision 1 — see TEST_SPEC §12 and
+`T18_A03_M5_PHASE0_REVISION1.md` §4. They are **different** from the open *concept/period
+policy* sub-questions listed below (which reuse Q1–Q9 numbering for EBIT concept, shares
+concept, FCF concepts, cross-accession policy, annual/quarterly, restatement, acceptance
+timestamp, module shape, naming). The still-open sub-questions are enumerated in
+`T18_A03_M5_PHASE0_REVISION1.md` §6; the list below is retained for traceability.
 
 - **Q1 — EBIT concept identity.** Which SEC concept(s) represent EBIT for the snapshot?
   `us-gaap:OperatingIncomeLoss` (operating income) vs a derived EBIT? M3 mapping rules and
@@ -397,3 +457,67 @@ implementation, because the test spec depends on the answer.
 See `T18_A03_M5_TEST_SPEC.md` for the six-objective test design, the proposed modules and
 test names, the P0/P1 attack scenarios, mutation targets, fixtures, acceptance criteria and
 implementation order.
+
+---
+
+## 11. Revision 1 — Independent Role B findings incorporated
+
+Role B (`T18_A03_M5_ROLE_B_REVIEW.md`) reproduced all three mandatory gaps against the real
+public APIs on `d6be0ce`. Evidence class: **REPRODUCED** (Role B executed the cases; this
+document does not rely on Role A's text).
+
+### 11.1 GAP-M5-1 — Mapping identity reuse — **REPRODUCED — HIGH**
+
+- **Public path:** `concept_identity_from_observation(A)` → `resolve_concept` →
+  `resolve_cutoff_eligibility(B, mapping_A)`.
+- **Observed:** `status=eligible`, `identity_bound=True`, `mapping_authorized=True`, even
+  though `mapping_A.source_sha256 = "a"*64` and `observation_B.provenance.source_sha256 =
+  "b"*64`; also ELIGIBLE across different `source_evidence_id`/CIK and with observation
+  `unit="EUR"` vs mapping target `USD`.
+- **Checked by M4:** `_bind_mapping_identity` checks only exact `ConceptIdentity` type,
+  `ident.issues()`, source **local name**, and **taxonomy**.
+- **Not bound:** `source_sha256`, `source_evidence_id` (and embedded CIK), `cik`,
+  `accession_number`, observation `unit`.
+- **Defect owner:** M4 `_bind_mapping_identity` under-binds relative to its own docstring
+  ("Prove the M3 source identity authorizes **THIS observation's** provenance"). M3 is
+  correct — the bridge deliberately copies the observation's `source_*`.
+- **False ELIGIBLE possible:** YES. **Remediation:** required (TEST_SPEC §12 Q4 / Rev1 §4).
+
+### 11.2 GAP-M5-2 — Cross-entity snapshot contamination — **REPRODUCED — HIGH**
+
+- Different-concept facts from different CIKs → `resolve_cutoff_snapshot` returns aggregate
+  `eligible` with both selected; A04 `qualify_valuation_inputs` returns `ok=True` with
+  revenue from CIK A and shares from CIK B.
+- Same-concept cross-CIK is refused only incidentally (`MULTIPLE_OBSERVATIONS` /
+  `CONFLICTING_FILINGS`), with **no entity-specific reason code**.
+- **Entity coherence checked nowhere:** group key is `(concept, unit, period_end)`; `cik`
+  is captured for lineage only.
+- **False ELIGIBLE possible:** YES. **Remediation:** required (Q2).
+
+### 11.3 GAP-M5-3 — Partial / cross-period contamination — **REPRODUCED — HIGH**
+
+- Literal example (Revenue FY2023, EBIT FY2024, Shares 2025, cutoff mid-2024): aggregate
+  `eligible` with **2 of 3 facts `ineligible`**, and `eligible_facts()` returns only the 1
+  eligible fact (contradicting its own docstring).
+- All-eligible but period-incoherent (period_end `2023-12-31` vs `2024-03-31`): aggregate
+  `eligible`; no period coherence.
+- A04 `ok=True` for revenue FY2023 + shares/FCF Q1-2024.
+- **PIT eligibility and period coherence are conflated.** **Remediation:** required (Q3).
+
+### 11.4 Corrections to earlier sections
+
+- §5 row "Evidence cannot be detached & reused": was **NC (test gap)**; now a
+  **CONFIRMED DEFECT (HIGH)**.
+- §7 item 7: expanded — partial snapshots can produce aggregate `ELIGIBLE`, and
+  `eligible_facts()` may return a subset while the aggregate stays `ELIGIBLE`.
+- §7 new items 11–12 record the mapping-identity and entity-coherence defects.
+
+### 11.5 Confirmed findings vs unresolved design decisions
+
+**Confirmed (reproduced):** GAP-M5-1, GAP-M5-2, GAP-M5-3, unit binding, partial→ELIGIBLE,
+PR #9 absent from main.
+
+**Unresolved design decisions (now locked in Revision 1 / TEST_SPEC §12):** Q1 composition
+entry point, Q2 entity rules, Q3 period-coherence rules, Q4 M4 identity-bind scope
+(`source_sha256` vs `source_evidence_id`), Q5 A02 scope. The decisions are recorded in
+`T18_A03_M5_PHASE0_REVISION1.md`; no production fix is implemented in this revision.

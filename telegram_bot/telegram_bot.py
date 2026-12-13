@@ -158,9 +158,21 @@ class ValuationPipeline:
         # surfaces can straddle a staleness/future edge and disagree.
         valuation_cutoff = live_valuation_cutoff()
 
+        # T25 P0-3: use the single evidence-context builder. This entry point
+        # has no SEC evidence source yet, so the builder returns an explicit
+        # unqualified result rather than inventing context.
+        from analysis.evidence_context_builder import build_qualification_context
+
+        _evidence = build_qualification_context(
+            data, ticker=ticker, cutoff=valuation_cutoff
+        )
         router = ModelRouter()
         model_results = router.run_all(
-            data, profile, valuation_cutoff=valuation_cutoff
+            data,
+            profile,
+            valuation_cutoff=valuation_cutoff,
+            qualification_context=_evidence.context,
+            qualified_snapshot=_evidence.snapshot,
         )
 
         scenario_analyzer = ScenarioAnalyzer()

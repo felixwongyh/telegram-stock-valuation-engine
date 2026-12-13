@@ -239,6 +239,11 @@ class ReverseDCFConfig:
     #: APPROXIMATE rather than silently claiming a solution (Master Validation
     #: §6.1: "所有超出门槛的结果必须标记，不允许静默通过").
     price_residual_tol: float = 1e-4
+    #: Largest projection-vs-reported FCF relative gap that may still be
+    #: reported as SOLVED. A larger gap means the solved growth inverts a cash
+    #: flow definition that is not comparable to the reported FCF; the result is
+    #: demoted rather than disclosed while retaining SOLVED.
+    solved_fcf_reconciliation_tol: float = 0.50
     bisection_steps: int = 60
     # ---- Phase 2: constraint-based implied solver (Session #17) ----
     # Search bounds + feasibility constraints for the one-at-a-time implied
@@ -782,6 +787,11 @@ class SolverStatus(str, Enum):
     # INSUFFICIENT_DATA (an input was missing): this is a numerical-domain
     # failure and must never be reported as a solved or unsolved valuation.
     DATA_QUALITY_ERROR = "Data Quality Error (Non-Finite Projection)"
+    #: The inputs are finite, but their financial definitions do not reconcile:
+    #: the projection's FCF caliber differs materially from the reported FCF, or
+    #: the base FCF cannot support a growth interpretation. A mathematical root
+    #: exists, but it is not a defensible SOLVED result.
+    DATA_INCONSISTENT = "Data Inconsistent (FCF Caliber)"
 
 
 class RiskSeverity(str, Enum):

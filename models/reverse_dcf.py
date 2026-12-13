@@ -126,6 +126,10 @@ def _is_finite_positive(x: Any) -> bool:
     return math.isfinite(v) and v > 0.0
 
 
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _same_number(a: Any, b: Any, *, tol: float = 1e-9) -> bool:
     """True only when two values are the same real number within ``tol``.
 
@@ -349,6 +353,64 @@ class ReverseDCFModel(ValuationModel):
                 None,
             )
         try:
+            # T33: the direct model path must apply the same complete context
+            # validation as the production builder. Without this, a caller could
+            # bypass the attestation, currency and target-identity checks merely
+            # by passing the context straight to the model.
+            from analysis.evidence_context_builder import _validate_context
+
+            _target_ticker = getattr(data, "ticker", None) or getattr(
+                getattr(data, "market", None), "ticker", None
+            )
+            _validation = _validate_context(
+                context,
+                data,
+                cutoff=getattr(context, "cutoff", None),
+                target_cik=getattr(data, "cik", None),
+                target_ticker=_target_ticker,
+                target_share_basis=getattr(context, "share_basis", None) or "ttm",
+            )
+            if not _validation.ok:
+                _reasons = tuple(_validation.reasons)
+                _value_binding_failed = any(
+                    reason.startswith(
+                        (
+                            "EVIDENCE_VALUE_MISMATCH",
+                            "EVIDENCE_COMPONENT_MISMATCH",
+                            "RECONCILIATION_MISMATCH",
+                            "VALUATION_INPUT_DIGEST",
+                            "ANNUAL_",
+                            "MARKET_",
+                        )
+                    )
+                    for reason in _reasons
+                )
+                return (
+                    ValuationResult(
+                        model_name=self.model_name,
+                        status=(
+                            SolverStatus.DATA_QUALITY_ERROR
+                            if _value_binding_failed
+                            else SolverStatus.INSUFFICIENT_DATA
+                        ),
+                        notes=[
+                            "T33 证据上下文验证失败，拒绝反解："
+                            + ", ".join(_reasons)
+                        ],
+                        assumptions=[],
+                        breakdown={
+                            "base_fcf": None,
+                            "fcf_source": (
+                                "evidence_value_mismatch"
+                                if _value_binding_failed
+                                else "evidence_unqualified"
+                            ),
+                            "evidence_validation_reasons": list(_reasons),
+                        },
+                        data_quality_score=data.quality.data_quality_score,
+                    ),
+                    None,
+                )
             qualified = qualify_valuation_inputs(context)
             breakdown = qualified.as_dict()
         except Exception as exc:  # fail closed: never leak a valuation on error
@@ -444,6 +506,7 @@ class ReverseDCFModel(ValuationModel):
         # carries no SEC evidence, so hardening it here would be an out-of-scope
         # production change. See analysis/valuation_qualification.py.
         qualification_context = kwargs.pop("qualification_context", None)
+        qualified_snapshot = kwargs.pop("qualified_snapshot", None)
         qualification_breakdown = None
         if qualification_context is not None:
             refused, qualification_breakdown = self._qualification_gate(
@@ -451,6 +514,35 @@ class ReverseDCFModel(ValuationModel):
             )
             if refused is not None:
                 return refused
+        elif qualified_snapshot is not None:
+            # A qualified M5 snapshot is an opaque capability; validate its
+            # values against the exact statement data before solving.
+            from analysis.evidence_context_builder import validate_snapshot_values
+
+            try:
+                _snapshot_payload = getattr(qualified_snapshot, "payload", None)
+                _snapshot_cutoff = getattr(_snapshot_payload, "cutoff", None)
+                mismatches = validate_snapshot_values(
+                    qualified_snapshot,
+                    data,
+                    target_cik=getattr(data, "cik", None),
+                    cutoff=_snapshot_cutoff,
+                )
+            except Exception:  # noqa: BLE001 - a capability failure is a refusal
+                mismatches = ("SNAPSHOT_VALIDATION_ERROR",)
+            if mismatches:
+                return ValuationResult(
+                    model_name=self.model_name,
+                    status=SolverStatus.DATA_QUALITY_ERROR,
+                    notes=["T18-A04 证据与估值输入不一致：" + ", ".join(mismatches)],
+                    assumptions=[],
+                    breakdown={
+                        "base_fcf": None,
+                        "fcf_source": "snapshot_unqualified",
+                        "snapshot_validation_reasons": list(mismatches),
+                    },
+                    data_quality_score=data.quality.data_quality_score,
+                )
 
         ttm = data.ttm
         if ttm is None:
@@ -793,12 +885,14 @@ class ReverseDCFModel(ValuationModel):
             if (_recon_probe is not None and _recon_probe.fcf_by_year)
             else None
         )
+        _fcf_recon_gap: Optional[float] = None
         if (
             _recon_fcf_y1 is not None
             and base_fcf is not None
             and abs(base_fcf) > 0
         ):
             _recon_gap = abs(_recon_fcf_y1 - base_fcf) / abs(base_fcf)
+            _fcf_recon_gap = _recon_gap
             breakdown["projection_vs_reported_fcf"] = {
                 "projection_year1": _recon_fcf_y1,
                 "reported_ttm": base_fcf,
@@ -1216,6 +1310,41 @@ class ReverseDCFModel(ValuationModel):
                     if not applicable
                     else SolverStatus.APPROXIMATE
                 )
+
+        if status is SolverStatus.SOLVED:
+            economic_failures = self._economic_solved_gate(
+                base_fcf=base_fcf,
+                fcf_reconciliation_gap=_fcf_recon_gap,
+                growth_band_verdict=breakdown.get("growth_band_verdict"),
+            )
+            breakdown["economic_validity"] = {
+                "passed": not economic_failures,
+                "failed": economic_failures,
+                "base_fcf": base_fcf,
+                "fcf_reconciliation_gap": _fcf_recon_gap,
+                "fcf_reconciliation_tol": self.rcfg.solved_fcf_reconciliation_tol,
+            }
+            if economic_failures:
+                notes.append(
+                    "⚠️ 经济有效性门禁未通过："
+                    + "；".join(economic_failures)
+                    + "。已撤销 SOLVED，不以警告保留结论。"
+                )
+                status = (
+                    SolverStatus.DATA_INCONSISTENT
+                    if any(
+                        f in economic_failures
+                        for f in ("positive_base_fcf", "fcf_reconciliation_unverified", "fcf_caliber_mismatch")
+                    )
+                    else SolverStatus.APPROXIMATE
+                )
+                # A rejected economic result must not leak a headline implied
+                # growth that a reader could mistake for a solve. Keep it only as
+                # diagnostic evidence under a rejected_* key.
+                breakdown["rejected_implied_revenue_cagr"] = breakdown.get(
+                    "implied_revenue_cagr"
+                )
+                breakdown["implied_revenue_cagr"] = None
 
         # T18-A05 (D1): make the evidence gap explicit rather than silent. When a
         # SOLVED / APPROXIMATE reverse-DCF result is produced WITHOUT a
@@ -1918,6 +2047,31 @@ class ReverseDCFModel(ValuationModel):
             if status is SolverStatus.SOLVED:
                 status = SolverStatus.APPROXIMATE
         return rev_cagr, status, notes, proj
+
+    def _economic_solved_gate(
+        self,
+        *,
+        base_fcf: Any,
+        fcf_reconciliation_gap: Any,
+        growth_band_verdict: Any,
+    ) -> List[str]:
+        """Economic clauses that a SOLVED reverse-DCF result must also satisfy.
+
+        A converged root proves only that the solver inverted *some* cash-flow
+        path. It does not prove that path is comparable to the reported FCF or
+        that a positive base exists. These are the failure modes that produced
+        false SOLVED labels on MSFT/GOOGL/META in the live campaign.
+        """
+        failures: List[str] = []
+        if not _is_finite_number(base_fcf) or float(base_fcf) <= 0:
+            failures.append("positive_base_fcf")
+        if not _is_finite_number(fcf_reconciliation_gap):
+            failures.append("fcf_reconciliation_unverified")
+        elif float(fcf_reconciliation_gap) > self.rcfg.solved_fcf_reconciliation_tol:
+            failures.append("fcf_caliber_mismatch")
+        if growth_band_verdict == GrowthBandVerdict.EXTREME_GROWTH.value:
+            failures.append("extreme_implied_growth")
+        return failures
 
     def _fcf_base_quality(
         self, ttm: Any, base_fcf: Optional[float]

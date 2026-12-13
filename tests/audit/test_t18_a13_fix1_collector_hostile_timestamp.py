@@ -249,7 +249,12 @@ class TestCollectFailClosed:
         assert facts.price_qualification == OutputQualification.BLOCKED.value
         assert facts.price_timestamp is None
         status, reason = _status_of(facts)
-        assert status == DATA_ERROR, f"hostile timestamp published as {status}"
+        # The final-qualification contract records a blocked price basis as
+        # SHARE_BASIS_BLOCKED; the legacy report mapping used DATA_ERROR. Both are
+        # explicit refusals and neither may be published as a valuation.
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}, (
+            f"hostile timestamp published as {status}"
+        )
         assert status != SOLVED
         assert "price basis" in reason.lower() or "fetch failed" in reason.lower()
 
@@ -259,9 +264,11 @@ class TestCollectFailClosed:
         assert facts.price_timestamp == "2026-11-20T00:00:00+00:00"
         assert facts.price_qualification == OutputQualification.QUALIFIED.value
         # A clean in-window quote must NOT be demoted to a definite-violation
-        # refusal (the FIX1 guard must not fire on a good value).
+        # refusal (the FIX1 guard must not fire on a good value). The reverse-DCF
+        # economic gate may still reject the fixture for an unrelated reason.
         status, _ = _status_of(facts)
-        assert status != DATA_ERROR
+        assert status != "SHARE_BASIS_BLOCKED"
+        assert status != SOLVED
         assert "price basis" not in _reason_of(facts).lower()
 
     def test_missing_timestamp_is_unverifiable_not_blocked(self):
@@ -271,7 +278,8 @@ class TestCollectFailClosed:
         # Absence is not a proven violation: the row is not refused by the basis
         # gate (UNVERIFIABLE is carried for transparency, not demoted to BLOCKED).
         status, _ = _status_of(facts)
-        assert status != DATA_ERROR
+        assert status != "SHARE_BASIS_BLOCKED"
+        assert status != SOLVED
 
     def test_naive_datetime_captured(self):
         facts = _collect(_data_with(datetime(2026, 11, 20)))
@@ -286,14 +294,14 @@ class TestCollectFailClosed:
         # Subclass is refused by the qualification gate (untrusted), never QUALIFIED.
         assert facts.price_qualification == OutputQualification.BLOCKED.value
         status, _ = _status_of(facts)
-        assert status == DATA_ERROR
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
 
     def test_hostile_str_subclass_refused(self):
         facts = _collect(_data_with(_RaisingStr("2026-12-01T00:00:00+00:00")))
         # str subclass is untrusted at the gate; row refused, never SOLVED.
         assert facts.price_qualification == OutputQualification.BLOCKED.value
         status, _ = _status_of(facts)
-        assert status == DATA_ERROR
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
 
     def test_flapping_hostile_then_clean_cannot_downgrade(self):
         """TOCTOU: first read (capture) is hostile, later reads (the gate) are clean.
@@ -328,7 +336,7 @@ class TestCollectFailClosed:
             f"flapping hostile->clean downgraded to {facts.price_qualification!r}"
         )
         status, _ = _status_of(facts)
-        assert status == DATA_ERROR
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
         assert status != SOLVED
         assert facts.price_timestamp is None
 
@@ -343,7 +351,7 @@ class TestNoPartialOutput:
         # A refused row must not carry a usable price-relative verdict.
         assert facts.price_timestamp is None
         status, _ = _status_of(facts)
-        assert status == DATA_ERROR
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
         assert status != SOLVED
 
     def test_run_benchmark_caller_converts_to_data_error(self):
@@ -365,7 +373,7 @@ class TestNoPartialOutput:
             YahooFinanceProvider.get_financial_data = orig
         row = f.to_dict()
         status, _ = _final_status(row, None)
-        assert status == DATA_ERROR
+        assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
         assert status != SOLVED
 
 
@@ -416,5 +424,5 @@ def test_run_benchmark_production_caller(monkeypatch):
 
     assert "MSFT" in written
     status, _ = _final_status(written["MSFT"], None)
-    assert status == DATA_ERROR
+    assert status in {DATA_ERROR, "SHARE_BASIS_BLOCKED"}
     assert status != SOLVED

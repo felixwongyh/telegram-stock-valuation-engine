@@ -1,0 +1,364 @@
+{
+ "baseline": {
+  "evidence_qualification": {
+   "note": "T18-A05: \u672a\u63d0\u4f9b qualification_context\uff0cM1\u2013M4 \u8bc1\u636e\u8d44\u683c\u95e8\u7981\u672a\u53c2\u4e0e\u672c\u6b21\u4f30\u503c\u3002\u7ed3\u679c\u6570\u503c\u4e3a\u672a\u7ecf\u8bc1\u636e\u6388\u6743\u7684\u4f30\u7b97\uff08\u72b6\u6001\u672a\u88ab\u6539\u53d8\uff09\u3002",
+   "status": "UNAVAILABLE_NO_EVIDENCE"
+  },
+  "fcf_base_quality": null,
+  "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+  "notes": [
+   "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 59.96B \u2212 SBC 12.56B = 47.40B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+   "\u6ce8\uff1aMatureTech \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+   "\u6ce8\uff1a\u6295\u5f71\u9996\u5e74 FCF $110.58B \u4e0e\u62a5\u8868 TTM FCF $47.40B \u76f8\u5dee 133%\u3002\u6295\u5f71\u6309\u300cNOPAT + \u6298\u65e7\u644a\u9500 \u2212 \u8d44\u672c\u5f00\u652f \u2212 \u8425\u8fd0\u8d44\u672c\u53d8\u52a8\u300d\u6784\u5efa\uff0c\u5f53\u6298\u65e7\u644a\u9500\u8fdc\u5927\u4e8e\u8d44\u672c\u5f00\u652f\uff08\u5982\u5185\u5bb9/\u65e0\u5f62\u644a\u9500\u5bf9\u5e94\u7684\u73b0\u91d1\u652f\u51fa\u5df2\u8ba1\u5165\u7ecf\u8425\u73b0\u91d1\u6d41\uff09\u65f6\uff0c\u8be5\u53e3\u5f84\u4f1a\u9ad8\u4e8e\u62a5\u8868 FCF\uff1b\u9690\u542b\u589e\u957f\u57fa\u4e8e\u6295\u5f71\u53e3\u5f84\uff0c\u4e0e\u62a5\u8868\u73b0\u91d1\u6d41\u4e0d\u53ef\u76f4\u63a5\u6bd4\u8f83",
+   "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 37.72% \u8d85\u51fa MatureTech \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-8%, 35%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+  ],
+  "price_basis": {
+   "blocks_per_share": false,
+   "gate_status": "unverifiable",
+   "price_timestamp": "2026-11-23T10:48:17.189085+00:00",
+   "reason": null,
+   "reason_code": "price_timestamp_missing",
+   "reasons": [
+    "price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified"
+   ],
+   "share_effective_date": null,
+   "stale_window_days": 7.0,
+   "valuation_cutoff": "2026-11-24T00:00:00+00:00"
+  },
+  "projection_fcf_caliber_mismatch": true,
+  "solved_eligibility": {
+   "checks": {
+    "band_and_root_recorded": true,
+    "finite_price_and_shares": true,
+    "finite_target_wacc_tg": true,
+    "model_applicable": true,
+    "no_blocking_data_quality": true,
+    "outputs_finite": true,
+    "projection_inputs_ok": true,
+    "residual_within_tolerance": true,
+    "root_independently_recomputed": true,
+    "solver_converged": true
+   },
+   "failed": [],
+   "passed": true
+  },
+  "status": "Solved",
+  "value_per_share": 484.52
+ },
+ "baseline_after": {
+  "evidence_qualification": {
+   "note": "T18-A05: \u672a\u63d0\u4f9b qualification_context\uff0cM1\u2013M4 \u8bc1\u636e\u8d44\u683c\u95e8\u7981\u672a\u53c2\u4e0e\u672c\u6b21\u4f30\u503c\u3002\u7ed3\u679c\u6570\u503c\u4e3a\u672a\u7ecf\u8bc1\u636e\u6388\u6743\u7684\u4f30\u7b97\uff08\u72b6\u6001\u672a\u88ab\u6539\u53d8\uff09\u3002",
+   "status": "UNAVAILABLE_NO_EVIDENCE"
+  },
+  "fcf_base_quality": null,
+  "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+  "notes": [
+   "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 59.96B \u2212 SBC 12.56B = 47.40B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+   "\u6ce8\uff1aMatureTech \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+   "\u6ce8\uff1a\u6295\u5f71\u9996\u5e74 FCF $110.58B \u4e0e\u62a5\u8868 TTM FCF $47.40B \u76f8\u5dee 133%\u3002\u6295\u5f71\u6309\u300cNOPAT + \u6298\u65e7\u644a\u9500 \u2212 \u8d44\u672c\u5f00\u652f \u2212 \u8425\u8fd0\u8d44\u672c\u53d8\u52a8\u300d\u6784\u5efa\uff0c\u5f53\u6298\u65e7\u644a\u9500\u8fdc\u5927\u4e8e\u8d44\u672c\u5f00\u652f\uff08\u5982\u5185\u5bb9/\u65e0\u5f62\u644a\u9500\u5bf9\u5e94\u7684\u73b0\u91d1\u652f\u51fa\u5df2\u8ba1\u5165\u7ecf\u8425\u73b0\u91d1\u6d41\uff09\u65f6\uff0c\u8be5\u53e3\u5f84\u4f1a\u9ad8\u4e8e\u62a5\u8868 FCF\uff1b\u9690\u542b\u589e\u957f\u57fa\u4e8e\u6295\u5f71\u53e3\u5f84\uff0c\u4e0e\u62a5\u8868\u73b0\u91d1\u6d41\u4e0d\u53ef\u76f4\u63a5\u6bd4\u8f83",
+   "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 37.72% \u8d85\u51fa MatureTech \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-8%, 35%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+  ],
+  "price_basis": {
+   "blocks_per_share": false,
+   "gate_status": "unverifiable",
+   "price_timestamp": "2026-11-23T10:48:17.189085+00:00",
+   "reason": null,
+   "reason_code": "price_timestamp_missing",
+   "reasons": [
+    "price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified"
+   ],
+   "share_effective_date": null,
+   "stale_window_days": 7.0,
+   "valuation_cutoff": "2026-11-24T00:00:00+00:00"
+  },
+  "projection_fcf_caliber_mismatch": true,
+  "solved_eligibility": {
+   "checks": {
+    "band_and_root_recorded": true,
+    "finite_price_and_shares": true,
+    "finite_target_wacc_tg": true,
+    "model_applicable": true,
+    "no_blocking_data_quality": true,
+    "outputs_finite": true,
+    "projection_inputs_ok": true,
+    "residual_within_tolerance": true,
+    "root_independently_recomputed": true,
+    "solver_converged": true
+   },
+   "failed": [],
+   "passed": true
+  },
+  "status": "Solved",
+  "value_per_share": 484.52
+ },
+ "cases": [
+  {
+   "case": "baseline",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "solved_ok",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "missing_ttm",
+   "error": null,
+   "evidence_qualification": "null",
+   "expected": "not_solved",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "[\"No TTM statement\", \"No TTM statement\"]",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": "Insufficient Data",
+   "value_per_share": null
+  },
+  {
+   "case": "missing_market",
+   "error": "AttributeError: 'NoneType' object has no attribute 'current_price'",
+   "evidence_qualification": "null",
+   "expected": "not_solved",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "null",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": null,
+   "value_per_share": null
+  },
+  {
+   "case": "missing_price",
+   "error": null,
+   "evidence_qualification": "null",
+   "expected": "not_solved",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "[\"Need valid current price to reverse-solve\", \"Current price missing (needed for WACC sanity)\"]",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": "Insufficient Data",
+   "value_per_share": null
+  },
+  {
+   "case": "zero_shares",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "not_solved",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_or_shares_invalid\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price or shares missing / non-finite / non-positive\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": null, \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "zero_revenue",
+   "error": null,
+   "evidence_qualification": "null",
+   "expected": "not_solved",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "[\"TTM revenue required\"]",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": "Insufficient Data",
+   "value_per_share": null
+  },
+  {
+   "case": "negative_fcf",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "not_solved",
+   "false_solved": true,
+   "fcf_base_quality": "{\"reason\": \"negative_base_fcf\", \"base_fcf\": -72513000000.0, \"operating_cash_flow\": 195878000000.0, \"capex\": -135921000000.0, \"capex_to_ocf\": 0.6939064111334606, \"note\": \"\\u26a0\\ufe0f \\u57fa\\u51c6 FCF \\u4e3a\\u8d1f\\uff08$-72.51B\\uff09\\uff1a\\u4ef7\\u683c\\u65e0\\u6cd5\\u7531\\u8d1f\\u73b0\\u91d1\\u6d41\\u89e3\\u91ca\\uff0c\\u9690\\u542b\\u589e\\u957f\\u4ec5\\u53cd\\u6620\\u663e\\u5f0f\\u671f\\u8def\\u5f84\\uff0c\\u4e0d\\u5e94\\u89e3\\u8bfb\\u4e3a\\u589e\\u957f\\u9884\\u671f\"}",
+   "growth_band_verdict": "DATA_QUALITY_WARNING",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF -59.96B \\u2212 SBC 12.56B = -72.51B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u26a0\\ufe0f \\u57fa\\u51c6 FCF \\u4e3a\\u8d1f\\uff08$-72.51B\\uff09\\uff1a\\u4ef7\\u683c\\u65e0\\u6cd5\\u7531\\u8d1f\\u73b0\\u91d1\\u6d41\\u89e3\\u91ca\\uff0c\\u9690\\u542b\\u589e\\u957f\\u4ec5\\u53cd\\u6620\\u663e\\u5f0f\\u671f\\u8def\\u5f84\\uff0c\\u4e0d\\u5e94\\u89e3\\u8bfb\\u4e3a\\u589e\\u957f\\u9884\\u671f\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $-72.51B \\u76f8\\u5dee 253%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "heavy_capex",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "not_solved",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "stale_price",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "blocked",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\", \"price-basis gate: price timestamp 2025-01-01T00:00:00+00:00 is older than the 7-day freshness window\"]",
+   "price_basis": "{\"gate_status\": \"price_stale\", \"reason_code\": \"price_before_stale_window\", \"blocks_per_share\": true, \"reason\": \"price-basis gate: price timestamp 2025-01-01T00:00:00+00:00 is older than the 7-day freshness window\", \"reasons\": [\"price timestamp 2025-01-01T00:00:00+00:00 is older than the 7-day freshness window\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2025-01-01T00:00:00+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Price Basis Unverified",
+   "value_per_share": null
+  },
+  {
+   "case": "future_price",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "blocked",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\", \"price-basis gate: price timestamp 2026-12-01T00:00:00+00:00 is after valuation cutoff 2026-11-24T00:00:00+00:00 (look-ahead)\"]",
+   "price_basis": "{\"gate_status\": \"price_future\", \"reason_code\": \"price_after_cutoff\", \"blocks_per_share\": true, \"reason\": \"price-basis gate: price timestamp 2026-12-01T00:00:00+00:00 is after valuation cutoff 2026-11-24T00:00:00+00:00 (look-ahead)\", \"reasons\": [\"price timestamp 2026-12-01T00:00:00+00:00 is after valuation cutoff 2026-11-24T00:00:00+00:00 (look-ahead)\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-12-01T00:00:00+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Price Basis Unverified",
+   "value_per_share": null
+  },
+  {
+   "case": "hostile_price_tz",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "blocked",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\", \"price-basis gate: price timestamp is not a trustworthy datetime (subclass or hostile tzinfo); its instant cannot be verified\"]",
+   "price_basis": "{\"gate_status\": \"evidence_untrusted\", \"reason_code\": \"price_timestamp_untrusted\", \"blocks_per_share\": true, \"reason\": \"price-basis gate: price timestamp is not a trustworthy datetime (subclass or hostile tzinfo); its instant cannot be verified\", \"reasons\": [\"price timestamp is not a trustworthy datetime (subclass or hostile tzinfo); its instant cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Price Basis Unverified",
+   "value_per_share": null
+  },
+  {
+   "case": "invalid_cutoff",
+   "error": "CutoffError: valuation cutoff is naive (no tzinfo); supply an aware UTC datetime",
+   "evidence_qualification": "null",
+   "expected": "blocked",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "null",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": null,
+   "value_per_share": null
+  },
+  {
+   "case": "currency_mismatch",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "quality_demoted",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_WITHIN_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 3.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $106.47B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 125%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "missing_history",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "not_solved",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 1.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u9690\\u542b FCF CAGR\\uff08TTM \\u53e3\\u5f84\\uff09\\u8d77\\u4e8e TTM 40.71B\\uff0c\\u800c\\u6295\\u5f71\\u9996\\u5e74\\u4e3a 64.97B\\uff081.60\\u00d7\\uff09\\u3002\\u8be5\\u589e\\u901f\\u4e3b\\u8981\\u53cd\\u6620\\u9996\\u5e74\\u53e3\\u5f84\\u8df3\\u53d8\\u800c\\u975e\\u6301\\u7eed\\u590d\\u5229\\u589e\\u957f\\uff0c\\u4e0d\\u5e94\\u6309\\u300c\\u5e02\\u573a\\u9884\\u671f\\u589e\\u901f\\u300d\\u89e3\\u8bfb\\uff1bYear 1 \\u2192 Year N \\u53e3\\u5f84 58.3% \\u4e0d\\u542b\\u8be5\\u8df3\\u53d8\\uff0c\\u4e8c\\u8005\\u9700\\u5e76\\u770b\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 68.48% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "missing_operating_income",
+   "error": null,
+   "evidence_qualification": "null",
+   "expected": "not_solved",
+   "false_solved": false,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": null,
+   "notes": "[\"TTM operating_income missing\"]",
+   "price_basis": "null",
+   "projection_fcf_caliber_mismatch": null,
+   "solved_eligibility": "null",
+   "status": "Insufficient Data",
+   "value_per_share": null
+  },
+  {
+   "case": "abnormal_margin",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "not_solved",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  },
+  {
+   "case": "provenance_mutation",
+   "error": null,
+   "evidence_qualification": "{\"status\": \"UNAVAILABLE_NO_EVIDENCE\", \"note\": \"T18-A05: \\u672a\\u63d0\\u4f9b qualification_context\\uff0cM1\\u2013M4 \\u8bc1\\u636e\\u8d44\\u683c\\u95e8\\u7981\\u672a\\u53c2\\u4e0e\\u672c\\u6b21\\u4f30\\u503c\\u3002\\u7ed3\\u679c\\u6570\\u503c\\u4e3a\\u672a\\u7ecf\\u8bc1\\u636e\\u6388\\u6743\\u7684\\u4f30\\u7b97\\uff08\\u72b6\\u6001\\u672a\\u88ab\\u6539\\u53d8\\uff09\\u3002\"}",
+   "expected": "evidence_blocked",
+   "false_solved": true,
+   "fcf_base_quality": "null",
+   "growth_band_verdict": "SOLVED_OUTSIDE_BASE_BAND",
+   "notes": "[\"\\u6ce8\\uff1a\\u53c2\\u8003 FCF \\u5df2\\u6309 SBC \\u5f52\\u4e00\\u5316\\uff08expense\\uff09\\u2014\\u2014\\u62a5\\u8868 TTM FCF 59.96B \\u2212 SBC 12.56B = 47.40B\\u3002\\u8be5\\u503c\\u4e3a\\u6865\\u63a5/\\u5c55\\u793a\\u53e3\\u5f84\\uff1b\\u8425\\u6536 CAGR \\u6c42\\u89e3\\u8d70\\u300c\\u8425\\u6536 \\u00d7 \\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u300d\\u8def\\u5f84\\uff0c\\u8425\\u4e1a\\u5229\\u6da6\\u7387\\u5df2\\u542b SBC \\u8d39\\u7528\\uff0c\\u6545\\u4e0d\\u91cd\\u590d\\u6263\\u51cf\", \"\\u6ce8\\uff1aMatureTech \\u7c7b\\u578b\\u7684\\u7ec8\\u503c\\u589e\\u957f\\u7387\\u53c2\\u8003\\u503c 2.50% \\u4e0e\\u524d\\u77bb DCF \\u5b9e\\u9645\\u4f7f\\u7528\\u7684 4.50% \\u4e0d\\u4e00\\u81f4\\uff1b\\u53cd\\u5411\\u6c42\\u89e3\\u5df2\\u7edf\\u4e00\\u91c7\\u7528 DCF \\u503c\\uff0c\\u4ee5\\u4fdd\\u8bc1\\u300c\\u9690\\u542b\\u589e\\u957f\\u300d\\u4e0e DCF \\u57fa\\u51c6\\u53ef\\u6bd4\", \"\\u6ce8\\uff1a\\u6295\\u5f71\\u9996\\u5e74 FCF $110.58B \\u4e0e\\u62a5\\u8868 TTM FCF $47.40B \\u76f8\\u5dee 133%\\u3002\\u6295\\u5f71\\u6309\\u300cNOPAT + \\u6298\\u65e7\\u644a\\u9500 \\u2212 \\u8d44\\u672c\\u5f00\\u652f \\u2212 \\u8425\\u8fd0\\u8d44\\u672c\\u53d8\\u52a8\\u300d\\u6784\\u5efa\\uff0c\\u5f53\\u6298\\u65e7\\u644a\\u9500\\u8fdc\\u5927\\u4e8e\\u8d44\\u672c\\u5f00\\u652f\\uff08\\u5982\\u5185\\u5bb9/\\u65e0\\u5f62\\u644a\\u9500\\u5bf9\\u5e94\\u7684\\u73b0\\u91d1\\u652f\\u51fa\\u5df2\\u8ba1\\u5165\\u7ecf\\u8425\\u73b0\\u91d1\\u6d41\\uff09\\u65f6\\uff0c\\u8be5\\u53e3\\u5f84\\u4f1a\\u9ad8\\u4e8e\\u62a5\\u8868 FCF\\uff1b\\u9690\\u542b\\u589e\\u957f\\u57fa\\u4e8e\\u6295\\u5f71\\u53e3\\u5f84\\uff0c\\u4e0e\\u62a5\\u8868\\u73b0\\u91d1\\u6d41\\u4e0d\\u53ef\\u76f4\\u63a5\\u6bd4\\u8f83\", \"\\u26a0\\ufe0f \\u9690\\u542b\\u8425\\u6536 CAGR 37.72% \\u8d85\\u51fa MatureTech \\u7684\\u7ecf\\u6d4e\\u5408\\u7406\\u533a\\u95f4 [-8%, 35%]\\uff1a\\u6570\\u5b66\\u4e0a\\u6709\\u89e3\\uff0c\\u4f46\\u8be5\\u589e\\u901f\\u5bf9\\u672c\\u5546\\u4e1a\\u6a21\\u5f0f\\u5c5e\\u9ad8\\u8981\\u6c42\\uff0c\\u4e0d\\u5b9c\\u76f4\\u63a5\\u4f5c\\u4e3a\\u6b63\\u5e38\\u4f30\\u503c\\u7ed3\\u8bba\"]",
+   "price_basis": "{\"gate_status\": \"unverifiable\", \"reason_code\": \"price_timestamp_missing\", \"blocks_per_share\": false, \"reason\": null, \"reasons\": [\"price carries no quote timestamp (market.as_of is fetch time, not quote time); price as-of validity cannot be verified\"], \"valuation_cutoff\": \"2026-11-24T00:00:00+00:00\", \"price_timestamp\": \"2026-11-23T10:48:17.189085+00:00\", \"share_effective_date\": null, \"stale_window_days\": 7.0}",
+   "projection_fcf_caliber_mismatch": true,
+   "solved_eligibility": "{\"passed\": true, \"checks\": {\"finite_price_and_shares\": true, \"finite_target_wacc_tg\": true, \"projection_inputs_ok\": true, \"model_applicable\": true, \"no_blocking_data_quality\": true, \"solver_converged\": true, \"residual_within_tolerance\": true, \"outputs_finite\": true, \"band_and_root_recorded\": true, \"root_independently_recomputed\": true}, \"failed\": []}",
+   "status": "Solved",
+   "value_per_share": 484.52
+  }
+ ],
+ "cutoff": "2026-11-24T00:00:00+00:00",
+ "hostile_serialization": {
+  "capture_hostile_property": [
+   null,
+   true
+  ],
+  "serialize_hostile_isoformat": [
+   null,
+   true
+  ]
+ },
+ "no_state_contamination": true,
+ "repo_head": "b326a5587887b75165acf4f3c4285e44d8178c03"
+}

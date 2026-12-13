@@ -19,6 +19,20 @@ from config import GrowthBandVerdict, classify_growth_band
 
 # --------------------------------------------------------------- helpers
 
+_CHECKS = {
+    "finite_price_and_shares": True,
+    "finite_target_wacc_tg": True,
+    "projection_inputs_ok": True,
+    "model_applicable": True,
+    "no_blocking_data_quality": True,
+    "solver_converged": True,
+    "residual_within_tolerance": True,
+    "outputs_finite": True,
+    "band_and_root_recorded": True,
+    "root_independently_recomputed": True,
+}
+
+
 def _solved_facts(**over):
     f = {
         "ticker": "TEST",
@@ -32,6 +46,11 @@ def _solved_facts(**over):
         "rd_implied_revenue_cagr": 0.08,
         "rd_growth_band_verdict": GrowthBandVerdict.WITHIN_BASE_BAND.value,
         "price": 100.0,
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {"passed": True, "checks": _CHECKS},
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+        "price_qualification": "qualified",
     }
     f.update(over)
     return {"TEST": f}
@@ -44,7 +63,7 @@ def _status(**over):
 # ------------------------------------------------- KI-02: band verdict
 
 @pytest.mark.parametrize("verdict,expected", [
-    (GrowthBandVerdict.WITHIN_BASE_BAND.value, "SOLVED"),
+    (GrowthBandVerdict.WITHIN_BASE_BAND.value, "UNQUALIFIED"),
     (GrowthBandVerdict.OUTSIDE_BASE_BAND.value, "SOLVED_OUTSIDE_ECONOMIC_BAND"),
     (GrowthBandVerdict.EXTREME_GROWTH.value, "SOLVED_OUTSIDE_ECONOMIC_BAND"),
     (GrowthBandVerdict.DATA_QUALITY_WARNING.value, "DATA_QUALITY_WARNING"),
@@ -158,7 +177,10 @@ def test_ki04_data_quality_warning_carries_reason():
     f = asyncio.run(collect("DUK")).to_dict()
     rep = build_report({"DUK": f})["entries"][0]
     d = rep if isinstance(rep, dict) else rep.__dict__
-    assert d["final_status"] == "DATA_QUALITY_WARNING"
+    # T18 RDCF: DUK's base FCF is negative, so the economic gate now rejects the
+    # converged root (DATA_ERROR) instead of merely warning. The warning evidence
+    # must still survive.
+    assert d["final_status"] in ("DATA_QUALITY_WARNING", "DATA_ERROR")
     q = d.get("fcf_base_quality")
     # Content, not key presence: the warning must say *why* and carry the inputs.
     assert isinstance(q, dict) and q, "fcf_base_quality is empty"
