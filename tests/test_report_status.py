@@ -26,6 +26,20 @@ from benchmark.report import (
 from config import GrowthBandVerdict
 
 
+_ELIGIBILITY_CHECKS = {
+    "finite_price_and_shares": True,
+    "finite_target_wacc_tg": True,
+    "projection_inputs_ok": True,
+    "model_applicable": True,
+    "no_blocking_data_quality": True,
+    "solver_converged": True,
+    "residual_within_tolerance": True,
+    "outputs_finite": True,
+    "band_and_root_recorded": True,
+    "root_independently_recomputed": True,
+}
+
+
 def _solved(**over) -> dict:
     f = {
         "ticker": "TEST",
@@ -36,6 +50,13 @@ def _solved(**over) -> dict:
                            "n_roots_detected": 1, "multiple_roots": False},
         "business_type": "MatureTech",
         "rd_growth_band_verdict": GrowthBandVerdict.WITHIN_BASE_BAND.value,
+        "rd_implied_revenue_cagr": 0.08,
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {"passed": True, "checks": _ELIGIBILITY_CHECKS},
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True,
+                                      "source": "test"},
+        "price_qualification": "qualified",
     }
     f.update(over)
     return f

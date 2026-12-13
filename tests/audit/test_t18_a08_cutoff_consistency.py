@@ -184,7 +184,8 @@ class TestSingleLiveCutoff:
             pass
 
         class _FakeRouter:
-            def run_all(self, data, profile, *, valuation_cutoff=None):
+            def run_all(self, data, profile, *, valuation_cutoff=None,
+                        qualification_context=None, qualified_snapshot=None):
                 captured["router"] = valuation_cutoff
                 raise _Stop()
 

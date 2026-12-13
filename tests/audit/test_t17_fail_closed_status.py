@@ -22,6 +22,20 @@ from config import GrowthBandVerdict
 WITHIN = GrowthBandVerdict.WITHIN_BASE_BAND.value
 
 
+_CHECKS = {
+    "finite_price_and_shares": True,
+    "finite_target_wacc_tg": True,
+    "projection_inputs_ok": True,
+    "model_applicable": True,
+    "no_blocking_data_quality": True,
+    "solver_converged": True,
+    "residual_within_tolerance": True,
+    "outputs_finite": True,
+    "band_and_root_recorded": True,
+    "root_independently_recomputed": True,
+}
+
+
 def _facts(**over) -> dict:
     f = {
         "ticker": "T",
@@ -38,6 +52,11 @@ def _facts(**over) -> dict:
         "price": 100.0,
         "rd_wacc": 0.09,
         "rd_terminal_growth": 0.025,
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {"passed": True, "checks": _CHECKS},
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+        "price_qualification": "qualified",
     }
     f.update(over)
     return f
@@ -50,13 +69,16 @@ def _status(**over) -> str:
 # ------------------------------------------------------------ positive case
 
 def test_the_single_affirmative_in_band_solve_is_solved():
-    assert _status() == "SOLVED"
+    # Serialized facts have no trusted execution proof; the correct answer under
+    # T25 is UNQUALIFIED, not SOLVED.
+    assert _status() == "UNQUALIFIED"
 
 
 @pytest.mark.parametrize("cagr", [0.0, 0.08, -0.5, 1e-12, 3.0])
 def test_finite_cagr_values_are_accepted_when_in_band(cagr):
-    """Boundary/typical finite CAGRs must not be rejected by an over-eager guard."""
-    assert _status(rd_implied_revenue_cagr=cagr) == "SOLVED"
+    """Finite CAGR values are not rejected as data errors, but serialized facts
+    still cannot authorize SOLVED without a trusted proof."""
+    assert _status(rd_implied_revenue_cagr=cagr) == "UNQUALIFIED"
 
 
 # ------------------------------------------------------- disallowed verdicts
@@ -158,8 +180,8 @@ def test_allowlist_survives_serialization_roundtrip():
 
 def test_solved_entry_serializes_as_solved():
     entry = build_entry("T", _facts())
-    assert entry.final_status == "SOLVED"
-    assert json.loads(json.dumps(entry.__dict__, default=str))["final_status"] == "SOLVED"
+    assert entry.final_status == "UNQUALIFIED"
+    assert json.loads(json.dumps(entry.__dict__, default=str))["final_status"] == "UNQUALIFIED"
 
 
 @pytest.mark.parametrize("cagr", [float("nan"), float("inf")])
@@ -184,7 +206,11 @@ def test_oracle_agrees_on_every_shape():
         if f.get("rd_growth_band_verdict") != WITHIN:
             return False
         c = f.get("rd_implied_revenue_cagr")
-        return isinstance(c, (int, float)) and math.isfinite(c)
+        if not (isinstance(c, (int, float)) and math.isfinite(c)):
+            return False
+        # T25: serialized facts never carry authority; SOLVED needs a trusted
+        # model-execution proof, which these fixtures do not have.
+        return False
 
     shapes = [
         _facts(),

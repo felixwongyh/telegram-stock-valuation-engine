@@ -77,6 +77,10 @@ class ImpliedExpectations:
     terminal_value_inflated: Optional[bool] = None
     implied_constraint_notes: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    # T25: qualified outputs vs diagnostic-only solver outputs.
+    final_status: Optional[str] = None
+    qualified: bool = False
+    diagnostic_only: bool = False
 
 
 @dataclass
@@ -157,6 +161,19 @@ class ExpectationAnalyzer:
                     "价格基准不可用：每股估值与隐含解已撤下（price-basis gate）"
                 ],
             )
+        # T25 P1: an unqualified result may retain solver diagnostics internally,
+        # but they are labelled diagnostic and never presented as a qualified
+        # market expectation. The dashboard renders the label.
+        from analysis.final_qualification import validate_current_result_qualification
+
+        final_q = validate_current_result_qualification(
+            result, data, valuation_cutoff=valuation_cutoff
+        )
+        unqualified = final_q.final_status != "SOLVED"
+        unqualified_note = (
+            "最终资格未通过：隐含增长/利润率/WACC 仅为未资格化诊断值，不作为估值结论发布"
+            if unqualified else ""
+        )
         ie = result.breakdown.get("implied_expectations") or {}
 
         def _val(key: str) -> Optional[float]:
@@ -216,6 +233,9 @@ class ExpectationAnalyzer:
             solver_meta=result.breakdown.get("solver_meta"),
             current_price=data.market.current_price,
             reverse_dcf_status=result.status.value,
+            final_status=final_q.final_status,
+            qualified=not unqualified,
+            diagnostic_only=unqualified,
             implied_operating_margin=_val("implied_operating_margin"),
             implied_operating_margin_status=_status("implied_operating_margin"),
             implied_fcf_margin=_val("implied_fcf_margin"),
@@ -233,8 +253,10 @@ class ExpectationAnalyzer:
             ),
             terminal_fcf_negative=bool(tv_suppressed) if tv_suppressed is not None else None,
             terminal_value_inflated=bool(tv_inflated) if tv_inflated is not None else None,
-            implied_constraint_notes=constraint_notes,
-            notes=result.notes,
+            implied_constraint_notes=(
+                list(constraint_notes) + ([unqualified_note] if unqualified_note else [])
+            ),
+            notes=list(result.notes) + ([unqualified_note] if unqualified_note else []),
         )
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:

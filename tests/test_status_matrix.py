@@ -40,8 +40,11 @@ def _pin_snapshot_env():
 # state, and the day AMD is restored the suite would keep passing while the
 # matrix stayed wrong. ``KNOWN_MISSING`` makes the gap a visible expectation.
 EXPECTED = {
-    "Solved": 31,
+    # T18 RDCF economic gate: ten converged roots are refused because the
+    # projection FCF does not reconcile with reported FCF or base FCF <= 0.
+    "Solved": 21,
     "No Solution In Range": 9,
+    "Data Inconsistent (FCF Caliber)": 10,
 }
 #: ticker -> substring the recorded failure must contain.
 KNOWN_MISSING = {
@@ -76,6 +79,10 @@ def test_status_tally_is_stable(facts) -> None:
     tally = Counter(v.get("rd_status") for v in facts.values())
     assert tally.get("Solved", 0) == EXPECTED["Solved"]
     assert tally.get("No Solution In Range", 0) == EXPECTED["No Solution In Range"]
+    assert (
+        tally.get("Data Inconsistent (FCF Caliber)", 0)
+        == EXPECTED["Data Inconsistent (FCF Caliber)"]
+    )
 
 
 def test_the_only_data_gap_is_the_known_one(facts) -> None:

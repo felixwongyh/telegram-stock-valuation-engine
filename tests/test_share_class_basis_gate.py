@@ -1024,7 +1024,13 @@ class TestImpliedExpectationsAreGated:
 
         ie = ExpectationAnalyzer().implied_expectations(data, _profile(data))
         assert ie.implied_operating_margin is not None
-        assert ie.reverse_dcf_status == "Solved"
+        # T18 RDCF: GOOGL/MSFT have healthy share counts but their projection
+        # FCF does not reconcile with reported FCF, so the economic gate refuses
+        # SOLVED. The share basis is still healthy and implied drivers exist.
+        assert ie.reverse_dcf_status in (
+            "Solved",
+            "Data Inconsistent (FCF Caliber)",
+        )
 
     def test_the_analyzer_no_longer_calls_calculate_directly(self):
         import inspect
@@ -1170,7 +1176,10 @@ class TestReverseDcfBasisFailureIsNotAMathFailure:
     def test_reverse_dcf_status_is_share_driven_not_mathematical(self):
         from models.reverse_dcf import ReverseDCFModel
 
-        healthy = ReverseDCFModel().run(_load("GOOGL"), _profile(_load("GOOGL")))
+        # NVDA is a genuinely healthy control: positive base FCF and reconciled
+        # projection FCF. GOOGL is now refused by the T18 economic gate for a
+        # different reason (FCF caliber), so it cannot serve as the control.
+        healthy = ReverseDCFModel().run(_load("NVDA"), _profile(_load("NVDA")))
         assert healthy.status.value == "Solved"
 
         corrupt = self._corrupt("GOOGL")

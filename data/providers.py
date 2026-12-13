@@ -1265,10 +1265,10 @@ class YahooFinanceProvider:
     # field such as ``MarketData.instrument_type``). A cache written under an
     # older schema is discarded rather than decoded into an object that silently
     # lacks the new field.
-    _CACHE_SCHEMA_VERSION = 5
+    _CACHE_SCHEMA_VERSION = 6
 
     _ANNUAL_TIMESERIES = [
-        "TotalRevenue", "NetIncome", "GrossProfit",
+        "TotalRevenue", "OperatingRevenue", "NetIncome", "GrossProfit",
         "EBIT", "EBITDA", "FreeCashFlow",
         "OperatingCashFlow", "CapitalExpenditure",
         # Reported working-capital movement. Without it the ΔNWC line falls back
@@ -1291,7 +1291,7 @@ class YahooFinanceProvider:
         "OtherCurrentLiabilities",
     ]
     _QUARTERLY_TIMESERIES = [
-        "TotalRevenue", "NetIncome", "GrossProfit",
+        "TotalRevenue", "OperatingRevenue", "NetIncome", "GrossProfit",
         "FreeCashFlow", "OperatingCashFlow", "CapitalExpenditure",
         # Needed for a TTM that is a real sum of the last four quarters rather
         # than an approximation from the latest annual. SBC and ΔNWC are
@@ -1566,6 +1566,15 @@ class YahooFinanceProvider:
                 return None
             data = self._data_from_jsonable(blob)
             if data is not None:
+                # A cache written before the OperatingRevenue mapping has no TTM
+                # revenue. Treat it as a miss so the fixed provider can refetch;
+                # a frozen run then fails closed instead of valuing an empty
+                # statement.
+                if data.ttm is not None and data.ttm.revenue is None:
+                    log.debug(
+                        f"Yahoo cache for {ticker_u} has no TTM revenue; refetching"
+                    )
+                    return None
                 log.debug(f"Yahoo cache hit for {ticker_u} (age={age/60:.1f}min)")
                 return self._suppress_bank_operating_income(data)
         except Exception as e:
@@ -2260,7 +2269,25 @@ class YahooFinanceProvider:
                 val = -abs(v["value"]) if neg else v["value"]
                 periods[p_end][field_name] = val
 
-        _add("revenue", "TotalRevenue")
+        def _add_alias(field_name: str, ts_keys: tuple[str, ...], neg: bool = False) -> None:
+            """Fill a field from equivalent provider names without double-counting.
+
+            Yahoo currently returns ``annualOperatingRevenue`` /
+            ``quarterlyOperatingRevenue`` while ``TotalRevenue`` is empty. The
+            two names are the same reported top-line concept, so the first
+            non-empty source wins per period; a later alias only fills periods
+            the preferred source did not supply.
+            """
+            for ts_key in ts_keys:
+                for v in ts_data.get(f"{prefix}{ts_key}", []):
+                    p_end = v["period_end"]
+                    periods.setdefault(p_end, {"period_end": p_end})
+                    if field_name in periods[p_end]:
+                        continue
+                    val = -abs(v["value"]) if neg else v["value"]
+                    periods[p_end][field_name] = val
+
+        _add_alias("revenue", ("TotalRevenue", "OperatingRevenue"))
         _add("gross_profit", "GrossProfit")
         _add("ebit", "EBIT")
         _add("operating_income", "OperatingIncome")

@@ -36,7 +36,7 @@ results: Dict[str, Any] = {"share_count": {}, "capm_beta": {}, "regression": {}}
 # ===========================================================================
 # PART 1 — Share Count Tests
 # ===========================================================================
-def test_share_count(ticker: str) -> Dict[str, Any]:
+def _test_share_count(ticker: str) -> Dict[str, Any]:
     """Test SEC share count retrieval for one ticker."""
     from data.share_count_engine import ShareCountEngine
 
@@ -289,7 +289,7 @@ def main() -> None:
     test_tickers = ["SOFI", "HOOD", "PYPL", "COIN", "JPM", "BAC", "WFC"]
     for ticker in test_tickers:
         print(f"\n  Testing {ticker} ...")
-        r = test_share_count(ticker)
+        r = _test_share_count(ticker)
         results["share_count"][ticker] = r
 
         checks = r.get("checks", {})

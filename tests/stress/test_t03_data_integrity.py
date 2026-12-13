@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from analysis.final_qualification import FINAL_QUALIFICATION_SCHEMA
 from benchmark.report import SOLVED, _final_status
 from config import GrowthBandVerdict
 
@@ -85,6 +86,21 @@ def universe():
             # T17/T16-01: the report now refuses SOLVED without a finite implied
             # CAGR, so the fixture must supply the value the real collector does.
             "rd_implied_revenue_cagr": bd.get("implied_revenue_cagr"),
+            # T23: the fixture must carry the same M1–M5 evidence contract as
+            # the collector; otherwise the report correctly fails closed.
+            "qualification_contract_version": FINAL_QUALIFICATION_SCHEMA,
+            "rd_economic_validity": bd.get("economic_validity") or {},
+            "rd_solved_eligibility": bd.get("solved_eligibility") or {},
+            "rd_evidence_qualification": bd.get("evidence_qualification") or {},
+            "rd_financial_qualification": bd.get("financial_qualification") or {},
+            "rd_fcf_base_quality": bd.get("fcf_base_quality") or {},
+            "rd_base_fcf": bd.get("base_fcf"),
+            "rd_projection_vs_reported_fcf": bd.get("projection_vs_reported_fcf") or {},
+            "price": data.market.current_price,
+            "shares_ttm": data.ttm.shares_outstanding if data.ttm else None,
+            "revenue": data.ttm.revenue if data.ttm else None,
+            "currency_mismatch": list(bd.get("currency_mismatch") or []),
+            "price_qualification": bd.get("price_qualification"),
         }
         final, _reason = _final_status(facts, None)
         out[t] = (r.status.value, bd.get("growth_band_verdict"), final)

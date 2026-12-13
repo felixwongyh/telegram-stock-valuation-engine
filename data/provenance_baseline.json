@@ -1,69 +1,103 @@
 {
   "COGS_FROM_REVENUE_MINUS_GROSS_PROFIT": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "2fdd56a5dfa6ae24",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "EBIT_FROM_OPERATING_INCOME": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "9c8589fdd87bb61e",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "EBIT_PLUS_DA": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "72d3434f94dfa6cb",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "EPS_FROM_NI_OVER_SHARES": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "9352cd12306de46a",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "FCF_FROM_OCF_PLUS_CAPEX": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "a0bca21844df31c8",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "GROSS_PROFIT_FROM_REVENUE_MINUS_COGS": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "76fa5aa42e94e4f3",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "NI_PLUS_INTEREST_PLUS_TAX": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "0aa5a4b93da53a25",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "NWC_FROM_NOPAT_DA_CAPEX_FCF": {
+    "dependency_count": 3,
+    "dependency_fingerprint": "fa862e87d76e93f2",
     "fingerprint": "fdd31b18b09e78bf",
     "version": "1"
   },
   "OCF_FROM_FCF_MINUS_CAPEX": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "c39e842ce0197033",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "PRIOR_MARGIN_FALLBACK": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "9b9b0637b10d207c",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "REVENUE_X_PRIOR_DA_RATIO": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "3334d615643a9397",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "REVENUE_X_PRIOR_INTEREST_RATIO": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "42e7aaefedcb2b6a",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "REVENUE_X_PRIOR_MARGIN": {
-    "fingerprint": "d88816b77da1f2f4",
+    "dependency_count": 5,
+    "dependency_fingerprint": "6c1ba4865966ec54",
+    "fingerprint": "cef2a2b968f355be",
     "version": "1"
   },
   "REVENUE_X_PRIOR_TAX_RATIO": {
+    "dependency_count": 10,
+    "dependency_fingerprint": "bd1ecb2dd7a78f2c",
     "fingerprint": "0de50942264d7068",
     "version": "1"
   },
   "TTM_EPS_SUM_4Q": {
+    "dependency_count": 1,
+    "dependency_fingerprint": "c42fe33314d73daa",
     "fingerprint": "0202bb50c5efd31f",
     "version": "1"
   },
   "TTM_FROM_LATEST_ANNUAL": {
+    "dependency_count": 14,
+    "dependency_fingerprint": "815f98fe7088faa4",
     "fingerprint": "2d59f0f92998ed7a",
     "version": "3"
   },
   "TTM_SUM_4Q": {
+    "dependency_count": 11,
+    "dependency_fingerprint": "5736b2e9fe25fd5d",
     "fingerprint": "f2e4076edd0f4698",
     "version": "2"
   }

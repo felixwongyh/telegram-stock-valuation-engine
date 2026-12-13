@@ -58,6 +58,8 @@ class ModelRouter:
         model_names: Optional[List[str]] = None,
         *,
         valuation_cutoff: Any = None,
+        qualification_context: Any = None,
+        qualified_snapshot: Any = None,
     ) -> Dict[str, ValuationResult]:
         results: Dict[str, ValuationResult] = {}
         names = model_names or profile.applicable_models
@@ -68,7 +70,13 @@ class ModelRouter:
                 continue
             try:
                 # T18-A08: one task cutoff, shared by every model in the run.
-                r = mdl.run(data, profile, valuation_cutoff=valuation_cutoff)
+                model_kwargs: Dict[str, Any] = {"valuation_cutoff": valuation_cutoff}
+                if name == "ReverseDCF":
+                    if qualification_context is not None:
+                        model_kwargs["qualification_context"] = qualification_context
+                    if qualified_snapshot is not None:
+                        model_kwargs["qualified_snapshot"] = qualified_snapshot
+                r = mdl.run(data, profile, **model_kwargs)
                 results[name] = r
             except Exception as e:
                 log.exception(f"Model {name} failed: {e}")

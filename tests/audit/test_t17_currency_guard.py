@@ -121,6 +121,20 @@ def test_solver_does_not_demote_a_consistent_dataset():
 
 # --------------------------------------------------------------- report layer
 
+_CHECKS = {
+    "finite_price_and_shares": True,
+    "finite_target_wacc_tg": True,
+    "projection_inputs_ok": True,
+    "model_applicable": True,
+    "no_blocking_data_quality": True,
+    "solver_converged": True,
+    "residual_within_tolerance": True,
+    "outputs_finite": True,
+    "band_and_root_recorded": True,
+    "root_independently_recomputed": True,
+}
+
+
 def _facts(**over):
     f = {
         "ticker": "T",
@@ -129,6 +143,11 @@ def _facts(**over):
                            "search_bounds": [0, 1], "solver_method": "brentq"},
         "rd_growth_band_verdict": GrowthBandVerdict.WITHIN_BASE_BAND.value,
         "rd_implied_revenue_cagr": 0.08,
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {"passed": True, "checks": _CHECKS},
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+        "price_qualification": "qualified",
     }
     f.update(over)
     return f
@@ -156,12 +175,13 @@ def test_report_currency_guard_independent_of_solver_gate():
 
 def test_report_allows_solved_when_no_mismatch():
     status, _ = _final_status(_facts(currency_mismatch=[]), None)
-    assert status == "SOLVED"
+    # No trusted execution proof: serialized facts are diagnostic only.
+    assert status == "UNQUALIFIED"
 
 
 def test_empty_or_missing_mismatch_does_not_block():
-    assert _final_status(_facts(), None)[0] == "SOLVED"
-    assert _final_status(_facts(currency_mismatch=None), None)[0] == "SOLVED"
+    assert _final_status(_facts(), None)[0] == "UNQUALIFIED"
+    assert _final_status(_facts(currency_mismatch=None), None)[0] == "UNQUALIFIED"
 
 
 # ----------------------------------------------- Approximate must not crash

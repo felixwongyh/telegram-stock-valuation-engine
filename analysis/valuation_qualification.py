@@ -499,6 +499,25 @@ class ValuationEvidenceContext:
     derived_mappings: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     require_concept_mapping: bool = True
     policy: Any = _ff.FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY
+    # T29 target binding: the context must identify the exact security and
+    # share-count basis it supports. Missing values fail closed in the builder.
+    ticker: Optional[str] = None
+    security_identifier: Optional[str] = None
+    fx_conversions: Optional[Mapping[str, Any]] = None
+    share_basis: Optional[str] = None
+    share_concept: Optional[str] = None
+    provenance_digest: Optional[str] = None
+    # T31: the explicit reporting currency of the evidence snapshot. A missing
+    # or unverified currency is a refusal, never an implicit USD assumption.
+    currency: Optional[str] = None
+    # Immutable source records established by ingestion: accession ->
+    # {cik, period_end, filed, source_sha256}. A context without a matching
+    # record cannot be qualified.
+    source_records: Dict[str, Any] = field(default_factory=dict)
+    # T35: digest of the complete valuation data snapshot (TTM, annual,
+    # quarterly, market) this context authorizes.  A context is reusable only
+    # while the data the model will read hashes to this exact value.
+    valuation_input_digest: Optional[str] = None
 
 
 def qualify_valuation_inputs(

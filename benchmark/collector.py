@@ -120,6 +120,32 @@ class TickerFacts:
     #: Which FCF convention produced the base (reported / derived / +sbc).
     rd_fcf_source: Optional[str] = None
 
+    # ---- T23 final qualification evidence ---------------------------------
+    #: Version of the authoritative final qualification contract. Missing or
+    #: stale means a legacy record; it cannot become final SOLVED without
+    #: requalification.
+    qualification_contract_version: Optional[str] = None
+    #: Full serialized economic gate result (passed/failed/base/gap).
+    rd_economic_validity: dict = field(default_factory=dict)
+    #: Full serialized SOLVED eligibility result (ten clauses).
+    rd_solved_eligibility: dict = field(default_factory=dict)
+    #: M1–M5 evidence qualification payload. Missing is never success.
+    rd_evidence_qualification: dict = field(default_factory=dict)
+    #: Financial qualification payload (currency / FCF base quality).
+    rd_financial_qualification: dict = field(default_factory=dict)
+    #: T25 production evidence-builder outcome. ``UNAVAILABLE_NO_EVIDENCE`` is
+    #: a refusal to qualify, never an implicit pass.
+    rd_evidence_build_status: Optional[str] = None
+    rd_evidence_build_reasons: list = field(default_factory=list)
+    valuation_cutoff: Optional[str] = None
+    model_version: Optional[str] = None
+    config_version: Optional[str] = None
+    evidence_fingerprint: Optional[str] = None
+    #: Authoritative final decision, recomputed by the final engine.
+    final_qualification: dict = field(default_factory=dict)
+    final_status: Optional[str] = None
+    final_status_reason: Optional[str] = None
+
     # ---- beta chain (Stage 3): raw -> adjusted -> used, never collapsed ----
     beta_raw: Optional[float] = None
     beta_adjusted: Optional[float] = None
@@ -186,8 +212,43 @@ def _num(x: Any) -> Optional[float]:
     return v
 
 
+def _finalize_facts(facts: TickerFacts, *, trusted: Any = None) -> TickerFacts:
+    """Attach the authoritative final qualification to every collected fact.
+
+    This runs on every return path, including fetch failures and routed-out
+    names, so no caller can see a facts row without a final decision.
+    """
+    try:
+        from analysis.final_qualification import (
+            FINAL_QUALIFICATION_SCHEMA,
+            evaluate_final_qualification,
+        )
+
+        facts.qualification_contract_version = FINAL_QUALIFICATION_SCHEMA
+        qualification = evaluate_final_qualification(facts.to_dict(), trusted=trusted)
+        facts.final_qualification = qualification.as_dict()
+        facts.final_status = qualification.final_status
+        facts.final_status_reason = qualification.reason_text()
+    except Exception as exc:  # noqa: BLE001 - final gate fails closed
+        facts.final_status = "DATA_ERROR"
+        facts.final_status_reason = (
+            f"final qualification failed: {type(exc).__name__}: {exc}"
+        )
+        facts.final_qualification = {
+            "schema_version": "t23-final-qualification-v1",
+            "final_status": "DATA_ERROR",
+            "reason": facts.final_status_reason,
+        }
+    return facts
+
+
 async def collect(
-    ticker: str, *, fetch: bool = True, valuation_cutoff: Any = None
+    ticker: str,
+    *,
+    fetch: bool = True,
+    valuation_cutoff: Any = None,
+    qualification_context: Any = None,
+    qualified_snapshot: Any = None,
 ) -> TickerFacts:
     """Run the real pipeline for ``ticker`` and capture facts.
 
@@ -207,10 +268,11 @@ async def collect(
     if valuation_cutoff is None:
         from analysis.price_basis_qualification import live_valuation_cutoff
         valuation_cutoff = live_valuation_cutoff()
+    facts.valuation_cutoff = str(valuation_cutoff)
 
     if not fetch:
         facts.fetch_error = "fetch disabled"
-        return facts
+        return _finalize_facts(facts)
 
     try:
         data = await YahooFinanceProvider().get_financial_data(ticker)
@@ -219,7 +281,7 @@ async def collect(
 
         facts.fetch_error = f"{type(e).__name__}: {e}"
         facts.failure_kind = getattr(e, "kind", None) or classify_failure(e)
-        return facts
+        return _finalize_facts(facts)
 
     facts.fetch_ok = True
     try:
@@ -227,10 +289,32 @@ async def collect(
         data = DataValidator.validate(data)
     except Exception as e:  # noqa: BLE001
         facts.fetch_error = f"normalize/validate failed: {type(e).__name__}: {e}"
-        return facts
+        return _finalize_facts(facts)
 
     ttm = _g(data, "ttm")
     mkt = _g(data, "market")
+
+    # T25 P0-3: one authoritative builder validates any supplied M1–M5
+    # context against the actual statement values before the model sees it.
+    try:
+        from analysis.evidence_context_builder import build_qualification_context
+
+        _built = build_qualification_context(
+            data,
+            ticker=ticker,
+            cutoff=valuation_cutoff,
+            qualification_context=qualification_context,
+            qualified_snapshot=qualified_snapshot,
+        )
+        facts.rd_evidence_build_status = _built.status
+        facts.rd_evidence_build_reasons = list(_built.reasons)
+        qualification_context = _built.context
+        qualified_snapshot = _built.snapshot
+    except Exception as exc:  # noqa: BLE001 - builder failure is a refusal
+        facts.rd_evidence_build_status = "REJECTED"
+        facts.rd_evidence_build_reasons = [f"BUILDER_ERROR:{type(exc).__name__}"]
+        qualification_context = None
+        qualified_snapshot = None
 
     facts.price = _num(_g(mkt, "current_price"))
     # T18-A07: capture the genuine quote instant and the price-basis
@@ -316,16 +400,20 @@ async def collect(
         )
     except Exception as e:  # noqa: BLE001
         facts.notes.append(f"classification failed: {type(e).__name__}: {e}")
-        return facts
+        return _finalize_facts(facts)
 
     # ---- models ----
     try:
         results = ModelRouter().run_all(
-            data, profile, valuation_cutoff=valuation_cutoff
+            data,
+            profile,
+            valuation_cutoff=valuation_cutoff,
+            qualification_context=qualification_context,
+            qualified_snapshot=qualified_snapshot,
         )
     except Exception as e:  # noqa: BLE001
         facts.notes.append(f"router failed: {type(e).__name__}: {e}")
-        return facts
+        return _finalize_facts(facts)
 
     rd = results.get("ReverseDCF")
     if rd is None:
@@ -381,6 +469,22 @@ async def collect(
         facts.rd_fcf_base_quality = bd.get("fcf_base_quality") or {}
         facts.rd_fcf_source = bd.get("fcf_source")
         facts.currency_mismatch = list(bd.get("currency_mismatch") or [])
+        # T23: the economic gate, eligibility gate and evidence gate are
+        # serialized, not inferred from the solver status.
+        facts.rd_economic_validity = dict(bd.get("economic_validity") or {})
+        facts.rd_solved_eligibility = dict(bd.get("solved_eligibility") or {})
+        facts.rd_evidence_qualification = dict(
+            bd.get("evidence_qualification") or {}
+        )
+        facts.rd_financial_qualification = dict(
+            bd.get("financial_qualification") or {}
+        )
+        facts.model_version = _g(rd, "model_name")
+        facts.config_version = _g(mkt, "currency")
+        _ev = bd.get("evidence_qualification") or {}
+        facts.evidence_fingerprint = (
+            _ev.get("fingerprint") if isinstance(_ev, dict) else None
+        )
 
     dcf = results.get("DCF")
     if dcf is not None:
@@ -463,7 +567,10 @@ async def collect(
             str(_g(m, "name") or m) for m in mism
         ]
 
-    return facts
+    return _finalize_facts(
+        facts,
+        trusted=getattr(rd, "_qualification_authority", None),
+    )
 
 
 __all__ = ["TickerFacts", "collect"]

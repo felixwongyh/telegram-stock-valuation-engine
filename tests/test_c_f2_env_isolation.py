@@ -127,15 +127,23 @@ def test_repeated_setup_teardown_does_not_accumulate_state() -> None:
 
 
 def test_nested_pins_restore_to_the_outer_value() -> None:
+    # Some frozen-snapshot suites pin the process environment for their module
+    # via setdefault. Start this isolation check from a known clean state and
+    # restore whatever was there so the check does not depend on test order.
+    prior_snapshot = os.environ.pop("UVE_SNAPSHOT_ID", None)
     os.environ[ENV] = "0"
-    with snapshot_pinned():
-        assert os.environ[ENV] == "1"
-        assert os.environ["UVE_SNAPSHOT_ID"] == SNAPSHOT_ID
+    try:
         with snapshot_pinned():
             assert os.environ[ENV] == "1"
-        assert os.environ[ENV] == "1", "inner teardown must not undo the outer pin"
-    assert os.environ[ENV] == "0"
-    assert "UVE_SNAPSHOT_ID" not in os.environ
+            assert os.environ["UVE_SNAPSHOT_ID"] == SNAPSHOT_ID
+            with snapshot_pinned():
+                assert os.environ[ENV] == "1"
+            assert os.environ[ENV] == "1", "inner teardown must not undo the outer pin"
+        assert os.environ[ENV] == "0"
+        assert "UVE_SNAPSHOT_ID" not in os.environ
+    finally:
+        if prior_snapshot is not None:
+            os.environ["UVE_SNAPSHOT_ID"] = prior_snapshot
 
 
 # ------------------------------------------------------- the leak detector

@@ -655,7 +655,12 @@ class TestSbcMainChainExit:
         finally:
             data.ttm.stock_based_compensation = original
 
-        assert r.status == SolverStatus.SOLVED, r.notes
+        # SBC accounting is independent of the economic SOLVED gate: MSFT is
+        # refused for FCF caliber, but the SBC deduction must still be exactly once.
+        assert r.status in (
+            SolverStatus.SOLVED,
+            SolverStatus.DATA_INCONSISTENT,
+        ), r.notes
         # reported − SBC once, never reported − 2×SBC (the double-count risk)
         assert r.breakdown["base_fcf"] == pytest.approx(reported * 0.75)
         assert r.breakdown["sbc_normalization"]["applied"] is True

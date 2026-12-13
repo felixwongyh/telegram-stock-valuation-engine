@@ -74,7 +74,11 @@ def test_isolated_ticker_matches_full_run_value() -> None:
     Uses the frozen raw facts from the full run as the reference; a mismatch
     would mean shared state leaked between tickers.
     """
-    path = "benchmark/results/raw_facts.json"
+    # The reference must come from the same frozen snapshot as the isolated run;
+    # the live campaign file may be a later snapshot.
+    path = "benchmark/results/raw_facts_20261123.json"
+    if not os.path.exists(path):
+        path = "benchmark/results/raw_facts.json"
     if not os.path.exists(path):
         pytest.skip("no recorded full-run facts to compare against")
     full = json.load(open(path))

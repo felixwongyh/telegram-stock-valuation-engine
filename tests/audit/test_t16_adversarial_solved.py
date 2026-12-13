@@ -14,18 +14,22 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import os
 from dataclasses import dataclass
 
 import pytest
 
+from benchmark.report import build_report
+from config import GrowthBandVerdict
+from tests._snapshot_support import snapshot_pinned
+
 logging.disable(logging.CRITICAL)
 
-os.environ.setdefault("UVE_SNAPSHOT_ID", "20261123")
-os.environ.setdefault("UVE_FREEZE_CACHE", "1")
 
-from benchmark.report import build_report  # noqa: E402
-from config import GrowthBandVerdict  # noqa: E402
+@pytest.fixture(scope="module", autouse=True)
+def _pin_snapshot_env():
+    with snapshot_pinned("20261123"):
+        yield
+
 
 RESIDUAL_TOL = 1e-4
 
@@ -58,7 +62,38 @@ def oracle_is_solved(facts: dict) -> bool:
     cagr = facts.get("rd_implied_revenue_cagr")
     if not isinstance(cagr, (int, float)) or cagr != cagr:
         return False
-    return True
+    if facts.get("qualification_contract_version") != "t25-trusted-final-qualification-v1":
+        return False
+    economic = facts.get("rd_economic_validity") or {}
+    if economic.get("passed") is not True or economic.get("failed"):
+        return False
+    eligibility = facts.get("rd_solved_eligibility") or {}
+    if eligibility.get("passed") is not True:
+        return False
+    evidence = facts.get("rd_evidence_qualification") or {}
+    if evidence.get("ok") is not True:
+        return False
+    if str(evidence.get("status", "")).lower() != "qualified":
+        return False
+    if facts.get("price_qualification") != "qualified":
+        return False
+    # T25: serialized facts never carry authority. SOLVED requires a trusted
+    # model-execution proof, which this oracle cannot see in a facts mapping.
+    return False
+
+
+_CHECKS = {
+    "finite_price_and_shares": True,
+    "finite_target_wacc_tg": True,
+    "projection_inputs_ok": True,
+    "model_applicable": True,
+    "no_blocking_data_quality": True,
+    "solver_converged": True,
+    "residual_within_tolerance": True,
+    "outputs_finite": True,
+    "band_and_root_recorded": True,
+    "root_independently_recomputed": True,
+}
 
 
 def _base(**over) -> dict:
@@ -77,6 +112,11 @@ def _base(**over) -> dict:
         "price": 100.0,
         "rd_wacc": 0.09,
         "rd_terminal_growth": 0.025,
+        "qualification_contract_version": "t25-trusted-final-qualification-v1",
+        "rd_economic_validity": {"passed": True, "failed": []},
+        "rd_solved_eligibility": {"passed": True, "checks": _CHECKS},
+        "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+        "price_qualification": "qualified",
     }
     f.update(over)
     return {"T": f}
@@ -90,7 +130,7 @@ def _actual(facts_by_ticker: dict) -> str:
 
 REPORT_CASES = [
     # --- should be SOLVED
-    Case("correct solved", _base(), True, ""),
+    Case("correct solved (serialized facts)", _base(), False, "no trusted proof"),
     # --- incorrect SOLVED: must NOT solve
     Case("no root on negative base", _base(
         rd_status="No Solution In Range",

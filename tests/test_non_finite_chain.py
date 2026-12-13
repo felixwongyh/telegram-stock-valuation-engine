@@ -372,16 +372,29 @@ def test_solver_input_dependencies_are_declared(base) -> None:
 
 
 def test_base_fcf_is_not_a_driver_empirically(base) -> None:
-    """The declaration must match behaviour: mutating display FCF changes nothing."""
+    """The declaration must match behaviour: mutating display FCF changes nothing.
+
+    The mutation stays positive: a zero/negative base is now a hard economic-gate
+    refusal, which is a status change, not evidence that the solver consumed it.
+    """
     data, profile = base
     a = copy.deepcopy(data)
     b = copy.deepcopy(data)
-    b.ttm.free_cash_flow = 0.0
+    b.ttm.free_cash_flow = data.ttm.free_cash_flow * 2.0
     ra = ReverseDCFModel().calculate(a, profile)
     rb = ReverseDCFModel().calculate(b, profile)
     assert (ra.breakdown or {}).get("implied_revenue_cagr") == (
         rb.breakdown or {}
     ).get("implied_revenue_cagr")
+
+
+def test_zero_base_fcf_is_refused_by_the_economic_gate(base) -> None:
+    data, profile = base
+    b = copy.deepcopy(data)
+    b.ttm.free_cash_flow = 0.0
+    rb = ReverseDCFModel().calculate(b, profile)
+    assert rb.status is SolverStatus.DATA_INCONSISTENT
+    assert (rb.breakdown or {}).get("implied_revenue_cagr") is None
 
 
 # ------------------------------------- stage E: local WACC elasticity

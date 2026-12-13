@@ -36,6 +36,27 @@ from data.models import FinancialData, MarketData
 
 NOW = datetime(2026, 12, 3, 12, 0)  # naive UTC, matches repo convention
 
+_QUALIFIED_FIELDS = {
+    "qualification_contract_version": "t25-trusted-final-qualification-v1",
+    "rd_economic_validity": {"passed": True, "failed": []},
+    "rd_solved_eligibility": {
+        "passed": True,
+        "checks": {
+            "finite_price_and_shares": True,
+            "finite_target_wacc_tg": True,
+            "projection_inputs_ok": True,
+            "model_applicable": True,
+            "no_blocking_data_quality": True,
+            "solver_converged": True,
+            "residual_within_tolerance": True,
+            "outputs_finite": True,
+            "band_and_root_recorded": True,
+            "root_independently_recomputed": True,
+        },
+    },
+    "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
+}
+
 
 def _data(**market_kw):
     market_kw.setdefault("current_price", 100.0)
@@ -206,6 +227,7 @@ class TestBenchmark:
                 "n_roots_detected": 1, "multiple_roots": False,
             },
             "rd_implied_revenue_cagr": 0.08,
+            **_QUALIFIED_FIELDS,
         }
         status, reason = R._final_status(facts, None)
         assert status == R.DATA_ERROR
@@ -225,9 +247,11 @@ class TestBenchmark:
                 "n_roots_detected": 1, "multiple_roots": False,
             },
             "rd_implied_revenue_cagr": 0.08,
+            **_QUALIFIED_FIELDS,
         }
         status, _reason = R._final_status(facts, None)
-        assert status == R.SOLVED
+        # Serialized facts cannot authorize SOLVED without a trusted proof.
+        assert status == R.UNQUALIFIED
 
     def test_ticker_report_carries_price_qualification(self):
         import benchmark.report as R
@@ -243,6 +267,7 @@ class TestBenchmark:
                 "n_roots_detected": 1, "multiple_roots": False,
             },
             "rd_implied_revenue_cagr": 0.08,
+            **_QUALIFIED_FIELDS,
         }
         rep = R.build_entry("X", facts)
         assert rep.price_qualification == "unverifiable"
@@ -263,6 +288,7 @@ class TestBenchmark:
                 "n_roots_detected": 1, "multiple_roots": False,
             },
             "rd_implied_revenue_cagr": 0.08,
+            **_QUALIFIED_FIELDS,
         }
         rep = R.build_report({"X": facts})
         assert rep["status_tally"] == {R.DATA_ERROR: 1}

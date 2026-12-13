@@ -3,7 +3,7 @@
 Every other suite samples. This one runs all 49 frozen tickers end to end
 (`collect` -> `build_report`) and asserts the aggregate contract holds:
 
-  * no ticker raises, and none lands in DATA_ERROR,
+  * no ticker raises, and every DATA_ERROR is explained by the economic gate,
   * every ticker gets an explicit final status,
   * the status distribution is exactly what the snapshot produces (a change
     here means a valuation moved, which must be a deliberate decision, not drift),
@@ -36,16 +36,22 @@ pytestmark = pytest.mark.skipif(
 #: Registry names with no frozen snapshot (see T04).
 NO_SNAPSHOT = {"AMD"}
 
-#: Recorded distribution of final_status for the 20261123 snapshot, captured
-#: 2026-12-03 at commit f2286dd. No earlier baseline was ever written down, so
-#: this is the first authoritative record. The four DATA_QUALITY_WARNING names
-#: are DUK, GOOGL, META, ORCL (see T07).
+#: Recorded distribution of final_status for the 20261123 snapshot. Updated for
+#: the T18 RDCF economic gate: ten previously solved/ warned names now fail
+#: closed because their projection FCF was not reconciled to reported FCF.
 EXPECTED = {
-    "SOLVED": 17,
-    "SOLVED_OUTSIDE_ECONOMIC_BAND": 10,
+    # T23: the fifteen mathematically solved names remain mathematically solved
+    # but fail the mandatory M1–M5 evidence / verified price-basis gate. They are
+    # explicitly UNQUALIFIED, not SOLVED. No production evidence context exists
+    # for this frozen snapshot, so promotion to SOLVED would be fabrication.
+    "UNQUALIFIED": 15,
+    "SOLVED_OUTSIDE_ECONOMIC_BAND": 6,
     "NO_SOLUTION_MATHEMATICAL": 9,
     "MODEL_NOT_APPLICABLE": 9,
-    "DATA_QUALITY_WARNING": 4,
+    # T18 RDCF: ten converged roots were rejected by the economic gate because
+    # the projection FCF did not reconcile with reported FCF or the base FCF was
+    # non-positive. DATA_ERROR is the intended fail-closed outcome.
+    "DATA_ERROR": 10,
 }
 
 
@@ -61,10 +67,22 @@ def report():
     return facts, build_report(facts)
 
 
-def test_no_ticker_produced_a_data_error(report):
+def test_data_errors_are_explained_by_the_economic_gate(report):
+    """DATA_ERROR is allowed only when the report names the failing contract.
+
+    The T18 economic gate rejects a converged root whose projection FCF cannot
+    be reconciled with reported FCF. That is a deliberate refusal, not a fetch
+    failure; an unexplained DATA_ERROR would still be a defect.
+    """
     _, rep = report
-    bad = [e["ticker"] for e in rep["entries"] if e["final_status"] == "DATA_ERROR"]
-    assert not bad, f"DATA_ERROR on {bad}"
+    unexplained = [
+        e["ticker"]
+        for e in rep["entries"]
+        if e["final_status"] == "DATA_ERROR"
+        and "Data Inconsistent" not in (e.get("final_status_reason") or "")
+        and "Data Quality Error" not in (e.get("final_status_reason") or "")
+    ]
+    assert not unexplained, f"unexplained DATA_ERROR on {unexplained}"
 
 
 def test_every_ticker_has_an_explicit_status(report):
