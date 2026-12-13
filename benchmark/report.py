@@ -74,6 +74,18 @@ _STATUS_MAP = {
     # Finite inputs whose FCF definitions do not reconcile: no defensible SOLVED
     # result, but not a numerical-domain failure either.
     "Data Inconsistent (FCF Caliber)": DATA_ERROR,
+    # T37 R-3: split refusal taxonomy. The final disposition is unchanged
+    # (DATA_ERROR — none of these is a solve), but the solver-status label now
+    # names the true cause instead of implying data corruption.
+    "FCF Reconciliation Uncertainty (Projection vs Reported)": DATA_ERROR,
+    "Negative Base FCF (CapEx/Investment Cycle)": DATA_ERROR,
+    "Historical Input Unverified (Unreconciled or Missing)": DATA_ERROR,
+    "Non-Finite Projection (Numerical Domain)": DATA_ERROR,
+    # T39 A-2 / T41 RA-3: bound evidence no longer matches the data (digest /
+    # attestation / source identity / bound input). Data failure, never a solve.
+    "Evidence Mismatch (Digest/Attestation/Identity)": DATA_ERROR,
+    # T41 RA-1: debt/cash not source-qualified against SEC balance-sheet facts.
+    "Debt/Cash Source Unverified (No Reconciled SEC Balance Sheet)": DATA_ERROR,
     "Multiple Roots In Range": MULTIPLE_ROOTS,
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,

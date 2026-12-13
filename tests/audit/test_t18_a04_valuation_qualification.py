@@ -82,10 +82,11 @@ def _obs(
     value: float = 383_285_000_000.0,
     filed: date = FILED,
     period_end: date = PERIOD_END,
+    accession: str = ACC,
 ) -> FilingFactObservation:
     prov = SecProvenance(
         cik="0000320193",
-        accession_number=ACC,
+        accession_number=accession,
         form="10-K",
         filed=filed,
         period_end=period_end,
@@ -172,32 +173,170 @@ def _good_fcf_sources():
     return {"operating_cash_flow": ocf, "capex": capex}, maps
 
 
-def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF, data=None):
+def _material_facts(data):
+    """T37 R-1: SEC facts for the material metrics the projection consumes.
+
+    Values are taken from the same ``data`` snapshot the context binds, so a
+    genuinely-qualified positive control reconciles; a post-hoc mutation of the
+    data breaks both the digest and this reconciliation.
+    """
+    ttm = data.ttm
+    raw_period = getattr(ttm, "period_end", None)
+    try:
+        period_end = date.fromisoformat(str(raw_period)[:10]) if raw_period else PERIOD_END
+    except ValueError:
+        period_end = PERIOD_END
+    specs = {
+        "operating_income": ("OperatingIncomeLoss", getattr(ttm, "operating_income", None)),
+        "depreciation_amortization": (
+            "DepreciationDepletionAndAmortization",
+            getattr(ttm, "depreciation_amortization", None),
+        ),
+        "income_tax": ("IncomeTaxExpenseBenefit", getattr(ttm, "income_tax", None)),
+    }
+    facts, mappings = {}, {}
+    for name, (concept, value) in specs.items():
+        if value is None:
+            continue
+        facts[name] = _obs(FLOOR, concept=concept, value=float(value), period_end=period_end)
+        mappings[name] = _mapping(f"us-gaap:{concept}")
+    return facts, mappings
+
+
+_ANNUAL_CONCEPTS = {
+    "revenue": "Revenues",
+    "operating_income": "OperatingIncomeLoss",
+    "depreciation_amortization": "DepreciationDepletionAndAmortization",
+    "income_tax": "IncomeTaxExpenseBenefit",
+    "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
+    "change_in_nwc": "IncreaseDecreaseInOperatingCapital",
+}
+
+
+def _annual_facts(data):
+    """T39 A-1: annual SEC facts matching the annual history the forecast reads.
+
+    Each fiscal period gets its own accession (as real 10-Ks do), so the source
+    records and provenance digest are period-specific.
+    """
+    facts = {}
+    for i, stmt in enumerate((getattr(data, "annual_income", None) or [])[:5]):
+        raw_pe = getattr(stmt, "period_end", None)
+        if not raw_pe:
+            continue
+        try:
+            pe = date.fromisoformat(str(raw_pe)[:10])
+        except ValueError:
+            continue
+        accession = f"0000320193-{24 - i:02d}-0000{i:02d}"
+        for metric, concept in _ANNUAL_CONCEPTS.items():
+            value = getattr(stmt, metric, None)
+            if value is None:
+                continue
+            facts[f"annual:{metric}:{pe.isoformat()}"] = _obs(
+                FLOOR,
+                concept=concept,
+                value=float(value),
+                period_end=pe,
+                filed=FILED,
+                accession=accession,
+            )
+    return facts
+
+
+_BALANCE_SHEET_CONCEPTS = {
+    "short_term_borrowings": "ShortTermBorrowings",
+    "current_portion_long_term_debt": "LongTermDebtCurrent",
+    "long_term_debt": "LongTermDebtNoncurrent",
+    "cash_and_equivalents": "CashAndCashEquivalentsAtCarryingValue",
+}
+
+
+def _balance_sheet_facts(data):
+    """T41 RA-1: SEC balance-sheet facts backing the EV->equity bridge inputs.
+
+    Debt components are derived from ``market.total_debt`` (so their sum equals
+    it exactly) and cash from ``market.cash_and_equivalents``. Tests that want to
+    simulate a *consistent* pre-context provider mutation pass the original
+    facts explicitly while the market values are mutated.
+    """
+    market = getattr(data, "market", None)
+    total_debt = float(getattr(market, "total_debt", 0.0) or 0.0)
+    cash = float(getattr(market, "cash_and_equivalents", 0.0) or 0.0)
+    st = round(total_debt * 0.10, 2)
+    cp = round(total_debt * 0.05, 2)
+    lt = total_debt - st - cp
+    values = {
+        "short_term_borrowings": st,
+        "current_portion_long_term_debt": cp,
+        "long_term_debt": lt,
+        "cash_and_equivalents": cash,
+    }
+    facts = {}
+    for metric, concept in _BALANCE_SHEET_CONCEPTS.items():
+        facts[f"balance_sheet:{metric}"] = _obs(
+            FLOOR, concept=concept, value=values[metric], period_end=PERIOD_END,
+        )
+    return facts
+
+
+def _build_source_records(facts, derived):
+    records = {}
+    observations = list(facts.values())
+    for group in derived.values():
+        if isinstance(group, dict):
+            observations.extend(group.values())
+    for obs in observations:
+        prov = getattr(obs, "provenance", None)
+        accession = str(getattr(prov, "accession_number", "") or "")
+        if not accession:
+            continue
+        records[accession] = {
+            "cik": getattr(prov, "cik", None),
+            "period_end": getattr(prov, "period_end", None),
+            "filed": getattr(prov, "filed", None),
+            "source_sha256": getattr(prov, "source_sha256", None),
+            "unit": getattr(prov, "unit", None),
+        }
+    return records
+
+
+def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF, data=None, annual_facts=None, balance_sheet_facts=None):
     rev_obs, rev_map = revenue or _good_revenue()
     sh_obs, sh_map = shares or _good_shares()
     if fcf is None:
         fcf = _good_fcf_sources()
     fcf_obs, fcf_maps = fcf
+    basis = data if data is not None else _model_data()
+    mat_facts, mat_maps = _material_facts(basis)
+    if annual_facts is None:
+        annual_facts = _annual_facts(basis)
+    if balance_sheet_facts is None:
+        balance_sheet_facts = _balance_sheet_facts(basis)
+    facts = {
+        "revenue": rev_obs,
+        "shares_outstanding": sh_obs,
+        **mat_facts,
+        **annual_facts,
+        **balance_sheet_facts,
+    }
+    derived = {"free_cash_flow": fcf_obs}
     ctx = ValuationEvidenceContext(
         cutoff=cutoff,
-        facts={"revenue": rev_obs, "shares_outstanding": sh_obs},
-        mappings={"revenue": rev_map, "shares_outstanding": sh_map},
-        derived={"free_cash_flow": fcf_obs},
+        facts=facts,
+        mappings={
+            "revenue": rev_map,
+            "shares_outstanding": sh_map,
+            **mat_maps,
+        },
+        derived=derived,
         derived_mappings={"free_cash_flow": fcf_maps},
         ticker="AAPL",
         security_identifier="AAPL",
         share_basis="ttm",
         share_concept="EntityCommonStockSharesOutstanding",
         currency="USD",
-        source_records={
-            ACC: {
-                "cik": "0000320193",
-                "period_end": PERIOD_END,
-                "filed": FILED,
-                "source_sha256": SHA,
-                "unit": "USD",
-            }
-        },
+        source_records=_build_source_records(facts, derived),
     )
     object.__setattr__(ctx, "provenance_digest", context_provenance_digest(ctx))
     # T35: the context is bound to the exact data snapshot the model consumes.
@@ -208,7 +347,7 @@ def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF, data=None):
     object.__setattr__(
         ctx,
         "valuation_input_digest",
-        valuation_data_fingerprint(data or _model_data(), valuation_cutoff=cutoff),
+        valuation_data_fingerprint(basis, valuation_cutoff=cutoff),
     )
     from tests.support.t33_provenance import issue_context_attestation
     object.__setattr__(ctx, "provenance_attestation", issue_context_attestation(ctx))
@@ -593,7 +732,7 @@ class TestValueBinding:
         data = _model_data(revenue=999_999.0, shares=15_200_000_000.0)
         # Evidence authorizes 383B, statement says 999_999 → mismatch.
         res = _run(data, _context())
-        assert res.status is SolverStatus.DATA_QUALITY_ERROR
+        assert res.status is SolverStatus.EVIDENCE_MISMATCH
         assert res.breakdown.get("fcf_source") == "evidence_value_mismatch"
 
     def test_bound_values_pass(self):
@@ -607,7 +746,7 @@ class TestValueBinding:
         data = _model_data()
         data.ttm.operating_cash_flow = 123_000_000_000.0  # statement disagrees
         res = _run(data, _context())
-        assert res.status is SolverStatus.DATA_QUALITY_ERROR
+        assert res.status is SolverStatus.EVIDENCE_MISMATCH
         assert res.breakdown.get("fcf_source") == "evidence_value_mismatch"
 
     def test_fcf_component_bound_passes(self):
@@ -625,7 +764,7 @@ class TestValueBinding:
         assert data.ttm.free_cash_flow == 99_459_000_000.0
         data.ttm.free_cash_flow = 50_000_000_000.0  # inconsistent reported FCF
         res = _run(data, _context())
-        assert res.status is SolverStatus.DATA_QUALITY_ERROR
+        assert res.status is SolverStatus.EVIDENCE_MISMATCH
         assert res.breakdown.get("fcf_source") == "evidence_value_mismatch"
 
 

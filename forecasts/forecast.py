@@ -4,7 +4,7 @@ Builds Bear/Base/Bull forecasts from historical data.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from config import (
     DEFAULT_DCF_CONFIG,
@@ -38,6 +38,10 @@ class ForecastEngine:
         self.horizon_years = horizon_years
         self.sc = scenario_config
         self.business_type = business_type
+        # T37 R-2: provenance of historical ratios consumed by the projection
+        # (which values were reported, derived, or defaulted). Populated by
+        # ``_extract_history``; read by the projection and the reverse DCF.
+        self.last_history_provenance: Dict[str, Any] = {}
 
     def build_all(
         self, data: FinancialData
@@ -157,7 +161,44 @@ class ForecastEngine:
         )
 
     def _extract_history(self, data: FinancialData) -> Tuple[float, float, float, float, float, float, float]:
+        ratios, provenance = self._extract_history_with_provenance(data)
+        # Recorded on the instance so callers that only destructure the tuple
+        # (and every projection built from this engine) can still surface which
+        # historical inputs were assumed rather than reported. T37 R-2.
+        self.last_history_provenance = provenance
+        return ratios
+
+    @staticmethod
+    def _derive_da_ratio(annuals: List[Any]) -> Optional[float]:
+        """A defensible D&A/revenue proxy from EBITDA − EBIT (or − operating income).
+
+        Only used when reported D&A is missing on every period. It is a real
+        derivation (documented inputs) rather than a placeholder, and is marked
+        as such in provenance. Returns ``None`` when no period supports it.
+        """
+        ratios: List[float] = []
+        for s in annuals:
+            revenue = getattr(s, "revenue", None)
+            ebitda = getattr(s, "ebitda", None)
+            base = getattr(s, "ebit", None)
+            if base is None:
+                base = getattr(s, "operating_income", None)
+            if (
+                isinstance(revenue, (int, float)) and revenue > 0
+                and isinstance(ebitda, (int, float)) and isinstance(base, (int, float))
+            ):
+                derived = float(ebitda) - float(base)
+                if 0 < derived < float(revenue):
+                    ratios.append(derived / float(revenue))
+        return sum(ratios) / len(ratios) if ratios else None
+
+    def _extract_history_with_provenance(
+        self, data: FinancialData
+    ) -> Tuple[Tuple[float, float, float, float, float, float, float], Dict[str, Any]]:
         annuals = data.annual_income[:5]
+        periods = [
+            str(getattr(s, "period_end", "") or "") for s in annuals
+        ]
         for s in annuals:
             if s.change_in_nwc is None:
                 inferred = resolve_change_in_nwc(s)
@@ -166,14 +207,27 @@ class ForecastEngine:
 
         fb = DEFAULT_FORECAST_HISTORY
         if len(annuals) < 2:
+            provenance = {
+                "da_to_revenue": {
+                    "value": fb.da_to_revenue,
+                    "origin": "model_default:insufficient_history",
+                    "verified": False,
+                    "default_value": fb.da_to_revenue,
+                    "reason": "fewer than two annual periods; historical ratios unavailable",
+                    "periods": periods,
+                }
+            }
             return (
-                fb.rev_cagr,
-                fb.gross_margin,
-                fb.operating_margin,
-                fb.da_to_revenue,
-                fb.capex_to_revenue,
-                fb.marginal_nwc_ratio,
-                DEFAULT_DCF_CONFIG.tax_rate,
+                (
+                    fb.rev_cagr,
+                    fb.gross_margin,
+                    fb.operating_margin,
+                    fb.da_to_revenue,
+                    fb.capex_to_revenue,
+                    fb.marginal_nwc_ratio,
+                    DEFAULT_DCF_CONFIG.tax_rate,
+                ),
+                provenance,
             )
 
         revs = [s.revenue for s in annuals if s.revenue is not None and s.revenue > 0]
@@ -198,9 +252,44 @@ class ForecastEngine:
             gm = fb.gross_margin
         om = _safe_avg("operating_income", "revenue")
         om = max(-0.10, min(0.50, om if om else fb.operating_margin))
+
+        # ---- D&A: reported > defensible derivation > explicit placeholder ----
         da_ratio = _safe_avg("depreciation_amortization", "revenue")
-        if da_ratio <= 0:
-            da_ratio = fb.da_to_revenue
+        if da_ratio > 0:
+            da_provenance = {
+                "value": da_ratio,
+                "origin": "reported",
+                "verified": True,
+                "default_value": None,
+                "reason": "averaged reported depreciation & amortization / revenue",
+                "periods": periods,
+            }
+        else:
+            derived = self._derive_da_ratio(annuals)
+            if derived is not None and derived > 0:
+                da_ratio = derived
+                da_provenance = {
+                    "value": da_ratio,
+                    "origin": "derived:ebitda_minus_ebit",
+                    "verified": True,
+                    "default_value": None,
+                    "reason": "reported D&A missing; derived from EBITDA − EBIT",
+                    "periods": periods,
+                }
+            else:
+                da_ratio = fb.da_to_revenue
+                da_provenance = {
+                    "value": da_ratio,
+                    "origin": "model_default:missing",
+                    "verified": False,
+                    "default_value": fb.da_to_revenue,
+                    "reason": (
+                        "reported D&A missing on every annual period and not "
+                        "derivable from EBITDA − EBIT"
+                    ),
+                    "periods": periods,
+                }
+
         capex_ratio = _safe_avg("capex", "revenue")
         capex_ratio = abs(capex_ratio) if capex_ratio else fb.capex_to_revenue
 
@@ -215,7 +304,11 @@ class ForecastEngine:
                     tax_ratios.append(tr)
         tax_rate = sum(tax_ratios) / len(tax_ratios) if tax_ratios else DEFAULT_DCF_CONFIG.tax_rate
 
-        return rev_cagr, gm, om, da_ratio, capex_ratio, nwc_ratio, tax_rate
+        provenance = {"da_to_revenue": da_provenance}
+        return (
+            (rev_cagr, gm, om, da_ratio, capex_ratio, nwc_ratio, tax_rate),
+            provenance,
+        )
 
     def _apply_multipliers(
         self, base: List[ForecastPeriod], rev_mult: float, margin_mult: float

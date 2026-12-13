@@ -17,15 +17,49 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import math
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from config import CURRENCY_RISK_FREE_RATES
+from analysis.metric_reconciliation import (
+    ANNUAL_MATERIAL_METRICS,
+    CASH_CONCEPTS_UNSUPPORTED,
+    CanonicalMetric,
+    MetricObservation,
+    MetricReconciliation,
+    MetricReconciliationStatus,
+    observation_from_fact,
+    reconcile_metric,
+    reconcile_material_metrics,
+    select_annual_observation,
+    select_balance_sheet_observations,
+    select_mutually_exclusive_debt,
+)
 from analysis.valuation_input_identity import canonical_json
 from analysis.valuation_qualification import (
     QualificationStatus,
     ValuationEvidenceContext,
     qualify_valuation_inputs,
 )
+
+#: T37 R-1 — financial metrics that materially drive the reverse-DCF projection
+#: (NOPAT = operating_income x (1 - tax); FCF adds back D&A; capex is the cash
+#: outflow). A provider value for any of these, when present, MUST be attested by
+#: a matching SEC fact and reconcile to it. A missing provider value is handled
+#: by the historical-quality gate, not here.
+_MATERIAL_METRICS: Tuple[CanonicalMetric, ...] = (
+    CanonicalMetric.OPERATING_INCOME,
+    CanonicalMetric.DEPRECIATION_AMORTIZATION,
+    CanonicalMetric.INCOME_TAX,
+    CanonicalMetric.CAPEX,
+)
+
+_PROVIDER_FIELD: Dict[CanonicalMetric, str] = {
+    CanonicalMetric.OPERATING_INCOME: "operating_income",
+    CanonicalMetric.DEPRECIATION_AMORTIZATION: "depreciation_amortization",
+    CanonicalMetric.INCOME_TAX: "income_tax",
+    CanonicalMetric.CAPEX: "capex",
+}
 
 
 
@@ -548,6 +582,503 @@ def _historical_quality_issues(data: Any) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(issues))
 
 
+def _material_metric_provider_value(data: Any, metric: CanonicalMetric) -> Optional[float]:
+    ttm = getattr(data, "ttm", None)
+    if ttm is None:
+        return None
+    value = getattr(ttm, _PROVIDER_FIELD[metric], None)
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _material_metric_fact(context: Any, metric: CanonicalMetric) -> Any:
+    facts = getattr(context, "facts", None) or {}
+    if isinstance(facts, Mapping):
+        obs = facts.get(metric.value)
+        if obs is not None:
+            return obs
+    # Capex may arrive as a component of the derived free cash flow (and only
+    # capex — never substitute another metric's fact for it).
+    if metric is CanonicalMetric.CAPEX:
+        derived = getattr(context, "derived", None) or {}
+        if isinstance(derived, Mapping):
+            fcf = derived.get("free_cash_flow")
+            if isinstance(fcf, Mapping):
+                for key in ("capex", "capital_expenditure"):
+                    if key in fcf:
+                        return fcf[key]
+    return None
+
+
+def reconcile_material_metrics_for_context(data: Any, context: Any) -> Any:
+    """Reconcile provider material metrics against the context's SEC facts.
+
+    Every material metric the provider actually carries must be present in the
+    evidence context and reconcile to its SEC fact. A metric the provider omits
+    is skipped here (the historical-quality gate refuses it separately). A
+    metric the provider carries but the context omits, or whose SEC fact is a
+    substitute/divergent, is an explicit refusal — never a silent pass.
+    """
+    ttm = getattr(data, "ttm", None)
+    currency = str(getattr(ttm, "currency", "USD") or "USD") if ttm is not None else "USD"
+    period_end = _date_text(getattr(ttm, "period_end", None)) if ttm is not None else None
+    cik = str(getattr(data, "cik", "") or "")
+    rows = []
+    for metric in _MATERIAL_METRICS:
+        provider_value = _material_metric_provider_value(data, metric)
+        if provider_value is None:
+            continue
+        provider = MetricObservation(
+            metric=metric,
+            value=provider_value,
+            concept="",
+            period_type="ttm",
+            period_end=_parse_date(period_end),
+            currency=currency,
+            unit="USD",
+            cik=cik,
+        )
+        fact = _material_metric_fact(context, metric)
+        if fact is None:
+            rows.append(
+                reconcile_metric(provider, None)
+            )
+            continue
+        sec = observation_from_fact(fact, metric, period_type="ttm")
+        rows.append(reconcile_metric(provider, sec))
+    return reconcile_material_metrics(rows)
+
+
+def _parse_date(value: Any) -> Optional[date]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value)[:10]
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# T39 A-1: annual historical evidence reconciliation.
+#
+# The Reverse DCF forecast consumes ANNUAL history (revenue CAGR, operating
+# margin, D&A ratio, capex ratio, marginal NWC ratio, tax rate), but T37 only
+# reconciled the TTM snapshot. A pre-context mutation of an annual driver was
+# therefore digest-consistent yet unreconciled. These helpers bind each annual
+# driver to the matching annual SEC 10-K fact carried by the context.
+# ---------------------------------------------------------------------------
+
+_ANNUAL_FACT_PREFIX = "annual:"
+_BALANCE_SHEET_FACT_PREFIX = "balance_sheet:"
+_ANNUAL_FIELD: Dict[CanonicalMetric, str] = {
+    CanonicalMetric.REVENUE: "revenue",
+    CanonicalMetric.OPERATING_INCOME: "operating_income",
+    CanonicalMetric.DEPRECIATION_AMORTIZATION: "depreciation_amortization",
+    CanonicalMetric.INCOME_TAX: "income_tax",
+    CanonicalMetric.CAPEX: "capex",
+    CanonicalMetric.CHANGE_IN_NWC: "change_in_nwc",
+}
+#: The forecast engine averages ratios over ``data.annual_income[:5]``.
+_ANNUAL_HISTORY_WINDOW = 5
+
+
+def annual_fact_key(metric: CanonicalMetric, period_end: Any) -> str:
+    """Canonical context key for one annual SEC fact (metric + period)."""
+    period = _parse_date(period_end)
+    suffix = period.isoformat() if period else "unknown"
+    return f"{_ANNUAL_FACT_PREFIX}{metric.value}:{suffix}"
+
+
+def _annual_sec_observations(context: Any) -> Tuple[MetricObservation, ...]:
+    """All annual SEC observations carried by the context (``annual:`` keys)."""
+    facts = getattr(context, "facts", None) or {}
+    out = []
+    if isinstance(facts, Mapping):
+        for key, obs in facts.items():
+            if not (isinstance(key, str) and key.startswith(_ANNUAL_FACT_PREFIX)):
+                continue
+            parts = key.split(":")
+            if len(parts) < 2:
+                continue
+            try:
+                metric = CanonicalMetric(parts[1])
+            except ValueError:
+                continue
+            out.append(observation_from_fact(obs, metric, period_type="annual"))
+    return tuple(out)
+
+
+def _derive_annual_nwc(stmt: Any) -> Optional[float]:
+    """Derive change-in-NWC from bound inputs (NOPAT + D&A + capex − FCF)."""
+    try:
+        from data.nwc_utils import infer_change_in_nwc
+
+        return infer_change_in_nwc(stmt)
+    except Exception:  # noqa: BLE001 - a derivation failure is not a pass
+        return None
+
+
+def _values_close(a: float, b: float, *, tolerance: float = 0.01, abs_floor: float = 1e6) -> bool:
+    denom = max(abs(float(a)), abs(float(b)), abs_floor)
+    return abs(abs(float(a)) - abs(float(b))) / denom <= tolerance
+
+
+def _normalise_cik(value: Any) -> str:
+    """Normalise a CIK to its canonical zero-stripped decimal form."""
+    return str(value or "").strip().lstrip("0") or "0"
+
+
+def reconcile_annual_history_for_context(data: Any, context: Any) -> Any:
+    """Reconcile the annual drivers the forecast consumes against SEC facts.
+
+    * When fewer than two annual periods exist, the forecast uses model defaults
+      (no annual history is consumed), so nothing is reconciled here.
+    * When annual history IS consumed but the context carries no annual SEC facts,
+      the result is an explicit ``ANNUAL_EVIDENCE_MISSING`` refusal — unsigned
+      annual history may never influence the implied CAGR.
+    * Every annual metric the provider actually carries (revenue, operating
+      income, D&A, income tax, capex, change-in-NWC) must reconcile to the
+      matching annual SEC fact. ``change_in_nwc`` may instead be verified by its
+      documented derivation (NOPAT + D&A + capex − FCF) from the already-bound
+      inputs, so a mutated NWC value that no longer matches its derivation is
+      still refused.
+    """
+    annuals = list(getattr(data, "annual_income", None) or [])[:_ANNUAL_HISTORY_WINDOW]
+    if len(annuals) < 2:
+        return reconcile_material_metrics(())
+    sec_obs = _annual_sec_observations(context)
+    if not sec_obs:
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.REVENUE,
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=(
+                        "ANNUAL_EVIDENCE_MISSING: the forecast consumes annual "
+                        "history but the evidence context carries no annual SEC "
+                        "facts"
+                    ),
+                ),
+            )
+        )
+    cik = str(getattr(data, "cik", "") or "")
+    rows = []
+    for stmt in annuals:
+        p_end = _parse_date(getattr(stmt, "period_end", None))
+        fiscal_year = p_end.year if p_end else None
+        currency = str(getattr(stmt, "currency", "USD") or "USD")
+        for metric in ANNUAL_MATERIAL_METRICS:
+            raw = getattr(stmt, _ANNUAL_FIELD[metric], None)
+            if not (isinstance(raw, (int, float)) and raw == raw and abs(float(raw)) != float("inf")):
+                # Provider omits this metric on this period: the runtime derives
+                # it from other (reconciled) inputs; nothing to reconcile here.
+                continue
+            provider = MetricObservation(
+                metric=metric,
+                value=float(raw),
+                concept="",
+                period_type="annual",
+                period_end=p_end,
+                fiscal_year=fiscal_year,
+                currency=currency,
+                unit="USD",
+                cik=cik,
+            )
+            sec = select_annual_observation(
+                sec_obs, metric, period_end=p_end, fiscal_year=fiscal_year
+            )
+            if sec is None and metric is CanonicalMetric.CHANGE_IN_NWC:
+                derived = _derive_annual_nwc(stmt)
+                if derived is not None and _values_close(float(raw), derived):
+                    rows.append(
+                        MetricReconciliation(
+                            metric=metric,
+                            status=MetricReconciliationStatus.RECONCILED,
+                            provider_value=float(raw),
+                            sec_value=float(derived),
+                            relative_divergence=0.0,
+                            detail=(
+                                f"change_in_nwc for {p_end} matches its derivation "
+                                "(NOPAT + D&A + capex − FCF) from bound inputs"
+                            ),
+                        )
+                    )
+                    continue
+            row = reconcile_metric(provider, sec)
+            rows.append(row)
+    return reconcile_material_metrics(rows)
+
+
+def _balance_sheet_sec_observations(context: Any) -> Tuple[MetricObservation, ...]:
+    """All balance-sheet SEC observations carried by the context."""
+    facts = getattr(context, "facts", None) or {}
+    out = []
+    if isinstance(facts, Mapping):
+        for key, obs in facts.items():
+            if not (isinstance(key, str) and key.startswith(_BALANCE_SHEET_FACT_PREFIX)):
+                continue
+            parts = key.split(":")
+            if len(parts) < 2:
+                continue
+            try:
+                metric = CanonicalMetric(parts[1])
+            except ValueError:
+                continue
+            out.append(observation_from_fact(obs, metric, period_type="balance_sheet"))
+    return tuple(out)
+
+
+def _bs_refusal(metric: CanonicalMetric, status: MetricReconciliationStatus, detail: str):
+    return MetricReconciliation(
+        metric=metric,
+        status=status,
+        provider_value=None,
+        sec_value=None,
+        relative_divergence=None,
+        detail=detail,
+    )
+
+
+def _identity_check(
+    sec: MetricObservation,
+    metric: CanonicalMetric,
+    *,
+    period_end: Optional[date],
+    currency: str,
+    cik: str,
+) -> MetricReconciliation:
+    """Validate a SEC fact's *identity* by reconciling it against itself.
+
+    The provider only carries a single ``total_debt``; the component facts have
+    no per-component provider value. Feeding the fact's own value as the
+    "provider" makes :func:`reconcile_metric` run every identity check (concept,
+    CIK, accession role, currency, unit, dimensional context, period) while the
+    value check is trivially satisfied. The component values are then summed and
+    the *sum* is compared to ``total_debt``.
+    """
+    mirror = MetricObservation(
+        metric=metric,
+        value=sec.value,
+        concept="",
+        period_type="balance_sheet",
+        period_end=period_end,
+        currency=currency,
+        unit="USD",
+        cik=cik,
+    )
+    return reconcile_metric(mirror, sec)
+
+
+def reconcile_balance_sheet_for_context(data: Any, context: Any) -> Any:
+    """T41 RA-1: independently reconcile the EV→equity bridge debt/cash inputs.
+
+    The bridge consumes ``market.total_debt`` and ``market.cash_and_equivalents``.
+    This reconciles them to consolidated SEC balance-sheet facts carried by the
+    context:
+
+    * **Cash** — must reconcile to ``CashAndCashEquivalentsAtCarryingValue`` on
+      the balance-sheet period end. Restricted cash and cash-plus-short-term-
+      investments are *not* the model's cash definition and are refused.
+    * **Debt** — the model's ``total_debt`` is reconstructed from the SEC debt
+      components (short-term borrowings, current portion of long-term debt,
+      long-term debt) and, when ``leases_in_debt is True``, the finance-lease
+      liability. The component *sum* must reconcile to ``total_debt``. A finance
+      lease fact when leases are deducted separately is refused (double-count).
+    * **Short-term investments** — never part of cash; their presence in the
+      balance-sheet facts is an explicit refusal.
+
+    A missing/unreconciled input is a refusal, never a pass. The reconciliation
+    is *semantic* (concept/period/issuer/currency identity), not proof that the
+    accession exists in SEC — that remains the M5 signer's job (RA-2).
+    """
+    market = getattr(data, "market", None)
+    ttm = getattr(data, "ttm", None)
+    currency = str(getattr(ttm, "currency", "USD") or "USD") if ttm is not None else "USD"
+    period_end = _parse_date(getattr(ttm, "period_end", None)) if ttm is not None else None
+    cik = str(getattr(data, "cik", "") or "")
+    sec_obs = _balance_sheet_sec_observations(context)
+    rows: list[MetricReconciliation] = []
+
+    # ---- Cash and cash equivalents ----
+    cash_provider = getattr(market, "cash_and_equivalents", None)
+    cash_secs = select_balance_sheet_observations(
+        sec_obs, CanonicalMetric.CASH_AND_EQUIVALENTS, period_end=period_end
+    )
+    unsupported_cash = [
+        o for o in cash_secs
+        if str(o.concept).split(":")[-1] in CASH_CONCEPTS_UNSUPPORTED
+    ]
+    if unsupported_cash:
+        rows.append(
+            _bs_refusal(
+                CanonicalMetric.CASH_AND_EQUIVALENTS,
+                MetricReconciliationStatus.CONCEPT_SUBSTITUTION,
+                "restricted cash / cash+short-term-investments is not the model's "
+                "cash-and-equivalents definition",
+            )
+        )
+    else:
+        cash_sec = cash_secs[0] if cash_secs else None
+        provider = MetricObservation(
+            metric=CanonicalMetric.CASH_AND_EQUIVALENTS,
+            value=cash_provider if isinstance(cash_provider, (int, float)) else None,
+            concept="",
+            period_type="balance_sheet",
+            period_end=period_end,
+            currency=currency,
+            unit="USD",
+            cik=cik,
+        )
+        rows.append(reconcile_metric(provider, cash_sec))
+
+    # ---- Short-term investments must never be included as cash ----
+    sti = select_balance_sheet_observations(
+        sec_obs, CanonicalMetric.SHORT_TERM_INVESTMENTS, period_end=period_end
+    )
+    if sti:
+        rows.append(
+            _bs_refusal(
+                CanonicalMetric.SHORT_TERM_INVESTMENTS,
+                MetricReconciliationStatus.CONCEPT_SUBSTITUTION,
+                "short-term investments are not part of the model's cash definition",
+            )
+        )
+
+    # ---- Debt: mutually exclusive concept-family selection (T43 RA-1a) ----
+    # A total concept and one of its own components describe the same liability
+    # and are never summed. Only a provably disjoint representation is accepted;
+    # a total-plus-component set, a duplicate fact, or an ambiguous selection is
+    # refused (DEBT_CASH_SOURCE_UNVERIFIED). Numerical agreement with the
+    # provider total is never treated as proof the components are independent.
+    debt_provider = getattr(market, "total_debt", None)
+    selection = select_mutually_exclusive_debt(sec_obs, period_end=period_end)
+    rows.extend(selection.rows)
+    component_sum = 0.0
+    components_ok = selection.ok
+
+    def _finite_non_negative(value: Any) -> Optional[float]:
+        """A gross debt amount is finite and non-negative (T45 RA-6)."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        f = float(value)
+        if not math.isfinite(f) or f < 0.0:
+            return None
+        return f
+
+    for sec in selection.selected:
+        row = _identity_check(sec, sec.metric, period_end=period_end,
+                              currency=currency, cik=cik)
+        rows.append(row)
+        if not row.verified:
+            components_ok = False
+            continue
+        value = _finite_non_negative(sec.value)
+        if value is None:
+            rows.append(_bs_refusal(
+                sec.metric,
+                MetricReconciliationStatus.IMPLAUSIBLE_VALUE,
+                f"SEC debt component {getattr(sec, 'concept', '') or sec.metric.value} "
+                f"is negative or non-finite ({sec.value!r}); a selected debt "
+                "component must be finite and non-negative (no abs() normalisation)",
+            ))
+            components_ok = False
+        else:
+            component_sum += value
+
+    # ---- Finance lease liability ----
+    lease_secs = select_balance_sheet_observations(
+        sec_obs, CanonicalMetric.FINANCE_LEASE_LIABILITY, period_end=period_end
+    )
+    leases_in_debt = getattr(market, "leases_in_debt", None)
+    if leases_in_debt is True:
+        if not lease_secs:
+            rows.append(_bs_refusal(CanonicalMetric.FINANCE_LEASE_LIABILITY,
+                                    MetricReconciliationStatus.UNAVAILABLE,
+                                    "leases_in_debt=True but no finance-lease SEC fact"))
+            components_ok = False
+        for sec in lease_secs:
+            row = _identity_check(sec, CanonicalMetric.FINANCE_LEASE_LIABILITY,
+                                  period_end=period_end, currency=currency, cik=cik)
+            rows.append(row)
+            if not row.verified:
+                components_ok = False
+                continue
+            value = _finite_non_negative(sec.value)
+            if value is None:
+                rows.append(_bs_refusal(
+                    CanonicalMetric.FINANCE_LEASE_LIABILITY,
+                    MetricReconciliationStatus.IMPLAUSIBLE_VALUE,
+                    "finance-lease liability is negative or non-finite; a selected "
+                    "debt component must be finite and non-negative",
+                ))
+                components_ok = False
+            elif components_ok:
+                component_sum += value
+    elif lease_secs:
+        rows.append(_bs_refusal(
+            CanonicalMetric.FINANCE_LEASE_LIABILITY,
+            MetricReconciliationStatus.CONCEPT_SUBSTITUTION,
+            "finance lease fact present but leases_in_debt is not True — including "
+            "it in total debt would double-count against the separate lease deduction",
+        ))
+        components_ok = False
+
+    # ---- total_debt vs component sum (signed, T45 RA-6) ----
+    provider_ok = (
+        isinstance(debt_provider, (int, float))
+        and not isinstance(debt_provider, bool)
+        and math.isfinite(float(debt_provider))
+    )
+    if not provider_ok:
+        rows.append(_bs_refusal(CanonicalMetric.TOTAL_DEBT,
+                                MetricReconciliationStatus.UNAVAILABLE,
+                                "provider total_debt is missing/non-finite"))
+    elif float(debt_provider) < 0.0:
+        rows.append(_bs_refusal(
+            CanonicalMetric.TOTAL_DEBT,
+            MetricReconciliationStatus.IMPLAUSIBLE_VALUE,
+            f"provider total_debt is negative ({float(debt_provider):,.0f}); a "
+            "gross debt is non-negative and must not be normalised with abs()",
+        ))
+    elif components_ok:
+        denom = max(abs(float(debt_provider)), abs(component_sum), 1_000_000.0)
+        # Signed comparison: a negative amount never matches a positive one.
+        rel = abs(float(debt_provider) - component_sum) / denom
+        if rel > 0.01:
+            rows.append(
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=MetricReconciliationStatus.MATERIAL_DIVERGENCE,
+                    provider_value=float(debt_provider),
+                    sec_value=float(component_sum),
+                    relative_divergence=rel,
+                    detail=(
+                        f"provider total_debt {float(debt_provider):,.0f} vs SEC "
+                        f"component sum {component_sum:,.0f} differ by {rel:.2%}"
+                    ),
+                )
+            )
+        else:
+            rows.append(
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=MetricReconciliationStatus.RECONCILED,
+                    provider_value=float(debt_provider),
+                    sec_value=float(component_sum),
+                    relative_divergence=rel,
+                    detail="total_debt reconciles to the SEC debt-component sum",
+                )
+            )
+    return reconcile_material_metrics(rows)
+
+
 def _validate_context(
     context: ValuationEvidenceContext,
     data: Any,
@@ -713,6 +1244,46 @@ def _validate_context(
     market_issues = _market_input_issues(data, context.cutoff)
     if market_issues:
         return EvidenceBuildResult(status="REJECTED", reasons=market_issues)
+    # T37 R-1: every material metric the provider carries must be attested by a
+    # matching SEC fact and reconcile to it. Metric substitution (pretax/net
+    # income labelled operating income) and material divergence are refusals.
+    material_report = reconcile_material_metrics_for_context(data, context)
+    if not material_report.ok:
+        return EvidenceBuildResult(
+            status="REJECTED",
+            reasons=tuple(
+                f"MATERIAL_METRIC_UNVERIFIED:{code}"
+                for code in material_report.reason_codes()
+            ),
+        )
+    # T39 A-1: the forecast consumes ANNUAL history. Every annual driver it uses
+    # must reconcile to the matching annual SEC fact; unsigned annual history may
+    # not influence the implied CAGR and remain eligible for a final SOLVED.
+    annual_report = reconcile_annual_history_for_context(data, context)
+    if not annual_report.ok:
+        annual_reasons = []
+        for row in annual_report.failures:
+            if row.detail.startswith("ANNUAL_EVIDENCE_MISSING"):
+                annual_reasons.append("ANNUAL_EVIDENCE_MISSING")
+            else:
+                annual_reasons.append(
+                    f"ANNUAL_METRIC_UNVERIFIED:{row.metric.value.upper()}:{row.status.value}"
+                )
+        return EvidenceBuildResult(
+            status="REJECTED", reasons=tuple(dict.fromkeys(annual_reasons))
+        )
+    # T41 RA-1: the EV→equity bridge consumes total_debt / cash_and_equivalents.
+    # They must be independently reconciled to SEC balance-sheet facts, not
+    # merely digest-bound. Unverified debt/cash is a refusal — never a SOLVED.
+    balance_sheet_report = reconcile_balance_sheet_for_context(data, context)
+    if not balance_sheet_report.ok:
+        return EvidenceBuildResult(
+            status="REJECTED",
+            reasons=tuple(
+                f"DEBT_CASH_SOURCE_UNVERIFIED:{code}"
+                for code in balance_sheet_report.reason_codes()
+            ),
+        )
     return EvidenceBuildResult(
         status="QUALIFIED",
         context=context,
@@ -819,6 +1390,17 @@ def build_qualification_context(
         target_ticker = getattr(data, "ticker", None) or getattr(
             getattr(data, "market", None), "ticker", None
         )
+    # T39 A-4: derive the target issuer CIK from the valuation data, not from an
+    # arbitrary caller value. A caller-supplied CIK that conflicts with the
+    # underlying data is refused (a context must not be bound to a different
+    # issuer than the one being valued).
+    data_cik = getattr(data, "cik", None)
+    if target_cik is None:
+        target_cik = data_cik
+    elif data_cik and _normalise_cik(target_cik) != _normalise_cik(data_cik):
+        return EvidenceBuildResult(
+            status="REJECTED", reasons=("TARGET_CIK_CONFLICT",)
+        )
     if target_share_basis is None:
         target_share_basis = "ttm"
     if qualification_context is not None:
@@ -923,8 +1505,10 @@ __all__ = [
     "EvidenceBuildResult",
     "PRODUCTION_EVIDENCE_INGESTION_NOT_IMPLEMENTED",
     "ProvenanceAttestation",
+    "annual_fact_key",
     "build_qualification_context",
     "evidence_context_digest",
     "evidence_context_payload",
+    "reconcile_annual_history_for_context",
     "validate_snapshot_values",
 ]

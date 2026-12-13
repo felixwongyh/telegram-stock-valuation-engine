@@ -113,6 +113,28 @@ def _classify_no_root(
     return "NO_ROOT_IN_DOMAIN"
 
 
+def classify_economic_refusal(failures: List[str]) -> "SolverStatus":
+    """Map economic SOLVED-gate failures to a distinct, honest solver status.
+
+    T37 R-3: a single "Data Inconsistent (FCF Caliber)" label conflated a
+    legitimate capex/investment cycle, an SBC-caliber difference and a missing
+    historical input. The refusal is unchanged; only the label is corrected.
+    """
+    failures = list(failures or [])
+    if "depreciation_fallback_unverified" in failures:
+        return SolverStatus.HISTORICAL_INPUT_UNVERIFIED
+    # A negative base FCF is the headline economic state (an investment cycle);
+    # name it before any caliber mismatch it also triggers.
+    if "positive_base_fcf" in failures:
+        return SolverStatus.NEGATIVE_BASE_FCF_CAPEX_CYCLE
+    if any(
+        f in failures
+        for f in ("fcf_reconciliation_unverified", "fcf_caliber_mismatch")
+    ):
+        return SolverStatus.FCF_RECONCILIATION_UNCERTAINTY
+    return SolverStatus.APPROXIMATE
+
+
 def _is_finite_positive(x: Any) -> bool:
     """True only for a real, finite, strictly positive number.
 
@@ -372,6 +394,19 @@ class ReverseDCFModel(ValuationModel):
             )
             if not _validation.ok:
                 _reasons = tuple(_validation.reasons)
+                # T41 RA-1: debt/cash source qualification is its own refusal.
+                _debt_cash_unverified = any(
+                    reason.startswith("DEBT_CASH_SOURCE_UNVERIFIED")
+                    for reason in _reasons
+                )
+                # T39 A-2: separate evidence-integrity failures (digest /
+                # attestation / source-record / bound-value mismatch) from
+                # unreconciled/missing historical inputs. Neither is a
+                # numerical projection failure.
+                _historical_unverified = any(
+                    reason.startswith(("ANNUAL_", "MATERIAL_METRIC_UNVERIFIED"))
+                    for reason in _reasons
+                )
                 _value_binding_failed = any(
                     reason.startswith(
                         (
@@ -379,34 +414,67 @@ class ReverseDCFModel(ValuationModel):
                             "EVIDENCE_COMPONENT_MISMATCH",
                             "RECONCILIATION_MISMATCH",
                             "VALUATION_INPUT_DIGEST",
-                            "ANNUAL_",
                             "MARKET_",
+                            "CONTEXT_PROVENANCE",
+                            "CONTEXT_SOURCE_",
+                            "CONTEXT_CIK",
+                            "CONTEXT_TICKER",
+                            "CONTEXT_SECURITY_IDENTITY",
                         )
                     )
                     for reason in _reasons
                 )
+                # T41 RA-3: make the EVIDENCE_MISMATCH diagnostics accurate — the
+                # single category covers digest, bound-input, attestation and
+                # source-identity failures; surface which one via a sub-reason.
+                _evidence_mismatch_kind = None
+                if _value_binding_failed:
+                    _joined = " ".join(_reasons)
+                    if "UNATTESTED" in _joined or "PROVENANCE_MISMATCH" in _joined:
+                        _evidence_mismatch_kind = "ATTESTATION"
+                    elif any(
+                        key in _joined
+                        for key in (
+                            "CONTEXT_CIK",
+                            "CONTEXT_TICKER",
+                            "CONTEXT_SECURITY_IDENTITY",
+                            "CONTEXT_SOURCE_",
+                        )
+                    ):
+                        _evidence_mismatch_kind = "SOURCE_IDENTITY"
+                    elif "VALUATION_INPUT_DIGEST" in _joined:
+                        _evidence_mismatch_kind = "DIGEST"
+                    else:
+                        _evidence_mismatch_kind = "BOUND_INPUT"
+                if _debt_cash_unverified:
+                    _refusal_status = SolverStatus.DEBT_CASH_SOURCE_UNVERIFIED
+                    _fcf_source = "debt_cash_source_unverified"
+                elif _historical_unverified:
+                    _refusal_status = SolverStatus.HISTORICAL_INPUT_UNVERIFIED
+                    _fcf_source = "historical_input_unverified"
+                elif _value_binding_failed:
+                    _refusal_status = SolverStatus.EVIDENCE_MISMATCH
+                    _fcf_source = "evidence_value_mismatch"
+                else:
+                    _refusal_status = SolverStatus.INSUFFICIENT_DATA
+                    _fcf_source = "evidence_unqualified"
+                _refusal_breakdown = {
+                    "base_fcf": None,
+                    "fcf_source": _fcf_source,
+                    "evidence_validation_reasons": list(_reasons),
+                }
+                if _evidence_mismatch_kind is not None:
+                    _refusal_breakdown["evidence_mismatch_kind"] = _evidence_mismatch_kind
                 return (
                     ValuationResult(
                         model_name=self.model_name,
-                        status=(
-                            SolverStatus.DATA_QUALITY_ERROR
-                            if _value_binding_failed
-                            else SolverStatus.INSUFFICIENT_DATA
-                        ),
+                        status=_refusal_status,
                         notes=[
                             "T33 证据上下文验证失败，拒绝反解："
                             + ", ".join(_reasons)
                         ],
                         assumptions=[],
-                        breakdown={
-                            "base_fcf": None,
-                            "fcf_source": (
-                                "evidence_value_mismatch"
-                                if _value_binding_failed
-                                else "evidence_unqualified"
-                            ),
-                            "evidence_validation_reasons": list(_reasons),
-                        },
+                        breakdown=_refusal_breakdown,
                         data_quality_score=data.quality.data_quality_score,
                     ),
                     None,
@@ -477,7 +545,7 @@ class ReverseDCFModel(ValuationModel):
             return (
                 ValuationResult(
                     model_name=self.model_name,
-                    status=SolverStatus.DATA_QUALITY_ERROR,
+                    status=SolverStatus.EVIDENCE_MISMATCH,
                     notes=[
                         "T18-A04 证据与估值输入不一致：被授权的数值与模型将要使用的数值不同，"
                         "拒绝反解：" + "；".join(mismatches)
@@ -533,7 +601,7 @@ class ReverseDCFModel(ValuationModel):
             if mismatches:
                 return ValuationResult(
                     model_name=self.model_name,
-                    status=SolverStatus.DATA_QUALITY_ERROR,
+                    status=SolverStatus.EVIDENCE_MISMATCH,
                     notes=["T18-A04 证据与估值输入不一致：" + ", ".join(mismatches)],
                     assumptions=[],
                     breakdown={
@@ -581,7 +649,7 @@ class ReverseDCFModel(ValuationModel):
         if not (math.isfinite(target_equity) and math.isfinite(target_ev)):
             return ValuationResult(
                 model_name=self.model_name,
-                status=SolverStatus.DATA_QUALITY_ERROR,
+                status=SolverStatus.NON_FINITE_PROJECTION,
                 notes=[
                     f"股价 × 股数（{price!r} × {shares!r}）或其企业价值桥接溢出为"
                     f"非有限值（equity={target_equity!r}, EV={target_ev!r}）："
@@ -709,6 +777,32 @@ class ReverseDCFModel(ValuationModel):
         fcf_quality = self._fcf_base_quality(ttm, base_fcf)
         if fcf_quality is not None:
             notes.append(fcf_quality["note"])
+
+        # T37 R-2: surface which historical ratios were reported, derived, or
+        # defaulted. A defaulted D&A ratio is a missing-data placeholder and must
+        # not pass silently as reported history.
+        history_provenance = getattr(proj, "history_provenance", None) if proj is not None else None
+        if history_provenance is None:
+            try:
+                from forecasts.fcf_projection import dcf_path_inputs_from_data
+
+                _path_inputs = dcf_path_inputs_from_data(data, profile, horizon)
+                history_provenance = (
+                    getattr(_path_inputs, "history_provenance", None)
+                    if _path_inputs is not None else None
+                )
+            except Exception:  # diagnostic only; never break the solve
+                history_provenance = None
+        da_entry = (history_provenance or {}).get("da_to_revenue") or {}
+        da_fallback_unverified = bool(
+            da_entry and not da_entry.get("verified", True)
+        )
+        if da_fallback_unverified:
+            notes.append(
+                "⚠️ 折旧摊销（D&A）历史数据缺失，且无法由 EBITDA−EBIT 可靠推导："
+                f"投影采用 {da_entry.get('value', 0.0):.2%} 的模型默认占位值"
+                f"（{da_entry.get('origin')}），非报表实际值，隐含增长仅供诊断"
+            )
         if tg_divergence is not None:
             notes.append(
                 f"注：{bt_str} 类型的终值增长率参考值 {float(tg_per_type):.2%} 与前瞻 DCF "
@@ -820,6 +914,26 @@ class ReverseDCFModel(ValuationModel):
             "base_fcf": base_fcf,
             "fcf_source": fcf_source,
             "sbc_normalization": sbc_norm.as_dict(),
+            # T37 R-4: explicit FCF definition + SBC treatment. ``base_fcf`` is the
+            # SBC-adjusted reference; the raw reported FCF and the adjustment are
+            # disclosed separately so an adjusted figure is never mislabelled as
+            # raw reported FCF.
+            "fcf_methodology": {
+                "definition": "operating_cash_flow - capital_expenditure (TTM)",
+                "reported_operating_cash_flow": getattr(ttm, "operating_cash_flow", None),
+                "reported_capex": getattr(ttm, "capex", None),
+                "raw_reported_fcf": sbc_norm.reported_fcf,
+                "sbc_method": sbc_norm.method,
+                "sbc_applied": sbc_norm.applied,
+                "sbc_deduction": sbc_norm.sbc_deduction,
+                "sbc_adjusted_fcf": base_fcf,
+                "used_for": "reporting/bridge reference",
+                "solve_basis": (
+                    "reverse-DCF solves revenue CAGR on a margin-built projection "
+                    "(revenue x operating margin); SBC is inside operating expense, "
+                    "so it is not double-counted"
+                ),
+            },
             # Terminal-value suppression signal (Session #18) — propagated so the
             # report/risk layer can flag a suppressed-TV reverse DCF.
             "terminal_fcf_negative": (
@@ -844,6 +958,8 @@ class ReverseDCFModel(ValuationModel):
             "solver_search_band": [search_lo, search_hi],
             "solver_meta": dict(solver_meta),
             "fcf_base_quality": fcf_quality,
+            # T37 R-2: reported / derived / defaulted historical ratios (D&A).
+            "historical_input_provenance": history_provenance,
             # WACC clamp disclosure. ``_estimate_wacc_breakdown`` clamps the raw
             # cost of capital into [min_wacc, max_wacc] as a guard-rail; without
             # this the reader sees the clamped figure as if it were the model's
@@ -895,7 +1011,15 @@ class ReverseDCFModel(ValuationModel):
             _fcf_recon_gap = _recon_gap
             breakdown["projection_vs_reported_fcf"] = {
                 "projection_year1": _recon_fcf_y1,
+                # T37 R-4: ``reported_ttm`` is the SBC-ADJUSTED reference, not raw
+                # reported FCF. Both are disclosed; the basis is named explicitly.
                 "reported_ttm": base_fcf,
+                "reported_ttm_basis": (
+                    "sbc_adjusted" if sbc_norm.applied else "raw_reported"
+                ),
+                "reported_ttm_raw": sbc_norm.reported_fcf,
+                "reported_ttm_sbc_adjusted": base_fcf,
+                "sbc_adjustment": sbc_norm.sbc_deduction,
                 "relative_gap": _recon_gap,
             }
             if _recon_gap > 0.50:
@@ -1248,7 +1372,7 @@ class ReverseDCFModel(ValuationModel):
             )
             return ValuationResult(
                 model_name=self.model_name,
-                status=SolverStatus.DATA_QUALITY_ERROR,
+                status=SolverStatus.NON_FINITE_PROJECTION,
                 notes=notes,
                 assumptions=assumptions,
                 breakdown=breakdown,
@@ -1316,6 +1440,7 @@ class ReverseDCFModel(ValuationModel):
                 base_fcf=base_fcf,
                 fcf_reconciliation_gap=_fcf_recon_gap,
                 growth_band_verdict=breakdown.get("growth_band_verdict"),
+                da_fallback_unverified=da_fallback_unverified,
             )
             breakdown["economic_validity"] = {
                 "passed": not economic_failures,
@@ -1330,14 +1455,9 @@ class ReverseDCFModel(ValuationModel):
                     + "；".join(economic_failures)
                     + "。已撤销 SOLVED，不以警告保留结论。"
                 )
-                status = (
-                    SolverStatus.DATA_INCONSISTENT
-                    if any(
-                        f in economic_failures
-                        for f in ("positive_base_fcf", "fcf_reconciliation_unverified", "fcf_caliber_mismatch")
-                    )
-                    else SolverStatus.APPROXIMATE
-                )
+                # T37 R-3: classify the refusal into its true cause instead of
+                # the single misleading "Data Inconsistent (FCF Caliber)" label.
+                status = classify_economic_refusal(economic_failures)
                 # A rejected economic result must not leak a headline implied
                 # growth that a reader could mistake for a solve. Keep it only as
                 # diagnostic evidence under a rejected_* key.
@@ -1656,13 +1776,13 @@ class ReverseDCFModel(ValuationModel):
         # Defence in depth: a non-finite target can never be inverted. NaN would
         # sail through brentq's sign tests and return a bound labelled SOLVED.
         # This is a data/numerical-domain failure, not an economic verdict, so it
-        # is reported as DATA_QUALITY_ERROR rather than NO_SOLUTION or SOLVED.
+        # is reported as NON_FINITE_PROJECTION rather than NO_SOLUTION or SOLVED.
         if not (isinstance(target_ev, (int, float)) and math.isfinite(target_ev)):
             notes.append(f"目标 EV 非有限值（{target_ev!r}）→ 数据质量问题，拒绝求解")
-            return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+            return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
         if not (math.isfinite(wacc) and math.isfinite(tg)):
             notes.append("WACC/终值增长率非有限值 → 数据质量问题，拒绝求解")
-            return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+            return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
         lo = cagr_lo if cagr_lo is not None else self.rcfg.min_implied_cagr
         hi = cagr_hi if cagr_hi is not None else self.rcfg.max_implied_cagr
         # The peak / direction statements must be confined to the *plausibility*
@@ -1938,7 +2058,7 @@ class ReverseDCFModel(ValuationModel):
                         "converged": False,
                         "failure": "non_finite_residual",
                     })
-                return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+                return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
 
             # ---- Multi-root detection (Session #48) -------------------------
             # A bracketed root find returns *one* root. If the EV curve crosses
@@ -1990,7 +2110,7 @@ class ReverseDCFModel(ValuationModel):
                 "二分回退中止：区间端点 EV 为非有限值（inf/nan），"
                 "投影发生数值溢出，无法在该区间内搜索有意义的隐含增速"
             )
-            return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+            return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
         if fa * fb > 0:
             notes.append("求解失败：区间无有效 bracket（f(a)·f(b) > 0），拒绝返回可疑 CAGR")
             return None, SolverStatus.NO_SOLUTION_IN_RANGE, notes, None
@@ -2003,7 +2123,7 @@ class ReverseDCFModel(ValuationModel):
                     "二分回退中止：区间内部投影溢出为非有限值（inf/nan），"
                     "搜索无法继续，拒绝返回可疑 CAGR"
                 )
-                return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+                return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
             if fa * fm <= 0:
                 b, fb = mid, fm
             else:
@@ -2017,7 +2137,7 @@ class ReverseDCFModel(ValuationModel):
             notes.append(
                 "二分回退结果残差为非有限值（inf/nan）：该增速处的推算 EV 不可用"
             )
-            return None, SolverStatus.DATA_QUALITY_ERROR, notes, None
+            return None, SolverStatus.NON_FINITE_PROJECTION, notes, None
         notes.append(
             f"Bisection fallback used ({self.rcfg.bisection_steps} steps): implied revenue CAGR "
             f"{rev_cagr:.2%}, residual ${residual:,.0f}"
@@ -2054,6 +2174,7 @@ class ReverseDCFModel(ValuationModel):
         base_fcf: Any,
         fcf_reconciliation_gap: Any,
         growth_band_verdict: Any,
+        da_fallback_unverified: bool = False,
     ) -> List[str]:
         """Economic clauses that a SOLVED reverse-DCF result must also satisfy.
 
@@ -2061,6 +2182,9 @@ class ReverseDCFModel(ValuationModel):
         path. It does not prove that path is comparable to the reported FCF or
         that a positive base exists. These are the failure modes that produced
         false SOLVED labels on MSFT/GOOGL/META in the live campaign.
+
+        T37 R-2 adds ``depreciation_fallback_unverified``: a projection built on
+        a missing-data D&A placeholder is not a defensible SOLVED result.
         """
         failures: List[str] = []
         if not _is_finite_number(base_fcf) or float(base_fcf) <= 0:
@@ -2071,6 +2195,8 @@ class ReverseDCFModel(ValuationModel):
             failures.append("fcf_caliber_mismatch")
         if growth_band_verdict == GrowthBandVerdict.EXTREME_GROWTH.value:
             failures.append("extreme_implied_growth")
+        if da_fallback_unverified:
+            failures.append("depreciation_fallback_unverified")
         return failures
 
     def _fcf_base_quality(

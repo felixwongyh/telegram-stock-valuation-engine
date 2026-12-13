@@ -399,7 +399,7 @@ async def collect(
         facts.price_qualification = OutputQualification.BLOCKED.value
     facts.market_cap = _num(_g(mkt, "market_cap"))
     facts.total_debt = _num(_g(mkt, "total_debt"))
-    facts.cash = _num(_g(mkt, "cash"))
+    facts.cash = _num(_g(mkt, "cash_and_equivalents", _g(mkt, "cash")))
     facts.currency = _g(mkt, "currency")
     facts.sector = _g(mkt, "sector")
     facts.instrument_type = _g(mkt, "instrument_type")

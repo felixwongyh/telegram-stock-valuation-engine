@@ -786,12 +786,54 @@ class SolverStatus(str, Enum):
     # NO_SOLUTION_IN_RANGE (the maths ran fine and found no root) and from
     # INSUFFICIENT_DATA (an input was missing): this is a numerical-domain
     # failure and must never be reported as a solved or unsolved valuation.
+    # Retained for backward compatibility; genuine non-finite projections now
+    # emit NON_FINITE_PROJECTION below, and evidence/digest mismatches emit
+    # EVIDENCE_MISMATCH — neither should be labelled "Non-Finite Projection".
     DATA_QUALITY_ERROR = "Data Quality Error (Non-Finite Projection)"
+    # The bound evidence context no longer matches the data the model is about to
+    # value: the valuation-input digest, an attested value, the provenance
+    # digest, the attestation, or a bound input changed. This is an
+    # *evidence-integrity* failure, not a non-finite projection and not a math
+    # result. (T39 A-2; label neutralised in T41 RA-3 so it also covers an
+    # invalid/missing attestation and a source-identity mismatch, where nothing
+    # "changed". The specific sub-reason is surfaced as
+    # ``breakdown["evidence_mismatch_kind"]``.)
+    EVIDENCE_MISMATCH = "Evidence Mismatch (Digest/Attestation/Identity)"
+    #: The EV→equity bridge consumes ``total_debt`` and ``cash_and_equivalents``,
+    #: but they are not backed by independently reconciled SEC balance-sheet
+    #: facts (missing, unreconciled, or only digest-bound). Debt/cash are
+    #: integrity-bound but not source-qualified, so a consistently-wrong
+    #: provider value would shift the implied CAGR. Fail closed: never a SOLVED
+    #: result until genuine source evidence exists. (T41 RA-1)
+    DEBT_CASH_SOURCE_UNVERIFIED = (
+        "Debt/Cash Source Unverified (No Reconciled SEC Balance Sheet)"
+    )
     #: The inputs are finite, but their financial definitions do not reconcile:
     #: the projection's FCF caliber differs materially from the reported FCF, or
     #: the base FCF cannot support a growth interpretation. A mathematical root
     #: exists, but it is not a defensible SOLVED result.
     DATA_INCONSISTENT = "Data Inconsistent (FCF Caliber)"
+    # ---- T37 R-3: split the conflated refusal taxonomy --------------------
+    # The refusal behaviour is unchanged; these make the *cause* explicit so a
+    # legitimate capex/investment cycle or an SBC caliber difference is not
+    # reported as corrupted data. Every one of these is a non-SOLVED refusal.
+    #
+    #: Projection FCF and reported FCF do not reconcile (caliber / SBC / capex
+    #: intensity), so an implied growth solved on it is not a defensible result.
+    FCF_RECONCILIATION_UNCERTAINTY = (
+        "FCF Reconciliation Uncertainty (Projection vs Reported)"
+    )
+    #: Base FCF is negative because of a legitimate investment/capex cycle (e.g.
+    #: utility build-out). A real economic state, not corrupted data.
+    NEGATIVE_BASE_FCF_CAPEX_CYCLE = "Negative Base FCF (CapEx/Investment Cycle)"
+    #: A material historical input is missing, unsupported or not reconciled to
+    #: an SEC fact (e.g. missing/underivable D&A, or an annual driver that does
+    #: not reconcile to its 10-K fact), so the projection rests on unverified
+    #: history. Not a solve.
+    HISTORICAL_INPUT_UNVERIFIED = "Historical Input Unverified (Unreconciled or Missing)"
+    #: The projection overflowed to inf/nan. A numerical-domain failure, distinct
+    #: from a missing input or a genuine no-root.
+    NON_FINITE_PROJECTION = "Non-Finite Projection (Numerical Domain)"
 
 
 class RiskSeverity(str, Enum):
