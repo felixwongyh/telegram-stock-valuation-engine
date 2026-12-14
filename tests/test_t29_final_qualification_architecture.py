@@ -181,7 +181,12 @@ def test_cross_cik_context_is_rejected():
         qualification_context=t18._context(),
     )
     assert built.ok is False
-    assert "CONTEXT_CIK_MISMATCH" in built.reasons
+    # T39 A-4: a caller-supplied CIK conflicting with data.cik is now refused
+    # earlier (TARGET_CIK_CONFLICT); a context bound to a different issuer is
+    # still refused with CONTEXT_CIK_MISMATCH when no data-level conflict exists.
+    assert ("TARGET_CIK_CONFLICT" in built.reasons) or (
+        "CONTEXT_CIK_MISMATCH" in built.reasons
+    )
 
 
 def test_cik_mutation_invalidates_old_identity():

@@ -1030,6 +1030,8 @@ class TestImpliedExpectationsAreGated:
         assert ie.reverse_dcf_status in (
             "Solved",
             "Data Inconsistent (FCF Caliber)",
+            "FCF Reconciliation Uncertainty (Projection vs Reported)",
+            "Negative Base FCF (CapEx/Investment Cycle)",
         )
 
     def test_the_analyzer_no_longer_calls_calculate_directly(self):

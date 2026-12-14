@@ -81,6 +81,8 @@ def test_data_errors_are_explained_by_the_economic_gate(report):
         if e["final_status"] == "DATA_ERROR"
         and "Data Inconsistent" not in (e.get("final_status_reason") or "")
         and "Data Quality Error" not in (e.get("final_status_reason") or "")
+        and "FCF Reconciliation Uncertainty" not in (e.get("final_status_reason") or "")
+        and "Negative Base FCF" not in (e.get("final_status_reason") or "")
     ]
     assert not unexplained, f"unexplained DATA_ERROR on {unexplained}"
 

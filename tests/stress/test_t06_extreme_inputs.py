@@ -98,7 +98,7 @@ def test_overflowing_market_cap_is_data_quality_error(base):
     )
     r = _calc(d, profile)
     _assert_blocked(r, "overflow price*shares")
-    assert r.status is SolverStatus.DATA_QUALITY_ERROR
+    assert r.status is SolverStatus.NON_FINITE_PROJECTION
 
 
 # --------------------------------------------------------------------------

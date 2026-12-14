@@ -1,3 +1,285 @@
+## T45 — Role A Signed Debt Validation Remediation (RA-6)
+
+### Scope
+Fix T44 RA-6: the debt reconciliation compared provider `total_debt` to the SEC
+component sum by **absolute magnitude**, so a negative provider `total_debt`
+(−100 vs +100) or a negative component (`ShortTermBorrowings=-10`, sum 80 vs
+provider 80) could pass and yield `SOLVED`. Now signed and non-negative.
+RA-7 (unknown concepts) reviewed/documented. RA-5 recorded, not repaired.
+Production Readiness remains **BLOCKED**; M5 not started.
+
+### Added
+- `analysis/metric_reconciliation.py` — `MetricReconciliationStatus.IMPLAUSIBLE_VALUE`.
+- `tests/test_t43_debt_concept_overlap.py` — +16 tests (RA-6 A–J, non-finite
+  provider, two end-to-end final-qualification cases, RA-7 ×3) → 38 total.
+- `docs/audit/T45_SIGNED_DEBT_TRIAL/` (harness + `t45_trial.json`).
+- `docs/audit/T45_ROLE_A_SIGNED_DEBT_VALIDATION_REMEDIATION.md`.
+
+### Changed
+- `analysis/evidence_context_builder.py` — `reconcile_balance_sheet_for_context`
+  validates the provider total (finite, non-negative) and every selected SEC
+  debt component (finite, non-negative) **before** summing, and compares the
+  provider to the **signed** component sum (`|provider − sum|`), never by `abs()`.
+
+### Verification
+- T43 file **38 passed**; T41 **30**; T18 **49**; T39 **40**; consolidated
+  evidence/qualification **388**; reverse/forecast/report/golden/t23/scenario +
+  model **243 passed / 2 skipped** (golden zero drift).
+- T44 RA-6 reproductions now refused: negative provider → `TOTAL_DEBT:IMPLAUSIBLE_VALUE`;
+  negative component → e.g. `SHORT_TERM_BORROWINGS:IMPLAUSIBLE_VALUE`; both
+  `DEBT_CASH_SOURCE_UNVERIFIED` → `DATA_ERROR`, never final SOLVED (solver, final
+  qualification, revalidation, serialization, report, dashboard).
+- T42 Case A/B overlap still refused; zero component still accepted; Representations
+  A/B positive controls still `SOLVED`.
+- Frozen 50-stock trial (snapshot `20261212`, cutoff `2026-12-12T23:59:59Z`):
+  19/9/9/9/3/1, **0 status diffs vs T43**, final qualified SOLVED = 0.
+- Full suite: **4645 passed / 34 failed / 26 skipped**; the 34 are the same
+  pre-existing RA-5 T37/T39 stale files (none constructs an evidence context).
+
+## T43 — Role A Debt Concept Overlap Remediation
+
+### Scope
+Fix the T42 (REJECT) blocking finding RA-1a: the debt-component concept sets were
+not mutually exclusive, so `DebtCurrent` + `ShortTermBorrowings` (and
+`LongTermDebt` + `LongTermDebtCurrent`) could double-count yet reconcile to a
+double-counted provider `total_debt` and yield `SOLVED`. RA-1b tests added.
+RA-5 (34 stale assertions) recorded, not repaired. Production Readiness remains
+**BLOCKED**; M5 not started. Governing rule: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED.
+
+### Added
+- `analysis/metric_reconciliation.py` — `DebtConceptFamily`, `DEBT_CONCEPT_FAMILY`,
+  `DEBT_FAMILY_METRIC`, `DEBT_REPRESENTATIONS` (A/B), `debt_concept_family`,
+  `DebtSelection`, `select_mutually_exclusive_debt`; `CONCEPT_OVERLAP` /
+  `AMBIGUOUS_SELECTION` statuses; `CURRENT_DEBT_TOTAL` / `LONG_TERM_DEBT_TOTAL`.
+- `tests/test_t43_debt_concept_overlap.py` (22 tests) — T42 Case A/B, duplicates,
+  aliases, total+component, ambiguous representations, missing component, wrong
+  period/dimensional, lease included/separately-deducted, restricted cash,
+  post-context mutation, and end-to-end final-qualification acceptance.
+- `docs/audit/T43_DEBT_OVERLAP_TRIAL/` (harness + `t43_trial.json`).
+- `docs/audit/T43_ROLE_A_DEBT_CONCEPT_OVERLAP_REMEDIATION.md`.
+
+### Changed
+- `analysis/evidence_context_builder.py` — `reconcile_balance_sheet_for_context`
+  selects a mutually exclusive representation; a total is never summed with its
+  own components; the lease addition cannot rescue a failed selection.
+
+### Verification
+- T43 22 passed; T41 30; T18 49; T39 40; consolidated evidence/qualification 372;
+  reverse/forecast/report/golden/t23/scenario 172 passed / 2 skipped (golden zero
+  drift); model batch 69 passed.
+- T42 Case A → `TOTAL_DEBT:CONCEPT_OVERLAP`, Case B → `LONG_TERM_DEBT_TOTAL:AMBIGUOUS_SELECTION`;
+  both `DEBT_CASH_SOURCE_UNVERIFIED` → `DATA_ERROR`, never final SOLVED (model,
+  final qualification, revalidation, serialization, report, dashboard all checked).
+- Frozen 50-stock trial (snapshot `20261212`, cutoff `2026-12-12T23:59:59Z`):
+  **19 Solved / 9 FCF Reconciliation Uncertainty / 9 No Solution / 9 routed out /
+  3 Negative Base FCF / 1 Historical Input Unverified** — **0 status diffs vs T41**;
+  final qualified SOLVED = 0.
+- Full suite: **4629 passed / 34 failed / 26 skipped**; the 34 are the same
+  pre-existing T37/T39 stale status-string files (RA-5), none of which constructs an
+  evidence context, so the T43 gate cannot cause them.
+
+## T41 — Role A Debt/Cash Source Qualification & M5 Provenance Boundary
+
+### Scope
+Implement the T40 (ACCEPT WITH REQUIRED AMENDMENTS) amendments RA-1 (debt/cash
+source qualification), RA-2 (M5 provenance boundary — recorded, not started) and
+RA-3 (status wording), without weakening any existing qualification/evidence/
+authority gate. Governing rule: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED.
+Production Readiness remains **BLOCKED** (no production M1–M4 SEC ingestion, no
+production attestation signer, M5 not started).
+
+### Added
+- `analysis/metric_reconciliation.py` — balance-sheet canonical metrics and concept
+  sets (`SHORT_TERM_BORROWINGS`, `CURRENT_PORTION_LONG_TERM_DEBT` incl.
+  `DebtCurrent`, `LONG_TERM_DEBT`, `FINANCE_LEASE_LIABILITY`,
+  `CASH_AND_EQUIVALENTS`, `SHORT_TERM_INVESTMENTS`), `select_balance_sheet_observations`,
+  `reconcile_provider_against_observations`.
+- `analysis/evidence_context_builder.py` — `reconcile_balance_sheet_for_context`
+  wired into `_validate_context` after annual reconciliation; debt components must
+  sum to `market.total_debt` (1%), cash must be `CashAndCashEquivalentsAtCarryingValue`,
+  restricted cash / short-term investments / double-counted leases are refused.
+- `config.SolverStatus.DEBT_CASH_SOURCE_UNVERIFIED` — distinct terminal category
+  (not evidence-mismatch, not historical, not non-finite) → `DATA_ERROR`.
+- `tests/test_t41_debt_cash_source_qualification.py` (30 tests) — the T40 latent
+  false-SOLVED (consistent debt/cash mutation), missing/wrong CIK/period/currency/
+  unit/concept/dimension facts, restricted cash, short-term investments, lease
+  double-count, inconsistent components, high-leverage names, post-context
+  mutation, status taxonomy, RA-3 sub-reasons, production fail-closed.
+- `docs/audit/T41_ROLE_A_DEBT_CASH_SOURCE_QUALIFICATION.md` + `docs/audit/T41_DEBT_CASH_TRIAL/`.
+
+### Changed
+- `models/reverse_dcf.py` — `_validate_context` failure branch maps balance-sheet
+  reasons to `DEBT_CASH_SOURCE_UNVERIFIED`.
+- `config.py` — `EVIDENCE_MISMATCH` label neutralised (RA-3).
+- `analysis/final_qualification.py`, `benchmark/report.py`, `reporting/dashboard.py`
+  — new status mapped to `DATA_ERROR`; RA-3 wording.
+- `tests/audit/test_t18_a04_valuation_qualification.py` — fixture now supplies
+  balance-sheet facts (`_balance_sheet_facts`, `balance_sheet_facts=` override).
+- `benchmark/collector.py` — audit-only: `facts.cash` reads
+  `market.cash_and_equivalents` (was `market.cash`, always `None`).
+
+### Verification
+- T41 suite 30 passed; T18 49; T39 40; consolidated evidence/qualification batch
+  350 passed; reverse-DCF/forecast/report/golden/coverage 87 passed (golden zero
+  drift); T16/T17/T23 adversarial 145 passed / 3 skipped.
+- Full suite: 4605 passed / 34 failed / 26 skipped (measured with the 28-test T41
+  suite; the final T41 suite is 30/30). The 34 failures are
+  **pre-existing T37/T39 status-string assertions** in files that never construct
+  an evidence context (grep = 0), so the T41 gate cannot cause them; recorded in
+  the T41 report and left untouched (scope).
+- Frozen 50-stock trial (snapshot `20261212`, cutoff `2026-12-12T23:59:59Z`):
+  **19 Solved / 9 FCF Reconciliation Uncertainty / 9 No Solution / 9 routed out /
+  3 Negative Base FCF / 1 Historical Input Unverified** — identical to T39;
+  debt/cash source `UNVERIFIED_NO_EVIDENCE` for all 50; **final qualified SOLVED = 0**.
+
+
+## T39 — Role A Annual Financial Evidence Binding & Status Correction
+
+### Scope
+Implement the T38 (ACCEPT WITH REQUIRED AMENDMENTS) amendments A-1…A-5 without
+weakening any existing qualification/evidence/authority gate. Governing rule:
+宁可少一只 SOLVED，也不能多一只错误的 SOLVED. Production Readiness remains
+**BLOCKED** (no production M1–M4 SEC ingestion, no production attestation signer).
+
+### Added
+- Annual material-metric reconciliation in `analysis/metric_reconciliation.py`:
+  `select_annual_observation`, `reconcile_provider_against_observations`,
+  `ANNUAL_MATERIAL_METRICS` (revenue, operating income, D&A, income tax, capex,
+  change-in-NWC) — matched to annual SEC 10-K facts by period end (A-1/A-3).
+- `tests/test_t39_annual_evidence_binding.py` (40 tests): six annual drivers
+  pre/post context, missing annual facts, wrong period, non-calendar fiscal year,
+  pure validator period/currency/unit/concept/issuer/accession/amended/dimensional,
+  non-finite vs evidence-mismatch vs historical statuses, NWC derivation, debt/cash
+  digest binding, CIK derive/conflict/missing, production fail-closed.
+- `docs/audit/T39_ROLE_A_ANNUAL_FINANCIAL_EVIDENCE_BINDING_AND_STATUS_CORRECTION.md`.
+
+### Changed
+- `models/reverse_dcf.py::_qualification_gate` — refusal classification split into
+  `HISTORICAL_INPUT_UNVERIFIED` (missing/unreconciled history), `EVIDENCE_MISMATCH`
+  (digest/attestation/bound-value/identity) and `INSUFFICIENT_DATA`; identity
+  prefixes (CIK/ticker/security) map to `EVIDENCE_MISMATCH` (A-2).
+- `config.py` — added `SolverStatus.EVIDENCE_MISMATCH` and
+  `SolverStatus.NON_FINITE_PROJECTION`; broadened `HISTORICAL_INPUT_UNVERIFIED` to
+  "(Unreconciled or Missing)". `DATA_QUALITY_ERROR` is no longer emitted at evidence
+  sites (A-2).
+- `analysis/final_qualification.py`, `benchmark/report.py`, `reporting/dashboard.py`
+  — map the new statuses to `DATA_ERROR` with accurate labels.
+- `analysis/evidence_context_builder.py` — annual material-metric reconciliation
+  wired into `_validate_context`; `target_cik` derived from `data.cik` with
+  conflict rejection (`TARGET_CIK_CONFLICT`) and `TARGET_CIK_MISSING` (A-1/A-4).
+- `tests/audit/test_t18_a04_valuation_qualification.py` — shared fixture supplies
+  annual SEC facts; evidence-mismatch assertions use `EVIDENCE_MISMATCH`.
+- `tests/test_t29_final_qualification_architecture.py` — accepts the earlier,
+  stronger `TARGET_CIK_CONFLICT` rejection (A-4).
+- `tests/test_status_matrix.py` — stale pre-T37 `EXPECTED` tally updated to the
+  current taxonomy on its pinned `20261123` snapshot (pre-existing failure).
+- `docs/audit/T35_VALUATION_QUALITY_REMEDIATION.md` — superseding taxonomy note and
+  "reconciliation is semantic, not provenance" statement (A-5).
+
+### Verified
+- Consolidated regression: **560 passed, 3 skipped, 0 failed**; golden report
+  fingerprints **no drift**.
+- Frozen 50-stock trial (snapshot `20261212`): Solved 19 / FCF Reconciliation 9 /
+  No Solution 9 / routed-out 9 / Negative Base 3 / Historical Input Unverified 1
+  (XOM) — identical to T38. Evidence-build `UNAVAILABLE_NO_EVIDENCE` for 50/50 →
+  **final SOLVED = 0**. No new SOLVED, no false SOLVED.
+
+### Residual risks / blockers
+- Production M1–M4 SEC ingestion and a production attestation signer are not
+  operational (Production Readiness **BLOCKED**).
+- Reconciliation is semantic, not provenance; the T38 F-3 test-signer forgery is a
+  residual risk.
+- Debt/cash are provider-only (digest-bound); a pre-context mutation is not
+  independently detectable without SEC balance-sheet facts.
+
+---
+
+## T37 — Role A Financial Data Integrity & Production Evidence Remediation
+
+### Scope
+Implement the T36 (ACCEPT WITH REQUIRED AMENDMENTS) amendments R-1…R-4 without
+weakening any existing qualification/evidence/authority gate. Governing rule:
+never trade a correct refusal for an extra SOLVED.
+
+### Added
+- `analysis/metric_reconciliation.py` — canonical financial-metric identity and
+  SEC reconciliation: concept substitution (pretax/net income attested as
+  operating income), wrong concept/issuer/accession/period/currency/unit,
+  amended-vs-original filing, dimensional context, and material divergence are
+  refused; `reconcile_provider_against_observations` is the reusable production
+  validation step.
+- `tests/test_t37_metric_reconciliation.py`, `test_t37_material_metric_qualification.py`,
+  `test_t37_depreciation_fallback.py`, `test_t37_refusal_taxonomy.py`,
+  `test_t37_fcf_sbc_disclosure.py` (43 tests).
+- `docs/audit/T37_ROLE_A_FINANCIAL_DATA_INTEGRITY_REMEDIATION.md`.
+
+### Changed
+- `analysis/evidence_context_builder.py` — `_validate_context` now reconciles
+  every material provider metric (operating income, D&A, income tax, capex)
+  against its SEC fact; mismatch ⇒ `MATERIAL_METRIC_UNVERIFIED:*`.
+- `forecasts/forecast.py` / `forecasts/fcf_projection.py` — D&A ratio provenance
+  (reported / derived from EBITDA−EBIT / model-default placeholder) is recorded
+  and carried on the projection.
+- `models/reverse_dcf.py` — fail-closed `depreciation_fallback_unverified` clause
+  demotes a placeholder-D&A SOLVED to `Historical Input Unverified`; explicit
+  `fcf_methodology` and raw-vs-SBC-adjusted disclosure; `classify_economic_refusal`.
+- `config.py` / `analysis/final_qualification.py` / `benchmark/report.py` /
+  `reporting/dashboard.py` — split the conflated refusal taxonomy into
+  `FCF Reconciliation Uncertainty`, `Negative Base FCF (CapEx/Investment Cycle)`,
+  `Historical Input Unverified (Missing D&A)`, `Non-Finite Projection`. All map to
+  final `DATA_ERROR`; no threshold raised, no refusal converted to SOLVED.
+
+### Verification
+- `tests/audit/`: **1673 passed, 3 skipped**.
+- Focused model + golden + all T37: **130 passed**; qualification set: **291 passed**.
+- Golden report fingerprints: **no drift**.
+- Frozen 50-stock (snapshot `20261212`, pinned cutoff): solver `Solved 20 → 19`
+  (XOM demoted for missing D&A); 12 `Data Inconsistent (FCF Caliber)` relabelled
+  into 9 reconciliation-uncertainty + 3 negative-base; **no new / false SOLVED**;
+  final SOLVED = 0.
+
+### Blocker
+Production M1–M4 SEC ingestion (fetch orchestration + production attestation
+signer) is still not wired into the qualification path. **Production readiness
+remains BLOCKED.**
+
+## T35 — Independent re-verification of the T34 findings (post-merge)
+
+### Scope
+Re-verify (not merely re-run the committed tests) that the T34 P0/P1 findings
+are closed on the merged tree, and correct the prior T35 report's overstatement
+that the 50-stock trial "SOLVED remains 20".
+
+### Verification (independent probes)
+- Positive control: a valid evidence context through `ReverseDCFModel.run` →
+  `SOLVED`.
+- 12/12 annual statement field mutations, period/currency mutation, 7/7 market
+  field mutations, and exchange/security-identity mutation → `DATA_ERROR`
+  (never `SOLVED`).
+- Deep copy, shallow copy and a fabricated `999999` result → `PermissionError`
+  from the execution-authority APIs; public diagnostic attach → `DATA_ERROR`.
+- Forged `QualifiedSnapshot` → controlled `DATA_ERROR`, no `AttributeError`.
+- `pickle` round-trip → `UNQUALIFIED`; changed price / forced payload mutation →
+  `UNQUALIFIED`; fresh valid result revalidates to `SOLVED`.
+
+### Added tests
+`tests/audit/test_t35_valuation_quality_remediation.py`: security-identity
+mutation (×4), shallow-copy authority refusal, forced-payload revalidation
+demotion. File now **38 passed** (was 34).
+
+### 50-stock trial (frozen snapshot 20261212, cutoff 2026-12-13T09:00Z)
+- Solver: 20 Solved / 12 Data Inconsistent (FCF Caliber) / 9 No Solution / 9 routed-out.
+- Final qualification: **0 SOLVED** — 15 UNQUALIFIED, 5
+  SOLVED_OUTSIDE_ECONOMIC_BAND, 12 DATA_ERROR, 9 NO_SOLUTION_MATHEMATICAL,
+  9 MODEL_NOT_APPLICABLE. Production evidence ingestion is not implemented, so
+  no solver-Solved name is promoted. This matches the T23 record; the prior T35
+  "20" was the solver status.
+
+### Result
+False-SOLVED paths closed; production qualification readiness remains BLOCKED
+(M5 evidence ingestion unimplemented). Role B independent review required. No
+commit / push / merge / PR / deploy / M5 performed.
+
 ## T23 — Production qualification remediation (authoritative final status)
 
 ### Defects

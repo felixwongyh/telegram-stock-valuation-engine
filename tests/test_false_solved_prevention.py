@@ -99,6 +99,7 @@ def test_zero_revenue_has_no_root(base) -> None:
     # A degenerate projection is a data/numerical-domain failure, not "no root":
     # the maths never ran on a meaningful EV surface (Session #52).
     assert r.status in (
+        SolverStatus.NON_FINITE_PROJECTION,
         SolverStatus.DATA_QUALITY_ERROR,
         SolverStatus.NO_SOLUTION_IN_RANGE,
         SolverStatus.INSUFFICIENT_DATA,
@@ -117,7 +118,7 @@ def test_solver_refuses_non_finite_target(base) -> None:
             data, profile, bad, 0.09, 0.025, 5,
             cagr_lo=0.0, cagr_hi=0.3, meta_out=meta,
         )
-        assert status == SolverStatus.DATA_QUALITY_ERROR, f"target={bad}"
+        assert status == SolverStatus.NON_FINITE_PROJECTION, f"target={bad}"
         assert g is None
 
 
@@ -126,7 +127,7 @@ def test_solver_refuses_non_finite_wacc(base) -> None:
     g, status, _n, _p = ReverseDCFModel()._solve_revenue_cagr(
         data, profile, 1e12, float("nan"), 0.025, 5, cagr_lo=0.0, cagr_hi=0.3,
     )
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
     assert g is None
 
 

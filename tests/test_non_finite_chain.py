@@ -78,7 +78,7 @@ def test_solver_never_runs_on_non_finite_target(base, bad) -> None:
     g, status, notes, _p = ReverseDCFModel()._solve_revenue_cagr(
         data, profile, bad, 0.09, 0.025, 5, cagr_lo=0.0, cagr_hi=0.3,
     )
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
     assert g is None
     assert notes
 
@@ -89,7 +89,7 @@ def test_solver_never_runs_on_non_finite_wacc(base, bad) -> None:
     g, status, _n, _p = ReverseDCFModel()._solve_revenue_cagr(
         data, profile, 1e12, bad, 0.025, 5, cagr_lo=0.0, cagr_hi=0.3,
     )
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
     assert g is None
 
 
@@ -99,7 +99,7 @@ def test_solver_never_runs_on_non_finite_terminal_growth(base, bad) -> None:
     g, status, _n, _p = ReverseDCFModel()._solve_revenue_cagr(
         data, profile, 1e12, 0.09, bad, 5, cagr_lo=0.0, cagr_hi=0.3,
     )
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
     assert g is None
 
 
@@ -114,7 +114,7 @@ def test_finite_input_overflowing_projection_is_data_quality_error(base, rev) ->
     error: the projection has no meaningful EV to invert.
     """
     r = _calc(base, lambda d: setattr(d.ttm, "revenue", rev))
-    assert r.status == SolverStatus.DATA_QUALITY_ERROR, (
+    assert r.status == SolverStatus.NON_FINITE_PROJECTION, (
         f"finite revenue {rev} produced {r.status}"
     )
     assert (r.breakdown or {}).get("implied_revenue_cagr") is None
@@ -163,7 +163,7 @@ def test_residual_gate_catches_interior_overflow_with_finite_endpoints(base) -> 
     g, status, notes, _p = m._solve_revenue_cagr(
         data, profile, target, 0.09, 0.025, 5, cagr_lo=-0.5, cagr_hi=1.5,
     )
-    assert status == SolverStatus.DATA_QUALITY_ERROR, (
+    assert status == SolverStatus.NON_FINITE_PROJECTION, (
         f"interior overflow reported as {status} with cagr={g}"
     )
     assert g is None
@@ -204,14 +204,14 @@ def test_residual_gate_rejects_nan_residual_directly(base) -> None:
         )
     finally:
         scipy.optimize.brentq = real_brentq
-    assert status == SolverStatus.DATA_QUALITY_ERROR, f"got {status} cagr={g}"
+    assert status == SolverStatus.NON_FINITE_PROJECTION, f"got {status} cagr={g}"
     assert g is None
 
 
 def test_overflowing_product_of_finite_inputs_is_refused(base) -> None:
     """price and shares can each be finite while their product is inf."""
     r = _calc(base, lambda d: setattr(d.market, "current_price", 1e299))
-    assert r.status == SolverStatus.DATA_QUALITY_ERROR
+    assert r.status == SolverStatus.NON_FINITE_PROJECTION
     assert (r.breakdown or {}).get("implied_revenue_cagr") is None
 
 
@@ -393,7 +393,10 @@ def test_zero_base_fcf_is_refused_by_the_economic_gate(base) -> None:
     b = copy.deepcopy(data)
     b.ttm.free_cash_flow = 0.0
     rb = ReverseDCFModel().calculate(b, profile)
-    assert rb.status is SolverStatus.DATA_INCONSISTENT
+    assert rb.status in (
+        SolverStatus.DATA_INCONSISTENT,
+        SolverStatus.NEGATIVE_BASE_FCF_CAPEX_CYCLE,
+    )
     assert (rb.breakdown or {}).get("implied_revenue_cagr") is None
 
 

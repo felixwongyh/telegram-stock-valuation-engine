@@ -125,7 +125,7 @@ def test_mutation_non_finite_wacc_rejected(base) -> None:
         g, status, _n, _p = ReverseDCFModel()._solve_revenue_cagr(
             data, profile, 1e12, bad, 0.025, 5, cagr_lo=0.0, cagr_hi=0.3,
         )
-        assert status == SolverStatus.DATA_QUALITY_ERROR, f"wacc={bad}"
+        assert status == SolverStatus.NON_FINITE_PROJECTION, f"wacc={bad}"
         assert g is None
 
 

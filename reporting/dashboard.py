@@ -43,6 +43,14 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.MODEL_INELIGIBLE.value: "不适用（模型资格未通过）",
     SolverStatus.CLASSIFICATION_UNVERIFIED.value: "不适用（业务身份证据不足）",
     SolverStatus.DATA_INCONSISTENT.value: "数据不一致（FCF 口径未调和）",
+    # T37 R-3: distinct, honest labels — a legitimate capex/investment cycle is
+    # not "corrupted data".
+    SolverStatus.FCF_RECONCILIATION_UNCERTAINTY.value: "口径不确定（投影 FCF 与报表 FCF 未调和）",
+    SolverStatus.NEGATIVE_BASE_FCF_CAPEX_CYCLE.value: "不可解（基准 FCF 为负，资本开支/投资周期）",
+    SolverStatus.HISTORICAL_INPUT_UNVERIFIED.value: "数据不足（历史输入缺失或未与 SEC 对账，如折旧摊销、年度驱动）",
+    SolverStatus.NON_FINITE_PROJECTION.value: "数据异常（投影非有限数值）",
+    SolverStatus.EVIDENCE_MISMATCH.value: "证据不一致（摘要/证明/来源身份/绑定输入不一致）",
+    SolverStatus.DEBT_CASH_SOURCE_UNVERIFIED.value: "债务/现金来源未核实（无已对账的 SEC 资产负债表）",
 }
 
 #: Neutral label for a driver whose status could not be classified safely.

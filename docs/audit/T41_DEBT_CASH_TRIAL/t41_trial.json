@@ -1,0 +1,952 @@
+[
+  {
+    "ticker": "NVDA",
+    "fetch_ok": true,
+    "business_type": "Semiconductor",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 127.53,
+    "rd_implied_revenue_cagr": 0.3007326194046982,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 11040000000.0,
+    "cash": 10605000000.0,
+    "net_debt": 435000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 127.01B \u2212 SBC 7.24B = 119.77B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aSemiconductor \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "MSFT",
+    "fetch_ok": true,
+    "business_type": "MatureTech",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 439.91,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 56826000000.0,
+    "cash": 20935000000.0,
+    "net_debt": 35891000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 59.96B \u2212 SBC 12.56B = 47.40B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aMatureTech \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "AVGO",
+    "fetch_ok": true,
+    "business_type": "Semiconductor",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 350.8,
+    "rd_implied_revenue_cagr": 0.48093294814373055,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 65136000000.0,
+    "cash": 16178000000.0,
+    "net_debt": 48958000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 39.40B \u2212 SBC 8.48B = 30.92B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aSemiconductor \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "ORCL",
+    "fetch_ok": true,
+    "business_type": "MatureTech",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 97.18,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 156189000000.0,
+    "cash": 31289000000.0,
+    "net_debt": 124900000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF -28.72B \u2212 SBC 4.81B = -33.53B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u26a0\ufe0f \u57fa\u51c6 FCF \u4e3a\u8d1f\uff08$-33.53B\uff09\uff1a\u4ef7\u683c\u65e0\u6cd5\u7531\u8d1f\u73b0\u91d1\u6d41\u89e3\u91ca\uff0c\u9690\u542b\u589e\u957f\u4ec5\u53cd\u6620\u663e\u5f0f\u671f\u8def\u5f84\uff0c\u4e0d\u5e94\u89e3\u8bfb\u4e3a\u589e\u957f\u9884\u671f"
+    ]
+  },
+  {
+    "ticker": "CRM",
+    "fetch_ok": true,
+    "business_type": "MatureTech",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 164.55,
+    "rd_implied_revenue_cagr": 0.0810857379857634,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 17176000000.0,
+    "cash": 7327000000.0,
+    "net_debt": 9849000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 15.15B \u2212 SBC 3.67B = 11.49B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aMatureTech \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "AMD",
+    "fetch_ok": true,
+    "business_type": "Semiconductor",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 420.28,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 3847000000.0,
+    "cash": 5539000000.0,
+    "net_debt": -1692000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 7.06B \u2212 SBC 2.00B = 5.06B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aSemiconductor \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "GOOGL",
+    "fetch_ok": true,
+    "business_type": "MatureTech",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 268.85,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 59291000000.0,
+    "cash": 30708000000.0,
+    "net_debt": 28583000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 19.75B \u2212 SBC 30.41B = -10.66B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u26a0\ufe0f \u57fa\u51c6 FCF \u4e3a\u8d1f\uff08$-10.66B\uff09\uff1a\u4ef7\u683c\u65e0\u6cd5\u7531\u8d1f\u73b0\u91d1\u6d41\u89e3\u91ca\uff0c\u9690\u542b\u589e\u957f\u4ec5\u53cd\u6620\u663e\u5f0f\u671f\u8def\u5f84\uff0c\u4e0d\u5e94\u89e3\u8bfb\u4e3a\u589e\u957f\u9884\u671f"
+    ]
+  },
+  {
+    "ticker": "META",
+    "fetch_ok": true,
+    "business_type": "MatureTech",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 687.34,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 83897000000.0,
+    "cash": 35873000000.0,
+    "net_debt": 48024000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 28.65B \u2212 SBC 26.94B = 1.71B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aCapEx \u8fbe\u7ecf\u8425\u73b0\u91d1\u6d41\u7684 78%\uff0cFCF \u57fa\u6570\u5bf9\u518d\u6295\u8d44\u5f3a\u5ea6\u654f\u611f\uff0c\u9690\u542b\u589e\u957f\u5e94\u7ed3\u5408\u8d44\u672c\u5f00\u652f\u5468\u671f\u89e3\u8bfb"
+    ]
+  },
+  {
+    "ticker": "NFLX",
+    "fetch_ok": true,
+    "business_type": "Media",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 61.89,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 14462836000.0,
+    "cash": 9033681000.0,
+    "net_debt": 5429155000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aMedia \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+      "\u6ce8\uff1a\u6295\u5f71\u9996\u5e74 FCF $27.12B \u4e0e\u62a5\u8868 TTM FCF $10.83B \u76f8\u5dee 150%\u3002\u6295\u5f71\u6309\u300cNOPAT + \u6298\u65e7\u644a\u9500 \u2212 \u8d44\u672c\u5f00\u652f \u2212 \u8425\u8fd0\u8d44\u672c\u53d8\u52a8\u300d\u6784\u5efa\uff0c\u5f53\u6298\u65e7\u644a\u9500\u8fdc\u5927\u4e8e\u8d44\u672c\u5f00\u652f\uff08\u5982\u5185\u5bb9/\u65e0\u5f62\u644a\u9500\u5bf9\u5e94\u7684\u73b0\u91d1\u652f\u51fa\u5df2\u8ba1\u5165\u7ecf\u8425\u73b0\u91d1\u6d41\uff09\u65f6\uff0c\u8be5\u53e3\u5f84\u4f1a\u9ad8\u4e8e\u62a5\u8868 FCF\uff1b\u9690\u542b\u589e\u957f\u57fa\u4e8e\u6295\u5f71\u53e3\u5f84\uff0c\u4e0e\u62a5\u8868\u73b0\u91d1\u6d41\u4e0d\u53ef\u76f4\u63a5\u6bd4\u8f83"
+    ]
+  },
+  {
+    "ticker": "VZ",
+    "fetch_ok": true,
+    "business_type": "Telecom",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 47.93,
+    "rd_implied_revenue_cagr": 0.08081035280241004,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 181643000000.0,
+    "cash": 19048000000.0,
+    "net_debt": 162595000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aTelecom \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 1.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "AMZN",
+    "fetch_ok": true,
+    "business_type": "ConsumerCyclical",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.3,
+      "ev_at_bound": -268359257199.42358
+    },
+    "total_debt": 152987000000.0,
+    "cash": 86810000000.0,
+    "net_debt": 66177000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF -2.47B \u2212 SBC 19.81B = -22.28B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u2248-5% \u5904\u89c1\u9876\uff08$130,280,156,310\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $2,651,155,380,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.0, 0.05)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c"
+    ]
+  },
+  {
+    "ticker": "TSLA",
+    "fetch_ok": true,
+    "business_type": "ConsumerCyclical",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.3,
+      "ev_at_bound": 4796916020.067715
+    },
+    "total_debt": 14719000000.0,
+    "cash": 16513000000.0,
+    "net_debt": -1794000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 3.30B \u2212 SBC 4.30B = -1.00B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u2248-1% \u5904\u89c1\u9876\uff08$32,674,461,219\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $1,102,979,880,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.05, 0.1)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c"
+    ]
+  },
+  {
+    "ticker": "MCD",
+    "fetch_ok": true,
+    "business_type": "ConsumerCyclical",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 283.78,
+    "rd_implied_revenue_cagr": 0.23921759761924438,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 54814000000.0,
+    "cash": 774000000.0,
+    "net_debt": 54040000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aConsumerCyclical \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 2.36% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "NKE",
+    "fetch_ok": true,
+    "business_type": "ConsumerCyclical",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 34.16,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 11033000000.0,
+    "cash": 7563000000.0,
+    "net_debt": 3470000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 2.10B \u2212 SBC 0.69B = 1.42B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aConsumerCyclical \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "BKNG",
+    "fetch_ok": true,
+    "business_type": "ConsumerCyclical",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 155.47,
+    "rd_implied_revenue_cagr": -0.0063066131798650265,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 19293000000.0,
+    "cash": 17203000000.0,
+    "net_debt": 2090000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 9.24B \u2212 SBC 0.59B = 8.64B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aConsumerCyclical \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "PG",
+    "fetch_ok": true,
+    "business_type": "ConsumerStaples",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 173.06,
+    "rd_implied_revenue_cagr": 0.1764283824548329,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 35026000000.0,
+    "cash": 9942000000.0,
+    "net_debt": 25084000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aConsumerStaples \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 1.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+      "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 17.64% \u8d85\u51fa ConsumerStaples \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-3%, 15%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+    ]
+  },
+  {
+    "ticker": "KO",
+    "fetch_ok": true,
+    "business_type": "ConsumerStaples",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 94.18,
+    "rd_implied_revenue_cagr": 0.15680820576510615,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 45492000000.0,
+    "cash": 10270000000.0,
+    "net_debt": 35222000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 15.68% \u8d85\u51fa ConsumerStaples \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-3%, 15%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+    ]
+  },
+  {
+    "ticker": "WMT",
+    "fetch_ok": true,
+    "business_type": "ConsumerStaples",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 124.17,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 67095000000.0,
+    "cash": 10727000000.0,
+    "net_debt": 56368000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aConsumerStaples \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 2.64% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+      "\u6ce8\uff1a\u9690\u542b FCF CAGR\uff08TTM \u53e3\u5f84\uff09\u8d77\u4e8e TTM 12.65B\uff0c\u800c\u6295\u5f71\u9996\u5e74\u4e3a 23.93B\uff081.89\u00d7\uff09\u3002\u8be5\u589e\u901f\u4e3b\u8981\u53cd\u6620\u9996\u5e74\u53e3\u5f84\u8df3\u53d8\u800c\u975e\u6301\u7eed\u590d\u5229\u589e\u957f\uff0c\u4e0d\u5e94\u6309\u300c\u5e02\u573a\u9884\u671f\u589e\u901f\u300d\u89e3\u8bfb\uff1bYear 1 \u2192 Year N \u53e3\u5f84 25.4% \u4e0d\u542b\u8be5\u8df3\u53d8\uff0c\u4e8c\u8005\u9700\u5e76\u770b"
+    ]
+  },
+  {
+    "ticker": "COST",
+    "fetch_ok": true,
+    "business_type": "ConsumerStaples",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 1048.88,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 8576000000.0,
+    "cash": 20207000000.0,
+    "net_debt": -11631000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 9.38B \u2212 SBC 0.92B = 8.46B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aConsumerStaples \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 3.88% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "XOM",
+    "fetch_ok": true,
+    "business_type": "Energy",
+    "rd_status": "Historical Input Unverified (Unreconciled or Missing)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 152.54,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 43537000000.0,
+    "cash": 10681000000.0,
+    "net_debt": 32856000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u26a0\ufe0f \u6298\u65e7\u644a\u9500\uff08D&A\uff09\u5386\u53f2\u6570\u636e\u7f3a\u5931\uff0c\u4e14\u65e0\u6cd5\u7531 EBITDA\u2212EBIT \u53ef\u9760\u63a8\u5bfc\uff1a\u6295\u5f71\u91c7\u7528 5.00% \u7684\u6a21\u578b\u9ed8\u8ba4\u5360\u4f4d\u503c\uff08model_default:missing\uff09\uff0c\u975e\u62a5\u8868\u5b9e\u9645\u503c\uff0c\u9690\u542b\u589e\u957f\u4ec5\u4f9b\u8bca\u65ad",
+      "\u6ce8\uff1aEnergy \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "CVX",
+    "fetch_ok": true,
+    "business_type": "Energy",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 198.47,
+    "rd_implied_revenue_cagr": 0.015235242144983452,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 40758000000.0,
+    "cash": 6293000000.0,
+    "net_debt": 34465000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aEnergy \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "SLB",
+    "fetch_ok": true,
+    "business_type": "Energy",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 44.11,
+    "rd_implied_revenue_cagr": -0.006173352856167335,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 11636000000.0,
+    "cash": 3036000000.0,
+    "net_debt": 8600000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 4.27B \u2212 SBC 0.33B = 3.94B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aEnergy \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.16% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "COP",
+    "fetch_ok": true,
+    "business_type": "Energy",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 128.37,
+    "rd_implied_revenue_cagr": 0.08023992442101105,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 23444000000.0,
+    "cash": 6497000000.0,
+    "net_debt": 16947000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aEnergy \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "LIN",
+    "fetch_ok": true,
+    "business_type": "Commodity",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 504.56,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 28069000000.0,
+    "cash": 5056000000.0,
+    "net_debt": 23013000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u6295\u5f71\u9996\u5e74 FCF $8.86B \u4e0e\u62a5\u8868 TTM FCF $4.95B \u76f8\u5dee 79%\u3002\u6295\u5f71\u6309\u300cNOPAT + \u6298\u65e7\u644a\u9500 \u2212 \u8d44\u672c\u5f00\u652f \u2212 \u8425\u8fd0\u8d44\u672c\u53d8\u52a8\u300d\u6784\u5efa\uff0c\u5f53\u6298\u65e7\u644a\u9500\u8fdc\u5927\u4e8e\u8d44\u672c\u5f00\u652f\uff08\u5982\u5185\u5bb9/\u65e0\u5f62\u644a\u9500\u5bf9\u5e94\u7684\u73b0\u91d1\u652f\u51fa\u5df2\u8ba1\u5165\u7ecf\u8425\u73b0\u91d1\u6d41\uff09\u65f6\uff0c\u8be5\u53e3\u5f84\u4f1a\u9ad8\u4e8e\u62a5\u8868 FCF\uff1b\u9690\u542b\u589e\u957f\u57fa\u4e8e\u6295\u5f71\u53e3\u5f84\uff0c\u4e0e\u62a5\u8868\u73b0\u91d1\u6d41\u4e0d\u53ef\u76f4\u63a5\u6bd4\u8f83",
+      "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 37.78% \u8d85\u51fa Commodity \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-15%, 25%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+    ]
+  },
+  {
+    "ticker": "FCX",
+    "fetch_ok": true,
+    "business_type": "Commodity",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.25,
+      "ev_at_bound": -10090589685.767025
+    },
+    "total_debt": 10492000000.0,
+    "cash": 3824000000.0,
+    "net_debt": 6668000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 1.98B \u2212 SBC 0.15B = 1.82B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u2248-15% \u5904\u89c1\u9876\uff08$18,079,107,285\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $79,655,200,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.05, 0.1)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c"
+    ]
+  },
+  {
+    "ticker": "NUE",
+    "fetch_ok": true,
+    "business_type": "Commodity",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 251.41,
+    "rd_implied_revenue_cagr": 0.3198508041106383,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 7121000000.0,
+    "cash": 2260000000.0,
+    "net_debt": 4861000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 2.66B \u2212 SBC 0.16B = 2.50B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aCommodity \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "CAT",
+    "fetch_ok": true,
+    "business_type": "Industrial",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 530.0,
+    "rd_implied_revenue_cagr": 0.310939503327051,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 43330000000.0,
+    "cash": 9980000000.0,
+    "net_debt": 33350000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u26a0\ufe0f \u9690\u542b\u8425\u6536 CAGR 31.09% \u8d85\u51fa Industrial \u7684\u7ecf\u6d4e\u5408\u7406\u533a\u95f4 [-5%, 25%]\uff1a\u6570\u5b66\u4e0a\u6709\u89e3\uff0c\u4f46\u8be5\u589e\u901f\u5bf9\u672c\u5546\u4e1a\u6a21\u5f0f\u5c5e\u9ad8\u8981\u6c42\uff0c\u4e0d\u5b9c\u76f4\u63a5\u4f5c\u4e3a\u6b63\u5e38\u4f30\u503c\u7ed3\u8bba"
+    ]
+  },
+  {
+    "ticker": "GE",
+    "fetch_ok": true,
+    "business_type": "Industrial",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 346.19,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 20495000000.0,
+    "cash": 12392000000.0,
+    "net_debt": 8103000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aIndustrial \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4",
+      "\u6ce8\uff1a\u6295\u5f71\u9996\u5e74 FCF $12.78B \u4e0e\u62a5\u8868 TTM FCF $8.02B \u76f8\u5dee 59%\u3002\u6295\u5f71\u6309\u300cNOPAT + \u6298\u65e7\u644a\u9500 \u2212 \u8d44\u672c\u5f00\u652f \u2212 \u8425\u8fd0\u8d44\u672c\u53d8\u52a8\u300d\u6784\u5efa\uff0c\u5f53\u6298\u65e7\u644a\u9500\u8fdc\u5927\u4e8e\u8d44\u672c\u5f00\u652f\uff08\u5982\u5185\u5bb9/\u65e0\u5f62\u644a\u9500\u5bf9\u5e94\u7684\u73b0\u91d1\u652f\u51fa\u5df2\u8ba1\u5165\u7ecf\u8425\u73b0\u91d1\u6d41\uff09\u65f6\uff0c\u8be5\u53e3\u5f84\u4f1a\u9ad8\u4e8e\u62a5\u8868 FCF\uff1b\u9690\u542b\u589e\u957f\u57fa\u4e8e\u6295\u5f71\u53e3\u5f84\uff0c\u4e0e\u62a5\u8868\u73b0\u91d1\u6d41\u4e0d\u53ef\u76f4\u63a5\u6bd4\u8f83"
+    ]
+  },
+  {
+    "ticker": "UPS",
+    "fetch_ok": true,
+    "business_type": "Industrial",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 109.63,
+    "rd_implied_revenue_cagr": 0.09534766357878521,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 28590000000.0,
+    "cash": 5887000000.0,
+    "net_debt": 22703000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aIndustrial \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "BA",
+    "fetch_ok": true,
+    "business_type": "Industrial",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.25,
+      "ev_at_bound": -73797993663.8487
+    },
+    "total_debt": 54433000000.0,
+    "cash": 10921000000.0,
+    "net_debt": 43512000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF -1.05B \u2212 SBC 0.45B = -1.50B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u2248-5% \u5904\u89c1\u9876\uff08$-5,278,458,736\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $139,048,677,489\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(-0.1, 0.0)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c"
+    ]
+  },
+  {
+    "ticker": "UNP",
+    "fetch_ok": true,
+    "business_type": "Industrial",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 286.6,
+    "rd_implied_revenue_cagr": 0.22627757941345034,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 32822000000.0,
+    "cash": 1266000000.0,
+    "net_debt": 31556000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aIndustrial \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 1.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "LLY",
+    "fetch_ok": true,
+    "business_type": "Healthcare",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.35,
+      "ev_at_bound": 12465742137.660847
+    },
+    "total_debt": 42503000000.0,
+    "cash": 7268000000.0,
+    "net_debt": 35235000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 11.69B \u2212 SBC 0.70B = 10.99B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u224811% \u5904\u89c1\u9876\uff08$311,499,139,470\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $1,341,602,224,520\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.3, 0.4512)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c"
+    ]
+  },
+  {
+    "ticker": "JNJ",
+    "fetch_ok": true,
+    "business_type": "Healthcare",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 258.48,
+    "rd_implied_revenue_cagr": 0.08067908611467724,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 47933000000.0,
+    "cash": 19709000000.0,
+    "net_debt": 28224000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 19.59B \u2212 SBC 1.42B = 18.17B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aHealthcare \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 2.80% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "PFE",
+    "fetch_ok": true,
+    "business_type": "Healthcare",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 27.82,
+    "rd_implied_revenue_cagr": 0.014783098749593198,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 63961000000.0,
+    "cash": 1142000000.0,
+    "net_debt": 62819000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 11.79B \u2212 SBC 1.11B = 10.68B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aHealthcare \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 0.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "ISRG",
+    "fetch_ok": true,
+    "business_type": "Healthcare",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 402.67,
+    "rd_implied_revenue_cagr": 0.38784702833618206,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 2517000000.0,
+    "cash": 3368000000.0,
+    "net_debt": -851000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF 3.60B \u2212 SBC 0.84B = 2.76B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6ce8\uff1aHealthcare \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.00% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "MRNA",
+    "fetch_ok": true,
+    "business_type": "Healthcare",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_decreasing_in_growth",
+      "value": 0.35,
+      "ev_at_bound": -8919407072.431694
+    },
+    "total_debt": 1305000000.0,
+    "cash": 2595000000.0,
+    "net_debt": -1290000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1a\u53c2\u8003 FCF \u5df2\u6309 SBC \u5f52\u4e00\u5316\uff08expense\uff09\u2014\u2014\u62a5\u8868 TTM FCF -2.04B \u2212 SBC 0.46B = -2.51B\u3002\u8be5\u503c\u4e3a\u6865\u63a5/\u5c55\u793a\u53e3\u5f84\uff1b\u8425\u6536 CAGR \u6c42\u89e3\u8d70\u300c\u8425\u6536 \u00d7 \u8425\u4e1a\u5229\u6da6\u7387\u300d\u8def\u5f84\uff0c\u8425\u4e1a\u5229\u6da6\u7387\u5df2\u542b SBC \u8d39\u7528\uff0c\u6545\u4e0d\u91cd\u590d\u6263\u51cf",
+      "\u6a21\u578b\u63a8\u7b97 EV \u968f\u8425\u6536 CAGR \u4e0a\u5347\u800c\u4e0b\u964d\uff0c\u4e14\u5728 g\u2248-5% \u5904\u8fbe\u5230\u6700\u5927\u503c $-1,914,487,395\uff0c\u4ecd\u4f4e\u4e8e\u76ee\u6807 EV $89,227,350,000\uff1a\u7ec8\u671f FCF \u2264 0\u3001\u7ec8\u503c\u88ab\u6291\u5236\uff0c\u66f4\u9ad8\u7684\u589e\u957f\u53ea\u4f1a\u653e\u5927\u663e\u5f0f\u671f\u5185\u7684\u8d1f\u73b0\u91d1\u6d41\u3002\u56e0\u6b64\u5373\u4fbf\u53d6\u6700\u4f18\u589e\u901f\uff0c\u672c\u6a21\u578b\u7684\u73b0\u91d1\u6d41\u8def\u5f84\u4e5f\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c\u2014\u2014\u8fd9\u4e0d\u662f\u300c\u589e\u957f\u8d85\u51fa\u4e0a\u9650\u300d\uff0c\u800c\u662f\u8be5\u6a21\u578b\u4e0d\u9002\u7528\u4e8e\u6b64\u5b9a\u4ef7"
+    ]
+  },
+  {
+    "ticker": "JPM",
+    "fetch_ok": true,
+    "business_type": "Bank",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 499982000000.0,
+    "cash": 343338000000.0,
+    "net_debt": 156644000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "BAC",
+    "fetch_ok": true,
+    "business_type": "Bank",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 365904000000.0,
+    "cash": 239319000000.0,
+    "net_debt": 126585000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "GS",
+    "fetch_ok": true,
+    "business_type": "Bank",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 386150000000.0,
+    "cash": 164259000000.0,
+    "net_debt": 221891000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "V",
+    "fetch_ok": true,
+    "business_type": "FinTech",
+    "rd_status": "Solved",
+    "rd_direct_status": null,
+    "rd_value_per_share": 429.4,
+    "rd_implied_revenue_cagr": 0.059844099700106984,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 22071000000.0,
+    "cash": 12938000000.0,
+    "net_debt": 9133000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6ce8\uff1aFinTech \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 2.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 4.50% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "CB",
+    "fetch_ok": true,
+    "business_type": "Insurance",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 17227000000.0,
+    "cash": 2272000000.0,
+    "net_debt": 14955000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "BRK-B",
+    "fetch_ok": true,
+    "business_type": "Insurance",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 129081000000.0,
+    "cash": 51877000000.0,
+    "net_debt": 77204000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "NEE",
+    "fetch_ok": true,
+    "business_type": "Utilities",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.1,
+      "ev_at_bound": 22540446909.213123
+    },
+    "total_debt": 95619000000.0,
+    "cash": 2812000000.0,
+    "net_debt": 92807000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u22480% \u5904\u89c1\u9876\uff08$46,205,713,271\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $251,846,480,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.15, 0.2)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c",
+      "\u6ce8\uff1aCapEx \u8fbe\u7ecf\u8425\u73b0\u91d1\u6d41\u7684 72%\uff0cFCF \u57fa\u6570\u5bf9\u518d\u6295\u8d44\u5f3a\u5ea6\u654f\u611f\uff0c\u9690\u542b\u589e\u957f\u5e94\u7ed3\u5408\u8d44\u672c\u5f00\u652f\u5468\u671f\u89e3\u8bfb"
+    ]
+  },
+  {
+    "ticker": "DUK",
+    "fetch_ok": true,
+    "business_type": "Utilities",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_direct_status": null,
+    "rd_value_per_share": 126.85,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 90869000000.0,
+    "cash": 245000000.0,
+    "net_debt": 90624000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u26a0\ufe0f \u57fa\u51c6 FCF \u4e3a\u8d1f\uff08$-5.16B\uff09\uff1a\u4ef7\u683c\u65e0\u6cd5\u7531\u8d1f\u73b0\u91d1\u6d41\u89e3\u91ca\uff0c\u9690\u542b\u589e\u957f\u4ec5\u53cd\u6620\u663e\u5f0f\u671f\u8def\u5f84\uff0c\u4e0d\u5e94\u89e3\u8bfb\u4e3a\u589e\u957f\u9884\u671f",
+      "\u6ce8\uff1aUtilities \u7c7b\u578b\u7684\u7ec8\u503c\u589e\u957f\u7387\u53c2\u8003\u503c 1.50% \u4e0e\u524d\u77bb DCF \u5b9e\u9645\u4f7f\u7528\u7684 1.93% \u4e0d\u4e00\u81f4\uff1b\u53cd\u5411\u6c42\u89e3\u5df2\u7edf\u4e00\u91c7\u7528 DCF \u503c\uff0c\u4ee5\u4fdd\u8bc1\u300c\u9690\u542b\u589e\u957f\u300d\u4e0e DCF \u57fa\u51c6\u53ef\u6bd4"
+    ]
+  },
+  {
+    "ticker": "CEG",
+    "fetch_ok": true,
+    "business_type": "Utilities",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.3,
+      "ev_at_bound": -7158889495.612041
+    },
+    "total_debt": 8992000000.0,
+    "cash": 3641000000.0,
+    "net_debt": 5351000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u22480% \u5904\u89c1\u9876\uff08$12,010,774,197\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $79,230,110,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.1, 0.15)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c",
+      "\u6ce8\uff1aCapEx \u8fbe\u7ecf\u8425\u73b0\u91d1\u6d41\u7684 77%\uff0cFCF \u57fa\u6570\u5bf9\u518d\u6295\u8d44\u5f3a\u5ea6\u654f\u611f\uff0c\u9690\u542b\u589e\u957f\u5e94\u7ed3\u5408\u8d44\u672c\u5f00\u652f\u5468\u671f\u89e3\u8bfb"
+    ]
+  },
+  {
+    "ticker": "SO",
+    "fetch_ok": true,
+    "business_type": "Utilities",
+    "rd_status": "No Solution In Range",
+    "rd_direct_status": null,
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": {
+      "kind": "ev_direction_undetermined",
+      "value": 0.1,
+      "ev_at_bound": 6337637775.598468
+    },
+    "total_debt": 74075000000.0,
+    "cash": 1639000000.0,
+    "net_debt": 72436000000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": [
+      "\u6a21\u578b\u63a8\u7b97 EV \u5728 g\u224810% \u5904\u89c1\u9876\uff08$6,337,637,776\uff09\uff0c\u4f4e\u4e8e\u76ee\u6807 EV $174,060,530,000\uff1b\u4f46 EV \u968f\u589e\u957f\u7684\u65b9\u5411\u5bf9\u8425\u8fd0\u8d44\u672c\u5047\u8bbe\u654f\u611f\uff08\u5728\u5408\u7406\u533a\u95f4\u5185\u65e2\u53ef\u80fd\u4e0a\u5347\u4e5f\u53ef\u80fd\u4e0b\u964d\uff0c\u7ffb\u8f6c\u53d1\u751f\u5728 NWC \u6bd4\u7387 [(0.0, 0.05)] \u4e4b\u95f4\uff09\uff0c\u56e0\u6b64\u672c\u62a5\u544a\u4e0d\u636e\u6b64\u65ad\u8a00\u300c\u589e\u957f\u6bc1\u706d\u4ef7\u503c\u300d\u7b49\u7ecf\u6d4e\u673a\u5236\u2014\u2014\u53ea\u80fd\u8bf4\u8be5\u6a21\u578b\u5728\u6b64\u53c2\u6570\u4e0d\u786e\u5b9a\u6027\u4e0b\u65e0\u6cd5\u89e3\u91ca\u5f53\u524d\u4ef7\u683c",
+      "\u26a0\ufe0f \u57fa\u51c6 FCF \u4e3a\u8d1f\uff08$-4.16B\uff09\uff1a\u4ef7\u683c\u65e0\u6cd5\u7531\u8d1f\u73b0\u91d1\u6d41\u89e3\u91ca\uff0c\u9690\u542b\u589e\u957f\u4ec5\u53cd\u6620\u663e\u5f0f\u671f\u8def\u5f84\uff0c\u4e0d\u5e94\u89e3\u8bfb\u4e3a\u589e\u957f\u9884\u671f"
+    ]
+  },
+  {
+    "ticker": "PLD",
+    "fetch_ok": true,
+    "business_type": "REIT",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 35680534000.0,
+    "cash": 1145647000.0,
+    "net_debt": 34534887000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "O",
+    "fetch_ok": true,
+    "business_type": "REIT",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 29345846000.0,
+    "cash": 434842000.0,
+    "net_debt": 28911004000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "AMT",
+    "fetch_ok": true,
+    "business_type": "REIT",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 44963900000.0,
+    "cash": 1474800000.0,
+    "net_debt": 43489100000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  },
+  {
+    "ticker": "VICI",
+    "fetch_ok": true,
+    "business_type": "REIT",
+    "rd_status": null,
+    "rd_direct_status": "Model Not Applicable (Eligibility)",
+    "rd_value_per_share": null,
+    "rd_implied_revenue_cagr": null,
+    "rd_implied_cagr_bound": null,
+    "total_debt": 17689740000.0,
+    "cash": 563479000.0,
+    "net_debt": 17126261000.0,
+    "debt_cash_source": "UNVERIFIED_NO_EVIDENCE",
+    "final_qualified": false,
+    "rd_notes": []
+  }
+]

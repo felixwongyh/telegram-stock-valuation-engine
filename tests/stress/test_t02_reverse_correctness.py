@@ -212,7 +212,7 @@ def test_non_finite_target_is_data_quality_error(monkeypatch, aapl_data, aapl_pr
         cagr_lo=-0.10, cagr_hi=0.80,
     )
     assert rev is None
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
 
 
 @pytest.mark.parametrize("bad_wacc,bad_tg", [(float("nan"), 0.03), (0.09, float("inf"))])
@@ -226,7 +226,7 @@ def test_non_finite_wacc_or_tg_is_data_quality_error(
         cagr_lo=-0.10, cagr_hi=0.80,
     )
     assert rev is None
-    assert status == SolverStatus.DATA_QUALITY_ERROR
+    assert status == SolverStatus.NON_FINITE_PROJECTION
 
 
 def test_never_returns_nan_growth(monkeypatch, aapl_data, aapl_profile):

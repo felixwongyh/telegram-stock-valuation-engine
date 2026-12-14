@@ -21,7 +21,7 @@ question, not a stylistic one:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from data.models import FinancialData
 from forecasts.forecast import ForecastEngine
@@ -53,6 +53,8 @@ class FcfProjectionResult:
     # where every year grows at the single solved CAGR).
     growth_by_year: Optional[List[float]] = None
     operating_margin_by_year: Optional[List[float]] = None
+    # T37 R-2: provenance of the historical ratios that built this projection.
+    history_provenance: Optional[Dict[str, Any]] = None
 
 
 # The forward DCF's own path conventions (ForecastEngine._build_base). They are
@@ -101,6 +103,9 @@ class DcfPathInputs:
     capex_ratio: float
     nwc_marginal_ratio: float
     horizon: int
+    #: T37 R-2: provenance of the historical ratios above (reported / derived /
+    #: model-default), so a defaulted D&A ratio cannot masquerade as reported.
+    history_provenance: Optional[Dict[str, Any]] = None
 
 
 
@@ -399,6 +404,7 @@ def dcf_path_inputs_from_data(
         capex_ratio=capex_ratio,
         nwc_marginal_ratio=nwc_ratio,
         horizon=horizon,
+        history_provenance=getattr(eng, "last_history_provenance", None),
     )
 
 
@@ -433,8 +439,16 @@ def project_enterprise_value_from_data(
         else nwc_ratio_override
     )
     om = operating_margin if operating_margin is not None else inputs.base_margin
+
+    def _attach(res):
+        # T37 R-2: carry the historical-ratio provenance onto the projection so
+        # a defaulted D&A ratio is visible to the reverse DCF and the report.
+        if res is not None:
+            res.history_provenance = inputs.history_provenance
+        return res
+
     if not shaped:
-        return project_enterprise_value(
+        return _attach(project_enterprise_value(
             inputs.base_revenue,
             revenue_cagr,
             om,
@@ -445,13 +459,13 @@ def project_enterprise_value_from_data(
             wacc,
             terminal_growth,
             horizon,
-        )
+        ))
     eff_cagr, shape_rev, margin_offsets, om_center = dcf_projection_shape(
         inputs.base_revenue, inputs.base_growth, inputs.base_margin, horizon
     )
     if operating_margin is None:
         # Preserve the DCF's drifting margin around its own mean.
-        return project_enterprise_value_shaped(
+        return _attach(project_enterprise_value_shaped(
             inputs.base_revenue,
             revenue_cagr,
             om_center,
@@ -464,8 +478,8 @@ def project_enterprise_value_from_data(
             horizon,
             growth_shape=shape_rev,
             margin_offsets=margin_offsets,
-        )
-    return project_enterprise_value_shaped(
+        ))
+    return _attach(project_enterprise_value_shaped(
         inputs.base_revenue,
         revenue_cagr,
         om,
@@ -477,7 +491,7 @@ def project_enterprise_value_from_data(
         terminal_growth,
         horizon,
         growth_shape=shape_rev,
-    )
+    ))
 
 
 def equity_value_per_share(

@@ -214,3 +214,48 @@ def test_context_provenance_mutation_never_solves():
     object.__setattr__(context, "facts", {**context.facts, "revenue": changed})
     result = _run(data, context)
     assert result.breakdown.get("final_status") != "SOLVED"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["exchange", "security_identifier", "listing", "instrument_type"],
+)
+def test_security_identity_mutation_never_solves(field):
+    """T35 §9: a mutated exchange/security identity must invalidate the binding.
+
+    The market identity fields are part of the complete valuation-data digest,
+    so changing any of them after the context is built must refuse the solve.
+    """
+    data = _data()
+    context = t18._context(data=data)
+    old = getattr(data.market, field, None)
+    setattr(data.market, field, "MUTATED" if old is None else f"{old}_X")
+    result = _run(data, context)
+    assert result.breakdown.get("final_status") != "SOLVED"
+
+
+def test_shallow_copy_cannot_be_authorized():
+    """T35 §9: a shallow copy shares containers but inherits no authority."""
+    _, _, result = _live()
+    clone = copy.copy(result)
+    clone.value_per_share = 999_999.0
+    with pytest.raises(PermissionError):
+        _begin_result_execution(clone)
+    with pytest.raises(PermissionError):
+        _new_execution_record(clone)
+    assert clone.breakdown.get("final_status") != "SOLVED"
+
+
+def test_mutated_valuation_result_payload_is_demoted():
+    """T35 §9: a mutated live result cannot keep its SOLVED claim.
+
+    ``ValuationResult`` forbids rewriting verdict-bearing fields after
+    finalization; even a forced in-process mutation (bypassing the guard) must
+    fail revalidation against the current inputs.
+    """
+    data, _, result = _live()
+    with pytest.raises(AttributeError):
+        result.value_per_share = 999_999.0
+    object.__setattr__(result, "value_per_share", 999_999.0)
+    check = validate_current_result_qualification(result, data)
+    assert check.final_status != "SOLVED"

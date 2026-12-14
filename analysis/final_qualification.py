@@ -483,6 +483,18 @@ _DATA_ERROR_SOLVER_STATUSES = frozenset({
     "Data Quality Error (Non-Finite Projection)",
     "Insufficient Data",
     "Infeasible Assumptions",
+    # T37 R-3: split refusal taxonomy — all remain non-SOLVED data failures.
+    "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "Negative Base FCF (CapEx/Investment Cycle)",
+    "Historical Input Unverified (Unreconciled or Missing)",
+    "Non-Finite Projection (Numerical Domain)",
+    # T39 A-2 / T41 RA-3: bound evidence no longer matches the data
+    # (digest / attestation / source identity / bound input). Evidence-integrity
+    # failure, not a numerical projection failure.
+    "Evidence Mismatch (Digest/Attestation/Identity)",
+    # T41 RA-1: debt/cash consumed by the EV->equity bridge are not backed by
+    # independently reconciled SEC balance-sheet facts. A data failure.
+    "Debt/Cash Source Unverified (No Reconciled SEC Balance Sheet)",
 })
 _NON_CONVERGENT_SOLVER_STATUSES = frozenset({
     "Non-Monotonic Objective",
