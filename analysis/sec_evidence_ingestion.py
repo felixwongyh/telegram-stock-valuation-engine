@@ -1,0 +1,522 @@
+"""T47 — independent SEC evidence ingestion (RA-2).
+
+Why this module exists
+----------------------
+T40/T42 recorded RA-2: the annual/balance-sheet reconciliation is only meaningful
+if the context's SEC facts come from **SEC**, not from the provider snapshot the
+forecast reads. T41–T46 built the qualification *architecture* (M2/M3/M4
+authorization, debt/cash concept selection, signed debt validation) but the
+actual ticker→CIK→filing→fact fetch was never wired into production. Every
+"verified" fact so far was a caller-supplied observation.
+
+This module is the missing independent fetch: it obtains the issuer's
+``companyfacts`` payload from the real SEC client (``SecEdgarClient``), extracts
+filing-dated observations with the real M1/M2 extractor
+(``data.filing_facts.extract_facts``), selects the latest annual fact per
+canonical metric using the single concept→metric table
+(``analysis.metric_reconciliation.concept_metric``), and reconciles each material
+provider value against those SEC facts using the existing reconcilers.
+
+What it deliberately does NOT do
+--------------------------------
+* It never reads provider values *into* the evidence. The provider snapshot is
+  only the thing being *checked*.
+* It does not fabricate an attestation. Binding the observations into a
+  ``ValuationEvidenceContext`` additionally requires a production M3 concept
+  composer and a provisioned production signer (RA-4). Neither exists yet, so the
+  result is explicitly ``EVIDENCE_READY_UNQUALIFIED`` — never ``QUALIFIED``.
+* It reconciles the provider's **annual history** (the six drivers the forecast
+  consumes) only. The TTM material and balance-sheet reconcilers are anchored to
+  the TTM snapshot period and are run by ``build_qualification_context`` when a
+  TTM fact is present; they are not run here on annual facts (a period mismatch
+  by construction). TTM/balance-sheet SEC extraction is a documented follow-up.
+
+Governing principle: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from enum import Enum
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+
+from config import get_logger
+from analysis.metric_reconciliation import (
+    CanonicalMetric,
+    concept_metric,
+)
+from data.filing_facts import FilingFactObservation, extract_facts
+
+log = get_logger("analysis.sec_evidence_ingestion")
+
+#: The metrics the projection's core drivers depend on. A missing material
+#: metric is a refusal, not a silent pass.
+MATERIAL_INPUTS: Tuple[CanonicalMetric, ...] = (
+    CanonicalMetric.REVENUE,
+    CanonicalMetric.OPERATING_INCOME,
+    CanonicalMetric.DEPRECIATION_AMORTIZATION,
+    CanonicalMetric.INCOME_TAX,
+    CanonicalMetric.CAPEX,
+)
+
+#: Annual forms whose duration facts may seed the annual history.
+_ANNUAL_FORM_PREFIXES = ("10-K", "20-F")
+_MIN_ANNUAL_DAYS = 300
+_MAX_ANNUAL_DAYS = 400
+
+
+class SecIngestionStatus(str, Enum):
+    #: SEC facts fetched, extracted, selected and reconciled; awaiting the
+    #: production M3 mapping composer + signer to become a qualified context.
+    EVIDENCE_READY_UNQUALIFIED = "EVIDENCE_READY_UNQUALIFIED"
+    #: No CIK could be resolved for the issuer.
+    CIK_UNRESOLVED = "CIK_UNRESOLVED"
+    #: A CIK was supplied but conflicts with the valuation data's issuer.
+    CIK_MISMATCH = "CIK_MISMATCH"
+    #: The SEC client did not return a usable companyfacts payload.
+    SEC_FETCH_FAILED = "SEC_FETCH_FAILED"
+    #: The payload yielded no admissible annual facts.
+    NO_ANNUAL_FACTS = "NO_ANNUAL_FACTS"
+    #: A material annual metric (revenue / operating income / D&A / tax / capex)
+    #: is absent from the SEC evidence.
+    INCOMPLETE_ANNUAL_FACTS = "INCOMPLETE_ANNUAL_FACTS"
+    #: Provider values could not be reconciled against the SEC evidence.
+    RECONCILIATION_REFUSED = "RECONCILIATION_REFUSED"
+    #: The client is not a real SEC client, so the evidence is not independent.
+    SOURCE_NOT_INDEPENDENT = "SOURCE_NOT_INDEPENDENT"
+    #: T61: the valuation cutoff is missing, naive, or malformed. A tz-aware
+    #: cutoff is mandatory so the availability gate can never be skipped.
+    CUTOFF_INVALID = "CUTOFF_INVALID"
+
+
+@dataclass(frozen=True)
+class SecIngestionResult:
+    status: SecIngestionStatus
+    cik: Optional[str] = None
+    accession: Optional[str] = None
+    payload_sha256: Optional[str] = None
+    source_id: Optional[str] = None
+    #: canonical metric value -> the selected latest annual FilingFactObservation.
+    observations: Mapping[str, Any] = field(default_factory=dict)
+    #: all annual observations (metric value -> tuple of observations).
+    annual_observations: Mapping[str, Tuple[Any, ...]] = field(default_factory=dict)
+    #: material / annual / balance-sheet reconciliation reports (as dicts).
+    reconciliation: Mapping[str, Any] = field(default_factory=dict)
+    reasons: Tuple[str, ...] = ()
+    signer_status: Optional[str] = None
+    independent: bool = False
+    #: T59: M3 composer debt-selection outcome (None = no debt facts present).
+    debt_selection_ok: Optional[bool] = None
+    #: T59: M3 composer refusal codes (unknown/ambiguous/non-annual/debt/...).
+    composition_refusals: Tuple[str, ...] = ()
+
+    @property
+    def reconciled(self) -> bool:
+        return self.status is SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
+
+    @property
+    def qualified(self) -> bool:
+        # Ingestion alone never qualifies a valuation: M3 mapping composition
+        # and a provisioned production signer are required first (RA-4).
+        return False
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "status": self.status.value,
+            "cik": self.cik,
+            "accession": self.accession,
+            "payload_sha256": self.payload_sha256,
+            "source_id": self.source_id,
+            "observations": sorted(self.observations),
+            "annual_metrics": {k: len(v) for k, v in self.annual_observations.items()},
+            "reconciliation": dict(self.reconciliation),
+            "reasons": list(self.reasons),
+            "signer_status": self.signer_status,
+            "independent": self.independent,
+            "debt_selection_ok": self.debt_selection_ok,
+            "composition_refusals": list(self.composition_refusals),
+            "qualified": self.qualified,
+        }
+
+
+def _normalise_cik(value: Any) -> Optional[str]:
+    text = str(value or "").strip()
+    if not text or not text.isdigit():
+        return None
+    return text.lstrip("0") or "0"
+
+
+def _annual_duration_ok(prov: Any) -> bool:
+    start = getattr(prov, "period_start", None)
+    end = getattr(prov, "period_end", None)
+    if not isinstance(start, date) or not isinstance(end, date):
+        return False
+    days = (end - start).days
+    return _MIN_ANNUAL_DAYS <= days <= _MAX_ANNUAL_DAYS
+
+
+def _is_annual(obs: FilingFactObservation) -> bool:
+    prov = obs.provenance
+    form = str(getattr(prov, "form", "") or "")
+    if not form.startswith(_ANNUAL_FORM_PREFIXES):
+        return False
+    return _annual_duration_ok(prov)
+
+
+def _select_annual(observations: Tuple[FilingFactObservation, ...]) -> Dict[str, Tuple[Any, ...]]:
+    """LEGACY direct concept->metric grouping (newest first).
+
+    NOT used by production :func:`ingest_sec_evidence` — the production annual
+    metrics are composed through the T55/T57 M3 composer
+    (``sec_concept_mapping_composer.compose_metric_observations``). This helper is
+    retained only for backward compatibility with existing callers/tests and must
+    never be mistaken for independently verified production SEC evidence.
+
+    Unrecognised concepts are dropped (they cannot verify any metric); they are
+    recorded by the caller via ``concept_metric`` returning ``None``.
+    """
+    grouped: Dict[str, list] = {}
+    for obs in observations:
+        metric = concept_metric(obs.concept)
+        if metric is None or not _is_annual(obs):
+            continue
+        grouped.setdefault(metric.value, []).append(obs)
+    out: Dict[str, Tuple[Any, ...]] = {}
+    for metric_value, items in grouped.items():
+        # Reject a period that carries two distinct facts for one metric: that is
+        # an ambiguity, not a choice the engine may make silently.
+        by_period: Dict[date, list] = {}
+        for obs in items:
+            by_period.setdefault(obs.provenance.period_end, []).append(obs)
+        for period, same in by_period.items():
+            if len({round(float(o.value), 6) for o in same}) > 1:
+                log.warning(
+                    "ambiguous annual facts for %s @ %s (%d values); excluding period",
+                    metric_value, period, len(same),
+                )
+                by_period.pop(period)
+                break
+        kept = [lst[0] for lst in by_period.values()]
+        kept.sort(key=lambda o: o.provenance.period_end, reverse=True)
+        out[metric_value] = tuple(kept)
+    return out
+
+
+def _reconciliation_context(
+    annual: Mapping[str, Tuple[Any, ...]],
+    data: Any,
+) -> SimpleNamespace:
+    """Build the lightweight context the annual-history reconciler reads."""
+    facts: Dict[str, Any] = {}
+    for metric_value, items in annual.items():
+        if not items:
+            continue
+        # Annual-history reconciliation looks up facts by annual:<metric>:<period>.
+        for obs in items:
+            period = obs.provenance.period_end.isoformat()
+            facts[f"annual:{metric_value}:{period}"] = obs
+    return SimpleNamespace(facts=facts, derived={}, source_records={})
+
+
+def _report_ok(report: Any) -> bool:
+    ok = getattr(report, "ok", None)
+    if callable(ok):
+        return bool(ok())
+    return bool(ok)
+
+
+def _normalise_cutoff(cutoff: Any) -> Optional[datetime]:
+    """Return a UTC-normalised, timezone-aware cutoff, or ``None`` if invalid.
+
+    T61 (LOW-1): the valuation cutoff is mandatory and must be timezone-aware.
+    A ``None``, naive, or non-``datetime`` cutoff returns ``None`` so the caller
+    refuses with ``CUTOFF_INVALID`` instead of silently skipping the availability
+    gate.
+    """
+    if not isinstance(cutoff, datetime) or cutoff.tzinfo is None:
+        return None
+    return cutoff.astimezone(timezone.utc)
+
+
+def ingest_sec_evidence(
+    data: Any,
+    *,
+    cutoff: Any,
+    client: Any = None,
+    cik: Optional[str] = None,
+    ticker: Optional[str] = None,
+    cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
+    require_real_client: bool = True,
+) -> SecIngestionResult:
+    """Fetch, extract, select and reconcile the issuer's SEC facts (RA-2).
+
+    Trust boundary (T61): source independence is established **only** by the
+    controlled production construction path. When ``client`` is ``None`` the
+    ingestion builds its own :class:`data.sec_edgar_client.SecEdgarClient` with
+    the production User-Agent (real transport, official endpoint) and marks the
+    result ``independent=True``. A caller-supplied ``client`` (a test seam) is
+    never production-independent: the result is ``independent=False``. A
+    non-``SecEdgarClient`` object is refused with ``SOURCE_NOT_INDEPENDENT``.
+
+    The ``cutoff`` is mandatory and must be timezone-aware (T61, LOW-1): a
+    ``None`` / naive / malformed cutoff is refused with ``CUTOFF_INVALID`` so the
+    availability gate is never silently skipped.
+
+    Limitation: this prevents ordinary client/transport substitution through the
+    production API. It does **not** defend against runtime tampering inside the
+    Python process (e.g. class-level monkeypatching of the production client's
+    internals or of the module endpoint constant).
+    """
+    from analysis.production_signer import production_signer_status
+
+    signer_status = production_signer_status().value
+
+    # T61 (LOW-1): a tz-aware cutoff is mandatory; never skip the gate.
+    cutoff_utc = _normalise_cutoff(cutoff)
+    if cutoff_utc is None:
+        return SecIngestionResult(
+            status=SecIngestionStatus.CUTOFF_INVALID,
+            reasons=("CUTOFF_INVALID",),
+            signer_status=signer_status,
+        )
+
+    # T61: establish source independence only through the controlled production
+    # construction path. A caller-supplied client (test seam) is never
+    # production-independent.
+    if client is None:
+        try:
+            from data.sec_edgar_client import SecEdgarClient
+
+            client = SecEdgarClient()  # production UA from env; real transport
+        except Exception as exc:  # noqa: BLE001 - a failed construction is a refusal
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=(f"SEC_CLIENT_UNAVAILABLE:{type(exc).__name__}",),
+                signer_status=signer_status,
+            )
+        independent = True
+    else:
+        if require_real_client:
+            try:
+                from data.sec_edgar_client import SecEdgarClient
+
+                if not isinstance(client, SecEdgarClient):
+                    return SecIngestionResult(
+                        status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                        reasons=("CLIENT_NOT_SEC_EDGAR",),
+                        signer_status=signer_status,
+                    )
+            except Exception as exc:  # noqa: BLE001 - a missing client type is a refusal
+                return SecIngestionResult(
+                    status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                    reasons=(f"SEC_CLIENT_UNAVAILABLE:{type(exc).__name__}",),
+                    signer_status=signer_status,
+                )
+        # Caller/test-supplied client: reconciliation input only, never proof of
+        # independent SEC provenance.
+        independent = False
+
+    # Resolve the issuer CIK. A caller CIK that conflicts with the data is a
+    # refusal: evidence must be bound to the issuer being valued.
+    data_cik = _normalise_cik(getattr(data, "cik", None))
+    target_cik = _normalise_cik(cik)
+    if target_cik is None and data_cik is not None:
+        target_cik = data_cik
+    if target_cik is None and ticker and cik_resolver is not None:
+        try:
+            target_cik = _normalise_cik(cik_resolver(ticker))
+        except Exception:  # noqa: BLE001 - a resolver failure is "unresolved"
+            target_cik = None
+    if target_cik is None:
+        return SecIngestionResult(
+            status=SecIngestionStatus.CIK_UNRESOLVED,
+            reasons=("NO_CIK",),
+            signer_status=signer_status,
+        )
+    if data_cik is not None and data_cik != target_cik:
+        return SecIngestionResult(
+            status=SecIngestionStatus.CIK_MISMATCH,
+            cik=target_cik,
+            reasons=("CIK_CONFLICT",),
+            signer_status=signer_status,
+        )
+
+    # Fetch independently from SEC.
+    outcome = client.fetch_companyfacts(target_cik)
+    if not getattr(outcome, "ok", False):
+        return SecIngestionResult(
+            status=SecIngestionStatus.SEC_FETCH_FAILED,
+            cik=target_cik,
+            reasons=(f"SEC_STATUS:{getattr(getattr(outcome, 'status', None), 'value', 'UNKNOWN')}",),
+            signer_status=signer_status,
+        )
+    try:
+        payload = outcome.json()
+    except Exception as exc:  # noqa: BLE001 - an unparsable payload is a refusal
+        return SecIngestionResult(
+            status=SecIngestionStatus.SEC_FETCH_FAILED,
+            cik=target_cik,
+            reasons=(f"SEC_PAYLOAD_UNPARSABLE:{type(exc).__name__}",),
+            signer_status=signer_status,
+        )
+
+    extraction = extract_facts(
+        payload,
+        source_evidence_id=str(getattr(outcome, "source_id", "") or ""),
+        source_sha256=str(getattr(outcome, "sha256", "") or ""),
+        expected_cik=target_cik,
+    )
+    if not extraction.observations:
+        return SecIngestionResult(
+            status=SecIngestionStatus.NO_ANNUAL_FACTS,
+            cik=target_cik,
+            payload_sha256=getattr(outcome, "sha256", None),
+            source_id=getattr(outcome, "source_id", None),
+            reasons=("NO_ADMISSIBLE_FACTS",) + tuple(extraction.refused_codes()),
+            signer_status=signer_status,
+            independent=independent,
+        )
+
+    # T59: filing availability / cutoff gate. A fact whose conservative
+    # availability instant is after the valuation cutoff is not yet public and
+    # cannot be evidence. Drop it (recorded) — never silently; a material drop
+    # surfaces as INCOMPLETE below. ``extract_facts`` already validated each
+    # fact's availability consistency (``obs.issues()``); this adds the
+    # cutoff comparison the ingestion boundary is responsible for.
+    observations_for_composition = extraction.observations
+    cutoff_refusals: Tuple[str, ...] = ()
+    kept = []
+    dropped = 0
+    for obs in extraction.observations:
+        avail = getattr(obs, "availability", None)
+        if (
+            isinstance(avail, datetime)
+            and avail.tzinfo is not None
+            and avail.astimezone(timezone.utc) <= cutoff_utc
+        ):
+            kept.append(obs)
+        else:
+            dropped += 1
+    observations_for_composition = tuple(kept)
+    if dropped:
+        cutoff_refusals = (f"NOT_AVAILABLE_AT_CUTOFF:{dropped}",)
+    if not observations_for_composition:
+        return SecIngestionResult(
+            status=SecIngestionStatus.NO_ANNUAL_FACTS,
+            cik=target_cik,
+            payload_sha256=getattr(outcome, "sha256", None),
+            source_id=getattr(outcome, "source_id", None),
+            reasons=("NO_AVAILABLE_FACTS_AT_CUTOFF",) + cutoff_refusals,
+            signer_status=signer_status,
+            independent=independent,
+        )
+
+    # T59: production annual metrics MUST pass through the T55/T57 M3 composer.
+    # The direct concept->metric grouping (``_select_annual``) is no longer on
+    # this path. Only observations extracted from the independently fetched
+    # payload are composed; the composer maps/validates them and its refusals are
+    # preserved (never a silent skip of an unknown/ambiguous concept).
+    from analysis.sec_concept_mapping_composer import compose_metric_observations
+
+    composition = compose_metric_observations(observations_for_composition)
+    annual = composition.annual
+    composition_refusals = tuple(composition.refusal_codes()) + cutoff_refusals
+    debt_selection_ok = composition.debt_selection_ok
+    missing = [m.value for m in MATERIAL_INPUTS if not annual.get(m.value)]
+    if not annual:
+        return SecIngestionResult(
+            status=SecIngestionStatus.NO_ANNUAL_FACTS,
+            cik=target_cik,
+            payload_sha256=getattr(outcome, "sha256", None),
+            source_id=getattr(outcome, "source_id", None),
+            reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals),
+            signer_status=signer_status,
+            independent=independent,
+            debt_selection_ok=debt_selection_ok,
+            composition_refusals=tuple(composition_refusals),
+        )
+    if missing:
+        return SecIngestionResult(
+            status=SecIngestionStatus.INCOMPLETE_ANNUAL_FACTS,
+            cik=target_cik,
+            payload_sha256=getattr(outcome, "sha256", None),
+            source_id=getattr(outcome, "source_id", None),
+            observations={k: v[0] for k, v in annual.items() if v},
+            annual_observations=annual,
+            reasons=tuple(f"MISSING_MATERIAL:{name}" for name in missing)
+            + tuple(composition_refusals),
+            signer_status=signer_status,
+            independent=independent,
+            debt_selection_ok=debt_selection_ok,
+            composition_refusals=tuple(composition_refusals),
+        )
+
+    # Reconcile the provider's ANNUAL history (the six drivers the forecast
+    # consumes) against the independently fetched SEC annual facts. The TTM
+    # material and balance-sheet reconcilers are anchored to the TTM snapshot
+    # period and are exercised by ``build_qualification_context`` when a TTM fact
+    # is present; feeding them annual facts here would be a period mismatch by
+    # construction, so they are intentionally not run on annual data.
+    ctx = _reconciliation_context(annual, data)
+    from analysis.evidence_context_builder import reconcile_annual_history_for_context
+
+    reports: Dict[str, Any] = {}
+    refusal_reasons: list = []
+    try:
+        report = reconcile_annual_history_for_context(data, ctx)
+    except Exception as exc:  # noqa: BLE001 - a reconciliation error is a refusal
+        reports["annual"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        refusal_reasons.append("ANNUAL_ERROR")
+    else:
+        ok = _report_ok(report)
+        reports["annual"] = {"ok": ok, "report": report}
+        if not ok:
+            refusal_reasons.append("ANNUAL_NOT_RECONCILED")
+
+    # T59: a debt-family refusal (T43/T45 overlap or T57 negative/non-finite
+    # component) is fail-closed — the evidence is never reported "ready".
+    if debt_selection_ok is False:
+        refusal_reasons.append("DEBT_SELECTION_REFUSED")
+
+    latest = {k: v[0] for k, v in annual.items() if v}
+    accession = next(
+        (getattr(o.provenance, "accession_number", None) for o in latest.values()),
+        None,
+    )
+    base = dict(
+        cik=target_cik,
+        accession=accession,
+        payload_sha256=getattr(outcome, "sha256", None),
+        source_id=getattr(outcome, "source_id", None),
+        observations=latest,
+        annual_observations=annual,
+        reconciliation=reports,
+        signer_status=signer_status,
+        independent=independent,
+        debt_selection_ok=debt_selection_ok,
+        composition_refusals=tuple(composition_refusals),
+    )
+    if refusal_reasons:
+        return SecIngestionResult(
+            status=SecIngestionStatus.RECONCILIATION_REFUSED,
+            reasons=tuple(refusal_reasons),
+            **base,
+        )
+    return SecIngestionResult(
+        status=SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED,
+        reasons=(
+            "M3_MAPPING_COMPOSED",
+            "AWAITING_PRODUCTION_SIGNER",
+        ),
+        **base,
+    )
+
+
+__all__ = [
+    "MATERIAL_INPUTS",
+    "SecIngestionResult",
+    "SecIngestionStatus",
+    "ingest_sec_evidence",
+]
