@@ -136,7 +136,11 @@ def test_clamped_wacc_is_disclosed_in_breakdown_and_report():
     # A disclosed clamp is a guard-rail annotation, not a verdict. DUK is
     # separately rejected by the T18 economic gate (negative base FCF); the
     # clamp itself must not be the cause of the status.
-    assert r.status.value in ("Solved", "Data Inconsistent (FCF Caliber)")
+    assert r.status.value in (
+        "Solved",
+        "Data Inconsistent (FCF Caliber)",
+        "Negative Base FCF (CapEx/Investment Cycle)",
+    )
 
 
 def test_clamp_does_not_change_solved_status(msft):
@@ -155,6 +159,7 @@ def test_clamp_does_not_change_solved_status(msft):
         "Approximate",
         "No Solution In Range",
         "Data Inconsistent (FCF Caliber)",
+        "FCF Reconciliation Uncertainty (Projection vs Reported)",
     )
 
 

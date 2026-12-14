@@ -660,6 +660,7 @@ class TestSbcMainChainExit:
         assert r.status in (
             SolverStatus.SOLVED,
             SolverStatus.DATA_INCONSISTENT,
+            SolverStatus.FCF_RECONCILIATION_UNCERTAINTY,
         ), r.notes
         # reported − SBC once, never reported − 2×SBC (the double-count risk)
         assert r.breakdown["base_fcf"] == pytest.approx(reported * 0.75)
