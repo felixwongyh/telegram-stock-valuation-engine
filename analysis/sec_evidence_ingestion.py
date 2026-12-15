@@ -36,6 +36,9 @@ Governing principle: 宁可少一只 SOLVED，也不能多一只错误的 SOLVED
 
 from __future__ import annotations
 
+import hashlib
+import json
+import secrets
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum
@@ -111,6 +114,14 @@ class SecIngestionResult:
     debt_selection_ok: Optional[bool] = None
     #: T59: M3 composer refusal codes (unknown/ambiguous/non-annual/debt/...).
     composition_refusals: Tuple[str, ...] = ()
+    #: T64: the M3 composition (accepted observations + mapping decisions) that
+    #: produced this result. Exposed for the offline evidence bridge only; the
+    #: bridge never mints qualification authority from it.
+    composition: Optional[Any] = None
+    #: T66: opaque production provenance capability, minted ONLY by the controlled
+    #: ingestion path. Never serialised; the bridge verifies it before trusting the
+    #: result. Not derived from the public ``independent`` boolean.
+    provenance: Optional[Any] = None
 
     @property
     def reconciled(self) -> bool:
@@ -137,8 +148,125 @@ class SecIngestionResult:
             "independent": self.independent,
             "debt_selection_ok": self.debt_selection_ok,
             "composition_refusals": list(self.composition_refusals),
+            "composition_present": self.composition is not None,
+            "provenance_present": self.provenance is not None,
             "qualified": self.qualified,
         }
+
+
+#: T66: per-process private salt for the ingestion provenance seal. Never
+#: serialised and never part of the public result contract, so an ordinary caller
+#: cannot recompute a sealed digest through the public API.
+_PROVENANCE_SALT = secrets.token_bytes(16)
+_PROVENANCE_MARKER = object()
+
+
+def _composition_digest(composition: Any) -> Optional[str]:
+    """Tamper-evident digest of the exact M3 composition content (or None).
+
+    Covers the numeric fact values as well as their provenance, because
+    ``CompositionResult.as_dict`` omits the values — a value-mutated observation
+    must change the digest.
+    """
+    if composition is None:
+        return None
+    payload = {
+        "accepted": [
+            {
+                "metric": getattr(o.metric, "value", o.metric),
+                "concept": o.concept,
+                "unit": o.unit,
+                "period_end": o.period_end.isoformat(),
+                "accession": o.accession_number,
+                "cik": o.cik,
+                "value": o.fact.value,
+                "provenance": o.fact.provenance.as_dict(),
+                "decision_fingerprint": (
+                    o.decision.fingerprint() if getattr(o, "decision", None) is not None else None
+                ),
+            }
+            for o in composition.accepted
+        ],
+        "annual": {
+            metric: [
+                {"value": f.value, "provenance": f.provenance.as_dict()}
+                for f in facts
+            ]
+            for metric, facts in composition.annual.items()
+        },
+        "refusals": [r.as_dict() for r in composition.refusals],
+        "debt_selection_ok": composition.debt_selection_ok,
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    return hashlib.sha256(_PROVENANCE_SALT + encoded).hexdigest()
+
+
+@dataclass(frozen=True)
+class _EvidenceProvenance:
+    """Opaque capability minted ONLY by the controlled production ingestion path.
+
+    The bridge verifies it before accepting an ingestion result. It is NOT derived
+    from the public ``independent`` boolean and is not serialisable, so a caller who
+    constructs or mutates a ``SecIngestionResult`` cannot obtain a valid one through
+    the public API. Python private state is not cryptographic security; the exact
+    trust boundary is documented in the T66 report.
+    """
+
+    composition_digest: Optional[str]
+    cik: Optional[str]
+    accession: Optional[str]
+    payload_sha256: Optional[str]
+    status: SecIngestionStatus
+    independent: bool
+    marker: object = field(default_factory=lambda: _PROVENANCE_MARKER)
+
+    def verify(
+        self,
+        composition: Any,
+        *,
+        cik: Optional[str],
+        accession: Optional[str],
+        payload_sha256: Optional[str],
+    ) -> bool:
+        if self.marker is not _PROVENANCE_MARKER:
+            return False
+        if self.status is not SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED:
+            return False
+        if self.independent is not True:
+            return False
+        if composition is None:
+            return False
+        if self.composition_digest != _composition_digest(composition):
+            return False
+        return (self.cik, self.accession, self.payload_sha256) == (
+            cik,
+            accession,
+            payload_sha256,
+        )
+
+    def __reduce__(self) -> Any:
+        # Never serialise production provenance: a deserialised object must not
+        # recreate the capability.
+        raise TypeError("EvidenceProvenance is not serialisable")
+
+
+def verify_production_provenance(result: Any) -> bool:
+    """True only for a genuine, unmutated production ingestion result.
+
+    Returns ``False`` for caller-created results, copied/mutated compositions and
+    serialised/reconstructed results (which carry no provenance).
+    """
+    prov = getattr(result, "provenance", None)
+    if not isinstance(prov, _EvidenceProvenance):
+        return False
+    return prov.verify(
+        getattr(result, "composition", None),
+        cik=getattr(result, "cik", None),
+        accession=getattr(result, "accession", None),
+        payload_sha256=getattr(result, "payload_sha256", None),
+    )
 
 
 def _normalise_cik(value: Any) -> Optional[str]:
@@ -436,6 +564,7 @@ def ingest_sec_evidence(
             independent=independent,
             debt_selection_ok=debt_selection_ok,
             composition_refusals=tuple(composition_refusals),
+            composition=composition,
         )
     if missing:
         return SecIngestionResult(
@@ -451,6 +580,7 @@ def ingest_sec_evidence(
             independent=independent,
             debt_selection_ok=debt_selection_ok,
             composition_refusals=tuple(composition_refusals),
+            composition=composition,
         )
 
     # Reconcile the provider's ANNUAL history (the six drivers the forecast
@@ -497,6 +627,7 @@ def ingest_sec_evidence(
         independent=independent,
         debt_selection_ok=debt_selection_ok,
         composition_refusals=tuple(composition_refusals),
+        composition=composition,
     )
     if refusal_reasons:
         return SecIngestionResult(
@@ -504,12 +635,21 @@ def ingest_sec_evidence(
             reasons=tuple(refusal_reasons),
             **base,
         )
+    provenance = _EvidenceProvenance(
+        composition_digest=_composition_digest(composition),
+        cik=target_cik,
+        accession=accession,
+        payload_sha256=getattr(outcome, "sha256", None),
+        status=SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED,
+        independent=independent,
+    )
     return SecIngestionResult(
         status=SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED,
         reasons=(
             "M3_MAPPING_COMPOSED",
             "AWAITING_PRODUCTION_SIGNER",
         ),
+        provenance=provenance,
         **base,
     )
 
@@ -519,4 +659,5 @@ __all__ = [
     "SecIngestionResult",
     "SecIngestionStatus",
     "ingest_sec_evidence",
+    "verify_production_provenance",
 ]

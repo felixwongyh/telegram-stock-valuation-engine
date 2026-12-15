@@ -1,3 +1,133 @@
+## T72 — Role A: Security Identity Cross-Validation (R1) + Ruff Audit Accuracy (L2)
+
+### Scope
+T71 R1 (vacuous security identity check) and L2 (Ruff audit doc). **No live wiring; no
+signer; no TTM/BS; no M5. Production Readiness remains BLOCKED.**
+
+### Changed
+- `analysis/evidence_context_builder.py`: replaced the self-referential security check with a
+  **ticker cross-validation** (`_looks_like_ticker` + `_security_identity_issue`): non-ticker
+  identifier → `SECURITY_IDENTITY_UNVERIFIABLE`; ticker-shaped mismatch → `SECURITY_IDENTIFIER_MISMATCH`;
+  both context- and data-declared identifiers checked (copying a bad value cannot bypass). The
+  evidence-ingestion branch requires a declared identifier (refuses when absent) and binds the
+  validated value; added an early `TARGET_TICKER_MISSING` guard.
+- `tests/test_t72_security_identity.py` (new, 15 tests): ticker/id matrix, missing/empty,
+  normalization, FIGI/exchange/ADR unverifiable, share classes, signed-payload identity.
+- `tests/test_t70_builder_contract.py` / `tests/test_t64_sec_evidence_bridge.py`: fixtures now
+  declare a consistent `security_identifier`.
+- `docs/audit/T70_*`: corrected Ruff baseline to **six** pre-existing errors (3 F401, 1 F811,
+  1 F402, 1 F822); zero import lines changed; zero new errors; no lint cleanup.
+
+### Verified
+- T72 15 + T70 16 + T64/T66 38 = 69 passed. Qual/SEC/T18-A04 batch 798 passed.
+- Full: **4991 passed / 0 failed / 26 skipped** (T70 4976 + 15).
+- Mutation M1 (mismatch detection off) → 4 failed; M2 (missing-identifier refusal off) → 2 failed; restored.
+- Bridge/ingestion/provenance hashes unchanged (`bdd8f375…`, `2ebb5a69…`).
+
+
+## T70 — Role A: Qualification Builder Contract Closure
+
+### Scope
+Close the `observations`/`mappings` builder contract (bind currency/security/CIK, fix share
+concept, bind mappings, reject mismatched ticker). **Not live wiring; no signer; no TTM/BS;
+no M5. Production Readiness remains BLOCKED.**
+
+### Changed
+- `analysis/evidence_context_builder.py`: new `_valuation_currency()` (market→TTM→single
+  statement) and `_mapping_binding_issues()`; the observations branch now binds
+  `currency`/`security_identifier`, derives `share_concept` from the `shares_outstanding`
+  observation (not the first observation), and enforces 1:1 mapping↔observation binding;
+  top-level `ticker=` vs `data.ticker` conflict check (`TARGET_TICKER_CONFLICT`).
+- `tests/test_t70_builder_contract.py` (new, 16 tests): real `FinancialData` binding + refusal
+  matrix (currency missing/mismatch, ticker, cik, mapping binding, annual-only, serialization).
+- `tests/test_t64_sec_evidence_bridge.py`: T68 A3 test adapted to the real post-binding gate
+  (`("CONTEXT_SHARE_CONCEPT_MISSING",)`).
+
+### Verified
+- T70 16 + T64/T66 38 = 54 passed. Qual/SEC batch 734 passed.
+- Full: **4976 passed / 0 failed / 26 skipped** (T68 4960 + 16).
+- Mutation M1 (currency binding off) → 4 failed; M2 (mapping binding off) → 2 failed; restored.
+- Bridge/ingestion/provenance hashes unchanged (`bdd8f375…`, `2ebb5a69…`).
+
+
+## T68 — Role A: Exact Currency Refusal Assertion (test-only)
+
+### Scope
+T67 finding R1 only. Test-only; no production source change. **Production Readiness
+remains BLOCKED.**
+
+### Changed
+- `tests/test_t64_sec_evidence_bridge.py` (`TestRealFinancialDataCurrencyRefusal`):
+  replaced `"CURRENCY:EVIDENCE_CURRENCY_MISSING" in built.reasons` with exact
+  `tuple(built.reasons) == ("CURRENCY:EVIDENCE_CURRENCY_MISSING",)`. All other
+  assertions preserved; genuine `FinancialData` fixture retained.
+
+### Verified
+- Focused test: 1 passed. Focused+regression batch: 589 passed.
+- Full: **4960 passed / 0 failed / 26 skipped** (unchanged from T66). Ruff E4,E7,E9,F clean.
+- Mutation: extra simulated reason → exact assertion fails (1 failed); restored, sha verified.
+- Production ingestion/bridge hashes unchanged vs T66 (`bdd8f375…`, `2ebb5a69…`).
+
+
+## T66 — Role A: Evidence Bridge Provenance Boundary + Real FinancialData Currency Test
+
+### Scope
+T65 A1 (ingestion→bridge provenance boundary) and A3 (real `FinancialData` currency
+refusal test). **Not live wiring; no signer; no M5. Production Readiness remains BLOCKED.**
+
+### Changed
+- `analysis/sec_evidence_ingestion.py` (+ provenance seal): module-private
+  `_PROVENANCE_SALT`/`_PROVENANCE_MARKER`; `_composition_digest` (covers numeric values
+  and the M3 decision fingerprint, which `CompositionResult.as_dict()` omits);
+  frozen `_EvidenceProvenance` capability (unpicklable); `verify_production_provenance`;
+  `SecIngestionResult.provenance` + `provenance_present`; minted only at the
+  `EVIDENCE_READY_UNQUALIFIED` success site. `qualified` stays `False`.
+- `analysis/sec_evidence_bridge.py`: `BridgeStatus.PROVENANCE_INVALID`; the bridge now
+  gates on `verify_production_provenance(result)` (after independent/reconciled checks,
+  before reading the composition). Not derived from the public `independent` boolean.
+- `tests/test_t64_sec_evidence_bridge.py`: test-only `_mint`/`_mutate` keep the
+  post-provenance downstream gates exercised; new `TestProvenanceBoundary` (8) +
+  `test_decision_replacement_refused` + `TestRealFinancialDataCurrencyRefusal` (A3).
+
+### Verified
+- T64/T66: 38 passed. SEC batch: 267. Qual/debt/report (+T64/T66): 487.
+- Full: **4960 passed / 0 failed / 26 skipped** (T64 baseline 4950 + 10). Ruff E4,E7,E9,F clean.
+- A3: real `FinancialData` → `REJECTED`, `reasons == ('CURRENCY:EVIDENCE_CURRENCY_MISSING',)`
+  (no `IdentityError`/`CONTEXT_CONSTRUCTION_ERROR`).
+- Mutation: M1 gate off → 5 fail; M2 digest ignores values → 1 fail; M3 verifier always
+  True → 6 fail; all restored, sha verified.
+
+
+## T64 — Role A: SEC Evidence-to-Qualification Bridge (offline adapter)
+
+### Scope
+Implement the missing adapter from the T62-accepted annual SEC ingestion result to the
+canonical qualification-context builder inputs (`observations`/`mappings`). **Not live
+wiring.** No solver/WACC/growth/tolerance/qualification-rule change; G-7 untouched.
+**Production Readiness remains BLOCKED; signer NOT PROVISIONED; TTM/BS INCOMPLETE; M5 PROHIBITED.**
+
+### Changed
+- `analysis/sec_evidence_ingestion.py` (additive, +8 lines, no behavior change): expose the
+  M3 `CompositionResult` as `SecIngestionResult.composition` (+ `composition_present` in
+  `as_dict`, + 3 construction sites). `qualified` remains structurally `False`.
+- `analysis/sec_evidence_bridge.py` (new): `bridge_sec_evidence(result, *, cutoff,
+  expected_cik, ticker, currency) -> BridgeResult`. Produces canonical
+  `annual:<metric>:<period>` observations + the composer's own `MappingDecision` objects;
+  `qualified` always `False`. Fail-closed statuses: CUTOFF_INVALID, SOURCE_NOT_INDEPENDENT,
+  NOT_RECONCILED, NO_COMPOSITION, DEBT_REFUSED, MAPPING_REFUSED, INCOMPLETE_ANNUAL_EVIDENCE,
+  MISSING_PROVENANCE, MISSING_AVAILABILITY, IDENTITY_MISMATCH, CURRENCY_MISMATCH,
+  DUPLICATE_OBSERVATION. No zero-fill, no provenance fabrication.
+
+### Verified
+- `tests/test_t64_sec_evidence_bridge.py` (new, 28 tests). Annual reconciler accepts the
+  bridge digest (`ok=True`); full `build_qualification_context(observations=, mappings=)`
+  refuses (`REJECTED`) — documented builder gap (currency/security/derived + TTM evidence).
+- Mutation: M1 independence (4 fail), M2 missing-driver (2 fail), M3 material-refusal
+  (1 fail), M4 provenance-CIK (1 fail); restored, sha verified.
+- Tests: **4950 passed / 0 failed / 26 skipped** (T62 baseline 4922 + 28). Ruff E4,E7,E9,F clean.
+- Live valuation wiring NOT performed; `ingest_sec_evidence` still has no production caller.
+
+
 ## T61 — Role A: SEC Provenance / Client-Substitution Boundary Fix
 
 ### Scope
