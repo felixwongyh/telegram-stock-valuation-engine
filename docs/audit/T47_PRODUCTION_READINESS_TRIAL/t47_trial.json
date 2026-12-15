@@ -1,0 +1,352 @@
+[
+  {
+    "ticker": "NVDA",
+    "rd_status": "Solved",
+    "rd_cagr": 0.3007326194046982,
+    "rd_wacc": 0.1312790654457193,
+    "final_qualified": false
+  },
+  {
+    "ticker": "MSFT",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.12363156667541367,
+    "final_qualified": false
+  },
+  {
+    "ticker": "AVGO",
+    "rd_status": "Solved",
+    "rd_cagr": 0.48093294814373055,
+    "rd_wacc": 0.1260459168723997,
+    "final_qualified": false
+  },
+  {
+    "ticker": "ORCL",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_cagr": null,
+    "rd_wacc": 0.10153528338904313,
+    "final_qualified": false
+  },
+  {
+    "ticker": "CRM",
+    "rd_status": "Solved",
+    "rd_cagr": 0.0810857379857634,
+    "rd_wacc": 0.10405151825886805,
+    "final_qualified": false
+  },
+  {
+    "ticker": "AMD",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.13125376441097714,
+    "final_qualified": false
+  },
+  {
+    "ticker": "GOOGL",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09963722490649604,
+    "final_qualified": false
+  },
+  {
+    "ticker": "META",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.13478284724761258,
+    "final_qualified": false
+  },
+  {
+    "ticker": "NFLX",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09048576101927117,
+    "final_qualified": false
+  },
+  {
+    "ticker": "VZ",
+    "rd_status": "Solved",
+    "rd_cagr": 0.08081035280241004,
+    "rd_wacc": 0.06401593297762345,
+    "final_qualified": false
+  },
+  {
+    "ticker": "AMZN",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.12658247490800498,
+    "final_qualified": false
+  },
+  {
+    "ticker": "TSLA",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.12048510334077571,
+    "final_qualified": false
+  },
+  {
+    "ticker": "MCD",
+    "rd_status": "Solved",
+    "rd_cagr": 0.23921759761924438,
+    "rd_wacc": 0.08856725977688588,
+    "final_qualified": false
+  },
+  {
+    "ticker": "NKE",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.0808820487531756,
+    "final_qualified": false
+  },
+  {
+    "ticker": "BKNG",
+    "rd_status": "Solved",
+    "rd_cagr": -0.0063066131798650265,
+    "rd_wacc": 0.07816363298089667,
+    "final_qualified": false
+  },
+  {
+    "ticker": "PG",
+    "rd_status": "Solved",
+    "rd_cagr": 0.1764283824548329,
+    "rd_wacc": 0.08837441629064127,
+    "final_qualified": false
+  },
+  {
+    "ticker": "KO",
+    "rd_status": "Solved",
+    "rd_cagr": 0.15680820576510615,
+    "rd_wacc": 0.06324236462493496,
+    "final_qualified": false
+  },
+  {
+    "ticker": "WMT",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09051738887540216,
+    "final_qualified": false
+  },
+  {
+    "ticker": "COST",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09138509595792436,
+    "final_qualified": false
+  },
+  {
+    "ticker": "XOM",
+    "rd_status": "Historical Input Unverified (Unreconciled or Missing)",
+    "rd_cagr": null,
+    "rd_wacc": 0.06370923023023951,
+    "final_qualified": false
+  },
+  {
+    "ticker": "CVX",
+    "rd_status": "Solved",
+    "rd_cagr": 0.015235242144983452,
+    "rd_wacc": 0.06301962619502507,
+    "final_qualified": false
+  },
+  {
+    "ticker": "SLB",
+    "rd_status": "Solved",
+    "rd_cagr": -0.006173352856167335,
+    "rd_wacc": 0.08985485561865689,
+    "final_qualified": false
+  },
+  {
+    "ticker": "COP",
+    "rd_status": "Solved",
+    "rd_cagr": 0.08023992442101105,
+    "rd_wacc": 0.07841330773924549,
+    "final_qualified": false
+  },
+  {
+    "ticker": "LIN",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09211823715843395,
+    "final_qualified": false
+  },
+  {
+    "ticker": "FCX",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.10005185573854876,
+    "final_qualified": false
+  },
+  {
+    "ticker": "NUE",
+    "rd_status": "Solved",
+    "rd_cagr": 0.3198508041106383,
+    "rd_wacc": 0.09925572644355861,
+    "final_qualified": false
+  },
+  {
+    "ticker": "CAT",
+    "rd_status": "Solved",
+    "rd_cagr": 0.310939503327051,
+    "rd_wacc": 0.09545763023209322,
+    "final_qualified": false
+  },
+  {
+    "ticker": "GE",
+    "rd_status": "FCF Reconciliation Uncertainty (Projection vs Reported)",
+    "rd_cagr": null,
+    "rd_wacc": 0.09962727790256716,
+    "final_qualified": false
+  },
+  {
+    "ticker": "UPS",
+    "rd_status": "Solved",
+    "rd_cagr": 0.09534766357878521,
+    "rd_wacc": 0.08353374440911177,
+    "final_qualified": false
+  },
+  {
+    "ticker": "BA",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.0962768229097847,
+    "final_qualified": false
+  },
+  {
+    "ticker": "UNP",
+    "rd_status": "Solved",
+    "rd_cagr": 0.22627757941345034,
+    "rd_wacc": 0.0906873922243648,
+    "final_qualified": false
+  },
+  {
+    "ticker": "LLY",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.07439741045188161,
+    "final_qualified": false
+  },
+  {
+    "ticker": "JNJ",
+    "rd_status": "Solved",
+    "rd_cagr": 0.08067908611467724,
+    "rd_wacc": 0.0633403531806598,
+    "final_qualified": false
+  },
+  {
+    "ticker": "PFE",
+    "rd_status": "Solved",
+    "rd_cagr": 0.014783098749593198,
+    "rd_wacc": 0.060995180693365965,
+    "final_qualified": false
+  },
+  {
+    "ticker": "ISRG",
+    "rd_status": "Solved",
+    "rd_cagr": 0.38784702833618206,
+    "rd_wacc": 0.09628927369874585,
+    "final_qualified": false
+  },
+  {
+    "ticker": "MRNA",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.10796308106114688,
+    "final_qualified": false
+  },
+  {
+    "ticker": "JPM",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "BAC",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "GS",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "V",
+    "rd_status": "Solved",
+    "rd_cagr": 0.059844099700106984,
+    "rd_wacc": 0.06681194095747885,
+    "final_qualified": false
+  },
+  {
+    "ticker": "CB",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "BRK-B",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "NEE",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.06,
+    "final_qualified": false
+  },
+  {
+    "ticker": "DUK",
+    "rd_status": "Negative Base FCF (CapEx/Investment Cycle)",
+    "rd_cagr": null,
+    "rd_wacc": 0.06,
+    "final_qualified": false
+  },
+  {
+    "ticker": "CEG",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.13907690673717144,
+    "final_qualified": false
+  },
+  {
+    "ticker": "SO",
+    "rd_status": "No Solution In Range",
+    "rd_cagr": null,
+    "rd_wacc": 0.06,
+    "final_qualified": false
+  },
+  {
+    "ticker": "PLD",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "O",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "AMT",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  },
+  {
+    "ticker": "VICI",
+    "rd_status": null,
+    "rd_cagr": null,
+    "rd_wacc": null,
+    "final_qualified": false
+  }
+]

@@ -24,6 +24,8 @@ from config import CURRENCY_RISK_FREE_RATES
 from analysis.metric_reconciliation import (
     ANNUAL_MATERIAL_METRICS,
     CASH_CONCEPTS_UNSUPPORTED,
+    DEFAULT_RECONCILIATION_ABS_FLOOR,
+    DEFAULT_RECONCILIATION_TOLERANCE,
     CanonicalMetric,
     MetricObservation,
     MetricReconciliation,
@@ -76,6 +78,33 @@ EVIDENCE_CONTEXT_IDENTITY_SCHEMA = "t33-evidence-context-identity-v1"
 #: only in tests/support/t33_provenance.py.
 _ATTESTATION_PUBLIC_N = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
 _ATTESTATION_PUBLIC_E = 65537
+
+
+def _trusted_public_key() -> Optional[Tuple[int, int]]:
+    """The (modulus, exponent) the verifier currently trusts, or ``None``.
+
+    Resolution order (fail-closed):
+
+    1. A provisioned production public key (``UVE_ATTESTATION_PUBLIC_MODULUS``)
+       is trusted — the only key that may qualify a production result.
+    2. In production-only mode (``UVE_REQUIRE_PRODUCTION_SIGNER``) with no
+       production key configured, *nothing* is trusted, so the isolated test key
+       can never be used to qualify production evidence (T47 RA-4).
+    3. Otherwise the built-in test-support key is trusted (unit-test default).
+    """
+    try:
+        from analysis.production_signer import (
+            require_production_signer,
+            verifier_trust_anchor,
+        )
+    except Exception:  # noqa: BLE001 - a missing signer module is fail-closed only in prod mode
+        return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
+    anchor = verifier_trust_anchor()
+    if anchor is not None:
+        return anchor
+    if require_production_signer():
+        return None
+    return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
 
 
 def _normalise_currency(value: Any) -> Optional[str]:
@@ -137,8 +166,12 @@ class ProvenanceAttestation:
 
     This object is a *verifier*, not a mint. It contains only a signature; a
     caller can construct an arbitrary signature, but verification fails unless
-    the signature was produced by the isolated test-support private key. The
-    production module has no signing key and no issuance helper.
+    the signature was produced by a trusted private key. By default the trusted
+    key is the isolated test-support key (production has no signing key). A
+    deployment may provision a production public key via
+    ``UVE_ATTESTATION_PUBLIC_MODULUS``; when ``UVE_REQUIRE_PRODUCTION_SIGNER`` is
+    set the test key is *not* trusted, so a test-only signer can never qualify a
+    production result (T47 RA-4).
     """
 
     __slots__ = ("_signature",)
@@ -150,11 +183,13 @@ class ProvenanceAttestation:
 
     def verify(self, context: Any) -> bool:
         try:
+            key = _trusted_public_key()
+            if key is None:
+                return False
+            modulus, exponent = key
             digest = int(evidence_context_digest(context), 16)
             signature = int(self._signature, 16)
-            return 0 < signature < _ATTESTATION_PUBLIC_N and pow(
-                signature, _ATTESTATION_PUBLIC_E, _ATTESTATION_PUBLIC_N
-            ) == digest
+            return 0 < signature < modulus and pow(signature, exponent, modulus) == digest
         except Exception:  # noqa: BLE001 - malformed attestation is a refusal
             return False
 
@@ -722,14 +757,113 @@ def _derive_annual_nwc(stmt: Any) -> Optional[float]:
         return None
 
 
-def _values_close(a: float, b: float, *, tolerance: float = 0.01, abs_floor: float = 1e6) -> bool:
-    denom = max(abs(float(a)), abs(float(b)), abs_floor)
-    return abs(abs(float(a)) - abs(float(b))) / denom <= tolerance
+def _reconcile_derived_nwc(
+    provider_value: float,
+    derived: Optional[float],
+    period_end: Any,
+) -> Optional[MetricReconciliation]:
+    """Reconcile provider change-in-NWC against its signed derivation.
+
+    ``change_in_nwc`` is a signed model input (positive = cash outflow into
+    working capital, negative = release), so agreement requires the *signed*
+    values to match within tolerance — never ``|a| == |b|``. A positive-vs-negative
+    (or zero-vs-non-zero) disagreement is a controlled ``SIGN_MISMATCH`` refusal.
+
+    Returns ``None`` only when no derivation is available (missing inputs); the
+    caller then refuses via ``reconcile_metric(provider, None)``.
+    """
+    if derived is None:
+        return None
+    try:
+        d = float(derived)
+    except (TypeError, ValueError):
+        return _annual_refusal(
+            CanonicalMetric.CHANGE_IN_NWC,
+            f"ANNUAL_METRIC_MALFORMED:derived change_in_nwc {derived!r} for {period_end}",
+        )
+    if not math.isfinite(d):
+        return _annual_refusal(
+            CanonicalMetric.CHANGE_IN_NWC,
+            f"ANNUAL_METRIC_NON_FINITE:derived change_in_nwc {d!r} for {period_end}",
+        )
+    p = float(provider_value)
+    if not math.isfinite(p):
+        return _annual_refusal(
+            CanonicalMetric.CHANGE_IN_NWC,
+            f"ANNUAL_METRIC_NON_FINITE:provider change_in_nwc {p!r} for {period_end}",
+        )
+    tolerance = DEFAULT_RECONCILIATION_TOLERANCE
+    abs_floor = DEFAULT_RECONCILIATION_ABS_FLOOR
+    # 1. Sign consistency is established first; |magnitude| is never agreement.
+    if p != 0.0 and d != 0.0 and (p > 0.0) != (d > 0.0):
+        return MetricReconciliation(
+            metric=CanonicalMetric.CHANGE_IN_NWC,
+            status=MetricReconciliationStatus.SIGN_MISMATCH,
+            provider_value=p,
+            sec_value=d,
+            relative_divergence=None,
+            detail=(
+                f"change_in_nwc sign disagreement for {period_end}: provider "
+                f"{p:,.0f} vs derived {d:,.0f} (signed model input; |magnitude| "
+                "is not agreement)"
+            ),
+        )
+    # 2. Zero is handled explicitly and conservatively: agree only if both zero.
+    if (p == 0.0) != (d == 0.0):
+        return MetricReconciliation(
+            metric=CanonicalMetric.CHANGE_IN_NWC,
+            status=MetricReconciliationStatus.SIGN_MISMATCH,
+            provider_value=p,
+            sec_value=d,
+            relative_divergence=None,
+            detail=(
+                f"change_in_nwc zero/non-zero disagreement for {period_end}: "
+                f"provider {p:,.0f} vs derived {d:,.0f}"
+            ),
+        )
+    # 3. Same sign (or both zero): apply the documented tolerance.
+    denom = max(abs(p), abs(d), abs_floor)
+    rel = abs(p - d) / denom
+    if rel > tolerance:
+        return MetricReconciliation(
+            metric=CanonicalMetric.CHANGE_IN_NWC,
+            status=MetricReconciliationStatus.MATERIAL_DIVERGENCE,
+            provider_value=p,
+            sec_value=d,
+            relative_divergence=rel,
+            detail=(
+                f"change_in_nwc for {period_end} differs from its signed "
+                f"derivation by {rel:.2%} (> {tolerance:.2%})"
+            ),
+        )
+    return MetricReconciliation(
+        metric=CanonicalMetric.CHANGE_IN_NWC,
+        status=MetricReconciliationStatus.RECONCILED,
+        provider_value=p,
+        sec_value=d,
+        relative_divergence=rel,
+        detail=(
+            f"change_in_nwc for {period_end} matches its signed derivation "
+            f"(NOPAT + D&A + capex − FCF) within {rel:.2%}"
+        ),
+    )
 
 
 def _normalise_cik(value: Any) -> str:
     """Normalise a CIK to its canonical zero-stripped decimal form."""
     return str(value or "").strip().lstrip("0") or "0"
+
+
+def _annual_refusal(metric: CanonicalMetric, detail: str) -> MetricReconciliation:
+    """An explicit annual-history refusal (T49 RA-B) — never a silent skip."""
+    return MetricReconciliation(
+        metric=metric,
+        status=MetricReconciliationStatus.UNAVAILABLE,
+        provider_value=None,
+        sec_value=None,
+        relative_divergence=None,
+        detail=detail,
+    )
 
 
 def reconcile_annual_history_for_context(data: Any, context: Any) -> Any:
@@ -749,7 +883,25 @@ def reconcile_annual_history_for_context(data: Any, context: Any) -> Any:
     """
     annuals = list(getattr(data, "annual_income", None) or [])[:_ANNUAL_HISTORY_WINDOW]
     if len(annuals) < 2:
-        return reconcile_material_metrics(())
+        # Fewer than two annual periods: the forecast cannot form a growth
+        # series and would fall back to model defaults. That is not a
+        # reconciliation success (T49 RA-B): report an explicit refusal so an
+        # empty input can never yield a vacuous ok=True.
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.REVENUE,
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=(
+                        "ANNUAL_HISTORY_INSUFFICIENT: fewer than two annual "
+                        "periods; annual drivers cannot be reconciled"
+                    ),
+                ),
+            )
+        )
     sec_obs = _annual_sec_observations(context)
     if not sec_obs:
         return reconcile_material_metrics(
@@ -776,13 +928,39 @@ def reconcile_annual_history_for_context(data: Any, context: Any) -> Any:
         currency = str(getattr(stmt, "currency", "USD") or "USD")
         for metric in ANNUAL_MATERIAL_METRICS:
             raw = getattr(stmt, _ANNUAL_FIELD[metric], None)
-            if not (isinstance(raw, (int, float)) and raw == raw and abs(float(raw)) != float("inf")):
-                # Provider omits this metric on this period: the runtime derives
-                # it from other (reconciled) inputs; nothing to reconcile here.
+            # T49 RA-B: a required driver is never silently skipped. An absent,
+            # malformed or non-finite provider value is an explicit refusal, so a
+            # corrupt (e.g. all-NaN) snapshot cannot yield a vacuous ok=True.
+            if raw is None:
+                rows.append(
+                    _annual_refusal(
+                        metric,
+                        f"ANNUAL_METRIC_MISSING:{metric.value} provider value absent for {p_end}",
+                    )
+                )
+                continue
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                rows.append(
+                    _annual_refusal(
+                        metric,
+                        f"ANNUAL_METRIC_MALFORMED:{metric.value} non-numeric "
+                        f"provider value {raw!r} for {p_end}",
+                    )
+                )
+                continue
+            raw_f = float(raw)
+            if not math.isfinite(raw_f):
+                rows.append(
+                    _annual_refusal(
+                        metric,
+                        f"ANNUAL_METRIC_NON_FINITE:{metric.value} provider value "
+                        f"{raw_f!r} for {p_end}",
+                    )
+                )
                 continue
             provider = MetricObservation(
                 metric=metric,
-                value=float(raw),
+                value=raw_f,
                 concept="",
                 period_type="annual",
                 period_end=p_end,
@@ -796,23 +974,21 @@ def reconcile_annual_history_for_context(data: Any, context: Any) -> Any:
             )
             if sec is None and metric is CanonicalMetric.CHANGE_IN_NWC:
                 derived = _derive_annual_nwc(stmt)
-                if derived is not None and _values_close(float(raw), derived):
-                    rows.append(
-                        MetricReconciliation(
-                            metric=metric,
-                            status=MetricReconciliationStatus.RECONCILED,
-                            provider_value=float(raw),
-                            sec_value=float(derived),
-                            relative_divergence=0.0,
-                            detail=(
-                                f"change_in_nwc for {p_end} matches its derivation "
-                                "(NOPAT + D&A + capex − FCF) from bound inputs"
-                            ),
-                        )
-                    )
+                derived_row = _reconcile_derived_nwc(raw_f, derived, p_end)
+                if derived_row is not None:
+                    rows.append(derived_row)
                     continue
             row = reconcile_metric(provider, sec)
             rows.append(row)
+    if not rows:
+        # Annual history is consumed but nothing was reconciled (T49 RA-B): an
+        # empty reconciliation is never a success.
+        rows.append(
+            _annual_refusal(
+                CanonicalMetric.REVENUE,
+                "ANNUAL_EVIDENCE_INCOMPLETE: annual history consumed but no metric reconciled",
+            )
+        )
     return reconcile_material_metrics(rows)
 
 

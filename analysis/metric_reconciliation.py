@@ -277,6 +277,11 @@ class MetricReconciliationStatus(str, Enum):
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
     IMPLAUSIBLE_VALUE = "IMPLAUSIBLE_VALUE"
+    # T49 RA-A: provider and SEC agree in magnitude but disagree in sign (e.g.
+    # +30B operating income vs -30B SEC operating income). A profit-to-loss (or
+    # loss-to-profit) substitution is not verification; it must be refused rather
+    # than accepted on |magnitude| alone.
+    SIGN_MISMATCH = "SIGN_MISMATCH"
 
     @property
     def verified(self) -> bool:
@@ -365,6 +370,54 @@ def _as_date(value: Any) -> Optional[date]:
 
 def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and value == value and abs(float(value)) != float("inf")
+
+
+class _SignPolicy(str, Enum):
+    """How a metric's sign must be compared between provider and SEC (T49 RA-A)."""
+
+    #: The value may legitimately be positive or negative (profit / loss,
+    #: tax expense / benefit, NWC inflow / outflow). Provider and SEC signs must
+    #: agree; a profit-to-loss substitution is refused.
+    SIGNED = "signed"
+    #: The value is an inherently non-negative magnitude (revenue, D&A, gross
+    #: debt, cash). A negative value is implausible and refused.
+    NON_NEGATIVE = "non_negative"
+    #: The sign convention legitimately differs between provider and SEC (capex:
+    #: the provider stores a cash outflow as negative, SEC as a positive payment
+    #: magnitude). Compared on |magnitude| only. Applies to capex alone — it never
+    #: loosens revenue / operating income / tax / NWC.
+    MAGNITUDE = "magnitude"
+
+
+#: Metric-specific sign semantics. Exhaustive over ``CanonicalMetric``; an
+#: unmapped metric is refused rather than guessed (see ``sign_policy``).
+_SIGN_POLICY: Mapping[CanonicalMetric, _SignPolicy] = {
+    CanonicalMetric.REVENUE: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.OPERATING_INCOME: _SignPolicy.SIGNED,
+    CanonicalMetric.PRETAX_INCOME: _SignPolicy.SIGNED,
+    CanonicalMetric.NET_INCOME: _SignPolicy.SIGNED,
+    CanonicalMetric.DEPRECIATION_AMORTIZATION: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.INCOME_TAX: _SignPolicy.SIGNED,
+    CanonicalMetric.CAPEX: _SignPolicy.MAGNITUDE,
+    CanonicalMetric.CHANGE_IN_NWC: _SignPolicy.SIGNED,
+    CanonicalMetric.SHORT_TERM_BORROWINGS: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.CURRENT_PORTION_LONG_TERM_DEBT: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.LONG_TERM_DEBT: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.CURRENT_DEBT_TOTAL: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.LONG_TERM_DEBT_TOTAL: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.FINANCE_LEASE_LIABILITY: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.CASH_AND_EQUIVALENTS: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.SHORT_TERM_INVESTMENTS: _SignPolicy.NON_NEGATIVE,
+    CanonicalMetric.TOTAL_DEBT: _SignPolicy.NON_NEGATIVE,
+}
+
+
+def sign_policy(metric: CanonicalMetric) -> Optional[_SignPolicy]:
+    """The sign semantics for ``metric``; ``None`` for an unmapped metric.
+
+    ``None`` means "ambiguous" and the caller must refuse rather than guess.
+    """
+    return _SIGN_POLICY.get(metric)
 
 
 def reconcile_metric(
@@ -509,34 +562,67 @@ def reconcile_metric(
                 sec.value,
             )
 
-    # 8. Value reconciliation (magnitude — capex sign convention differs).
+    # 8. Value reconciliation — metric-specific sign semantics (T49 RA-A).
     if not _finite(sec.value):
         return refuse(
             MetricReconciliationStatus.UNAVAILABLE,
             "SEC value is non-finite",
             sec.value,
         )
-    p_abs = abs(float(pv))
-    s_abs = abs(float(sec.value))
-    denom = max(p_abs, s_abs, abs_floor)
-    rel = abs(p_abs - s_abs) / denom
+    policy = sign_policy(metric)
+    if policy is None:
+        # An unmapped metric has ambiguous sign semantics; refuse, never guess.
+        return refuse(
+            MetricReconciliationStatus.CONCEPT_UNRECOGNISED,
+            f"no sign semantics defined for {metric.value}; refusing rather than guessing",
+            sec.value,
+        )
+    pv_f = float(pv)
+    sv_f = float(sec.value)
+    if policy is _SignPolicy.SIGNED:
+        # A profit-to-loss (or loss-to-profit) substitution is never verification,
+        # even when |provider| == |SEC|.
+        if pv_f != 0.0 and sv_f != 0.0 and (pv_f > 0.0) != (sv_f > 0.0):
+            return refuse(
+                MetricReconciliationStatus.SIGN_MISMATCH,
+                f"sign disagreement: provider {metric.value} {pv_f:,.0f} vs "
+                f"SEC {sv_f:,.0f} (profit/loss substitution is not verification)",
+                sv_f,
+            )
+        denom = max(abs(pv_f), abs(sv_f), abs_floor)
+        rel = abs(pv_f - sv_f) / denom
+    elif policy is _SignPolicy.NON_NEGATIVE:
+        if pv_f < 0.0 or sv_f < 0.0:
+            return refuse(
+                MetricReconciliationStatus.IMPLAUSIBLE_VALUE,
+                f"{metric.value} is non-negative but provider={pv_f:,.0f} / "
+                f"SEC={sv_f:,.0f}",
+                sv_f,
+            )
+        denom = max(pv_f, sv_f, abs_floor)
+        rel = abs(pv_f - sv_f) / denom
+    else:  # _SignPolicy.MAGNITUDE — capex only (documented sign convention)
+        p_abs = abs(pv_f)
+        s_abs = abs(sv_f)
+        denom = max(p_abs, s_abs, abs_floor)
+        rel = abs(p_abs - s_abs) / denom
     if rel > tolerance:
         return MetricReconciliation(
             metric=metric,
             status=MetricReconciliationStatus.MATERIAL_DIVERGENCE,
-            provider_value=float(pv),
-            sec_value=float(sec.value),
+            provider_value=pv_f,
+            sec_value=sv_f,
             relative_divergence=rel,
             detail=(
-                f"provider {metric.value} {float(pv):,.0f} vs SEC {float(sec.value):,.0f} "
+                f"provider {metric.value} {pv_f:,.0f} vs SEC {sv_f:,.0f} "
                 f"differ by {rel:.2%} (> {tolerance:.2%})"
             ),
         )
     return MetricReconciliation(
         metric=metric,
         status=MetricReconciliationStatus.RECONCILED,
-        provider_value=float(pv),
-        sec_value=float(sec.value),
+        provider_value=pv_f,
+        sec_value=sv_f,
         relative_divergence=rel,
         detail=f"provider {metric.value} reconciles to SEC {sec.concept} within {rel:.2%}",
     )

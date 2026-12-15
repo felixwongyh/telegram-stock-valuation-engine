@@ -1,3 +1,164 @@
+## T61 — Role A: SEC Provenance / Client-Substitution Boundary Fix
+
+### Scope
+Repair T60 F1 (client/transport substitution treated as SEC-source independence) and
+T60 LOW-1 (optional cutoff). No valuation/formula/WACC/growth/tolerance/qualification
+changes; T55/T57 composer unchanged. **Production Readiness remains BLOCKED; M5 PROHIBITED.**
+
+### Changed
+- `analysis/sec_evidence_ingestion.py` (only production module changed):
+  - `client` is optional. `client=None` -> the ingestion constructs its own
+    `SecEdgarClient()` (production UA, real transport) and only then sets
+    `independent=True`; a failed construction -> `SOURCE_NOT_INDEPENDENT`.
+  - a caller/test-supplied `client` -> always `independent=False` (reconciliation input,
+    never proof of independent SEC provenance); non-`SecEdgarClient` -> `SOURCE_NOT_INDEPENDENT`.
+  - new `CUTOFF_INVALID` status; `_normalise_cutoff()` requires a tz-aware cutoff (UTC),
+    so `None`/naive/malformed cutoffs are refused instead of silently skipping the gate.
+- `tests/test_t61_sec_provenance_boundary.py` (new, 29 tests) + `tests/test_t59_...`
+  (two `independent is True` assertions for a fake transport -> `independent is False`).
+
+### Verified
+- T61+T59+T55+T57+T47+T49+T51 = 230 passed; full suite 4922 passed / 26 skipped / 0 failed.
+- Mutation: disable source boundary -> 9 failed; disable mandatory cutoff -> 3 failed;
+  restored to sha256 `6905e007…`. Ruff `E4,E7,E9,F` clean.
+- Documented limit: class-level monkeypatching of the production client's internals /
+  endpoint constant is runtime tampering and is **not** closed.
+
+---
+
+## T59 — Role A: M3 SEC Concept Mapping Composer wired into Independent SEC Annual Ingestion
+
+### Scope
+Wire the accepted T55/T57 M3 composer into the real SEC annual ingestion path
+(`analysis/sec_evidence_ingestion.py`). No TTM/BS extraction, no Telegram wiring,
+no signer, no M5. **Production Readiness remains BLOCKED.**
+
+### Changed
+- `analysis/sec_evidence_ingestion.py` (only production module changed):
+  - production annual metrics now pass through `compose_metric_observations` (M3);
+    the direct `_select_annual` path is removed from ingestion (kept as LEGACY for T49/T51).
+  - added a cutoff/availability gate (drop facts whose availability is after the cutoff).
+  - debt-selection fail-closed: `debt_selection_ok is False` -> `DEBT_SELECTION_REFUSED`.
+  - `SecIngestionResult` +`debt_selection_ok` / `composition_refusals`; success reason
+    `M3_MAPPING_COMPOSED`. `.qualified` still structurally `False`.
+
+### Added
+- `tests/test_t59_m3_sec_ingestion_integration.py` (31 tests).
+- `docs/audit/T59_PROGRESS.md`, `docs/audit/T59_ROLE_A_M3_SEC_INGESTION_INTEGRATION.md`.
+
+### Verification
+- Full suite: 4893 passed / 0 failed / 26 skipped (baseline 4862 + 31).
+- Mutation: disable debt gate -> 3 fail; bypass M3 -> 9 fail; restored + sha256.
+- Ruff `--select E4,E7,E9,F`: All checks passed.
+
+### Status
+T59 implementation complete — pending independent Role B review.
+Production Readiness: BLOCKED · M5: PROHIBITED.
+
+## T51 — Role A Targeted NWC Derivation Sign-Consistency Fix (T50 RA-A)
+
+### Scope
+Fix the single remaining T50 acceptance defect: the sign-blind `change_in_nwc`
+derivation fallback. No other scope. No M5. **Production Readiness remains BLOCKED.**
+
+### Fixed
+- `analysis/evidence_context_builder.py` — removed the sign-blind `_values_close`
+  (`abs(abs(a)-abs(b))`); added `_reconcile_derived_nwc`, a signed reconciliation
+  policy for derived change-in-NWC: opposite non-zero signs → `SIGN_MISMATCH`, zero
+  handled explicitly (zero↔non-zero refused), non-finite / malformed → `UNAVAILABLE`,
+  and the documented 1% tolerance applied **only after** sign consistency. The NWC
+  derivation fallback now routes through it; a sign flip can no longer reconcile.
+
+### Added
+- `tests/test_t51_nwc_derivation_sign_consistency.py` (30).
+- `docs/audit/T51_ROLE_A_NWC_DERIVATION_SIGN_FIX.md`, `docs/audit/T51_PROGRESS.md`.
+
+### Verification
+- T51 **30 passed**; consolidated regression **384 passed** (T51 30 + T49/accepted 354).
+- Mutation: remove sign check → 4 fail; restore abs comparison → 3 fail (both restored,
+  no mutation markers remain).
+- Full suite **34 failed / 4756 passed / 26 skipped** — 4756 = T49 baseline 4726 + 30;
+  the 34 are the identical pre-existing RA-5 set (none in touched suites).
+- No production qualification path changed: ingestion stays `EVIDENCE_READY_UNQUALIFIED`
+  (`qualified` always `False`); `build_qualification_context` stays `UNAVAILABLE_NO_EVIDENCE`.
+- **Production Readiness: BLOCKED.**
+
+## T49 — Role A Targeted Annual Reconciliation Hardening (RA-A / RA-B)
+
+### Scope
+Fix T48 findings **RA-A** (sign-blind annual metric reconciliation) and **RA-B**
+(non-finite provider annual values silently skipped). No other scope. No M5.
+**Production Readiness remains BLOCKED.**
+
+### Added
+- `MetricReconciliationStatus.SIGN_MISMATCH` + metric-specific sign policy
+  (`_SignPolicy` / `_SIGN_POLICY` / `sign_policy()`) in
+  `analysis/metric_reconciliation.py`.
+- `_annual_refusal()` plus explicit missing / malformed / non-finite refusals, a
+  vacuity guard and a `<2`-period refusal in
+  `analysis/evidence_context_builder.py::reconcile_annual_history_for_context`.
+- `tests/test_t49_annual_reconciliation_hardening.py` (54).
+- `docs/audit/T49_ROLE_A_ANNUAL_RECONCILIATION_HARDENING.md`.
+
+### Changed
+- `analysis/metric_reconciliation.py::reconcile_metric` step 8 is sign-aware:
+  `SIGNED` refuses a profit↔loss substitution; `NON_NEGATIVE` refuses a negative
+  revenue / D&A / debt / cash; `MAGNITUDE` (capex only) keeps the documented sign
+  convention. An unmapped metric is refused, never guessed.
+- `reconcile_annual_history_for_context` no longer skips an invalid driver: a
+  present non-finite / malformed / missing required value is an explicit refusal,
+  and an empty reconciliation is never `ok=True`.
+
+### Verification
+- T49 **54 passed**; consolidated accepted controls **300 passed**
+  (T33 / T35 / T37×4 / T39 / T41 / T43-T46 / T47×3 / T18-a04); targeted total
+  **354 passed**.
+- Mutation proof: disabling the sign check fails 2 T49 tests; restoring the old
+  silent-skip fails all 6 per-driver NaN tests (both restored and re-verified).
+- Full suite: **34 failed / 4726 passed / 26 skipped** — 4726 = T47 baseline 4672
+  + 54; the 34 are the unchanged pre-existing RA-5 set (none in touched suites).
+- **Production Readiness: BLOCKED** — M3 composer, TTM/balance-sheet extraction,
+  production ingestion wiring and signer provisioning still outstanding.
+
+## T47 — Targeted Production Readiness Blocker Closure (RA-2 / RA-4)
+
+### Scope
+Close the *verified portions* of RA-2 (independent SEC fetch) and RA-4
+(production ingestion + production attestation signer), map `IdentityError` to a
+controlled `DATA_ERROR` (T46 §6.1), preserve the RA-7 limitation (T46 §6.2), and
+record RA-5. No M5. **Production Readiness remains BLOCKED.**
+
+### Added
+- `analysis/sec_evidence_ingestion.py` — independent ticker→CIK→`companyfacts`
+  fetch, real `extract_facts`, concept→metric annual selection (ambiguous periods
+  excluded), and reconciliation against the provider snapshot. Ends at
+  `EVIDENCE_READY_UNQUALIFIED` (never `QUALIFIED`): a production M3 mapping
+  composer + signer are still required.
+- `analysis/production_signer.py` — provisioning-gated production signer
+  (`AVAILABLE` / `UNAVAILABLE_NO_KEY` / `UNAVAILABLE_INVALID_KEY`),
+  `sign_context`, `verifier_trust_anchor`, `require_production_signer`.
+- `tests/test_t47_production_signer.py` (10), `tests/test_t47_sec_evidence_ingestion.py`
+  (14), `tests/test_t47_identity_error.py` (3).
+- `docs/audit/T47_PRODUCTION_READINESS_TRIAL/` (harness + `t47_trial.json`).
+- `docs/audit/T47_TARGETED_PRODUCTION_READINESS_REMEDIATION.md`.
+
+### Changed
+- `analysis/evidence_context_builder.py` — `ProvenanceAttestation.verify` now
+  resolves the trusted key via `_trusted_public_key()`: a provisioned production
+  public key (`UVE_ATTESTATION_PUBLIC_MODULUS`) is trusted; in production-only
+  mode (`UVE_REQUIRE_PRODUCTION_SIGNER=1`) with no production key, the isolated
+  test key is **not** trusted (no-op in unit tests).
+
+### Verification
+- T47 files **27 passed**; T33 **25**; consolidated evidence/qualification
+  **201**; T37/T39 batch **61**.
+- Live SEC proof: Apple `companyfacts` HTTP 200, 25,598 facts extracted, FY2026
+  10-K annual facts selected (not a qualified fact).
+- Frozen 50-stock trial: 19/9/9/9/3/1, **0 status diffs vs T45**, final
+  qualified 0.
+- **Production Readiness: BLOCKED** — no production M3 composer wired, no
+  production key provisioned.
+
 ## T45 — Role A Signed Debt Validation Remediation (RA-6)
 
 ### Scope
