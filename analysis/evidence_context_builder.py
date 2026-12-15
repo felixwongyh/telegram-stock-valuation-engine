@@ -114,6 +114,39 @@ def _normalise_currency(value: Any) -> Optional[str]:
     return text or None
 
 
+def _looks_like_ticker(raw: str) -> bool:
+    """Whether ``raw`` is plausibly a ticker token (not a FIGI/exchange QName).
+
+    This only classifies the *refusal code*; it is not an equivalence rule. A
+    value that is not ticker-shaped (e.g. ``BBG000B9XRY4``, ``AAPL:NASDAQ``,
+    ``9988.HK``) has no trusted mapping to a ticker here and is unverifiable.
+    """
+    text = str(raw or "").strip().upper()
+    if not (1 <= len(text) <= 10):
+        return False
+    if not text[0].isalpha():
+        return False
+    return all(ch.isalnum() or ch in ".-" for ch in text)
+
+
+def _security_identity_issue(declared: Any, ticker: Any) -> Optional[str]:
+    """Cross-validate a declared security identifier against the ticker.
+
+    The identity contract is ticker-based: a declared identifier must normalise
+    to the ticker. Returns ``SECURITY_IDENTITY_UNVERIFIABLE`` for a non-ticker
+    identifier, ``SECURITY_IDENTIFIER_MISMATCH`` for a different ticker, and
+    ``None`` when absent or consistent.
+    """
+    raw = str(declared or "").strip()
+    if not raw:
+        return None
+    if not _looks_like_ticker(raw):
+        return "SECURITY_IDENTITY_UNVERIFIABLE"
+    if raw.upper() != str(ticker or "").strip().upper():
+        return "SECURITY_IDENTIFIER_MISMATCH"
+    return None
+
+
 def evidence_context_payload(context: Any) -> Dict[str, Any]:
     """Canonical, type-safe payload of the *entire* evidence context.
 
@@ -203,6 +236,45 @@ def _statement_currencies(data: Any) -> Tuple[str, ...]:
         for stmt in getattr(data, attr, None) or []:
             values.append(_normalise_currency(getattr(stmt, "currency", None)))
     return tuple(v for v in values if v is not None)
+
+
+def _valuation_currency(data: Any) -> Optional[str]:
+    """The valuation snapshot's own currency (market → TTM → single statement).
+
+    Used to bind the evidence context's currency to the *actual* valuation data,
+    so ``currency_consistency`` validates evidence units against it instead of
+    failing every snapshot with ``EVIDENCE_CURRENCY_MISSING``. Returns ``None``
+    when the data carries no currency (never an implicit USD assumption).
+    """
+    market = getattr(data, "market", None)
+    for value in (
+        _normalise_currency(getattr(market, "currency", None)) if market is not None else None,
+        _normalise_currency(getattr(getattr(data, "ttm", None), "currency", None)),
+    ):
+        if value:
+            return value
+    currencies = _statement_currencies(data)
+    if len(set(currencies)) == 1:
+        return currencies[0]
+    return None
+
+
+def _mapping_binding_issues(
+    observations: Mapping[str, Any], mappings: Mapping[str, Any]
+) -> Tuple[str, ...]:
+    """Every observation must be mapped and every mapping must have an observation.
+
+    The M2/M3 bridge produces them 1:1; an orphaned mapping or an unmapped
+    observation means the mapping is not bound to the fact it claims to describe.
+    """
+    obs_keys = set(observations or {})
+    map_keys = set(mappings or {})
+    issues: list[str] = []
+    if map_keys - obs_keys:
+        issues.append("MAPPING_OBSERVATION_MISMATCH:ORPHAN_MAPPING")
+    if obs_keys - map_keys:
+        issues.append("MAPPING_OBSERVATION_MISMATCH:UNMAPPED_OBSERVATION")
+    return tuple(issues)
 
 
 def currency_consistency(data: Any, context: Any = None) -> Dict[str, Any]:
@@ -1280,15 +1352,19 @@ def _validate_context(
         return EvidenceBuildResult(status="REJECTED", reasons=("TARGET_TICKER_MISSING",))
     if str(getattr(context, "ticker", "") or "").strip().upper() != str(target_ticker).strip().upper():
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_TICKER_MISMATCH",))
-    target_security = str(
-        getattr(getattr(data, "market", None), "security_identifier", "") or ""
-    ).strip().upper()
-    context_security = str(getattr(context, "security_identifier", "") or "").strip().upper()
-    if target_security or context_security:
-        if not target_security or not context_security or target_security != context_security:
-            return EvidenceBuildResult(
-                status="REJECTED", reasons=("CONTEXT_SECURITY_IDENTITY_MISMATCH",)
-            )
+    # T72: cross-validate the declared security identity against the *ticker*
+    # (an independent identity), never against a context field populated from the
+    # same value. A non-ticker identifier has no trusted mapping here and is
+    # unverifiable; a ticker-shaped identifier that differs from the ticker is a
+    # mismatch. Both the context-declared and the data-declared identifiers are
+    # checked so copying an inconsistent value into the context cannot bypass it.
+    for _declared_identity in (
+        getattr(context, "security_identifier", None),
+        getattr(getattr(data, "market", None), "security_identifier", None),
+    ):
+        _identity_issue = _security_identity_issue(_declared_identity, target_ticker)
+        if _identity_issue:
+            return EvidenceBuildResult(status="REJECTED", reasons=(_identity_issue,))
     if getattr(context, "fx_conversions", None):
         # No verified FX conversion provenance exists in M4. Any non-empty
         # conversion payload is unsupported and must fail closed rather than be
@@ -1566,6 +1642,16 @@ def build_qualification_context(
         target_ticker = getattr(data, "ticker", None) or getattr(
             getattr(data, "market", None), "ticker", None
         )
+    # T70: a caller-supplied ticker must agree with the valuation data's ticker;
+    # a mismatch would bind the context to a different security than the one being
+    # valued. (Previously the ``ticker`` argument was silently ignored.)
+    _data_ticker = getattr(data, "ticker", None)
+    if (
+        ticker is not None
+        and _data_ticker
+        and str(ticker).strip().upper() != str(_data_ticker).strip().upper()
+    ):
+        return EvidenceBuildResult(status="REJECTED", reasons=("TARGET_TICKER_CONFLICT",))
     # T39 A-4: derive the target issuer CIK from the valuation data, not from an
     # arbitrary caller value. A caller-supplied CIK that conflicts with the
     # underlying data is refused (a context must not be bound to a different
@@ -1622,19 +1708,42 @@ def build_qualification_context(
                 reasons=("CUTOFF_INVALID",),
             )
         try:
+            _binding_issues = _mapping_binding_issues(observations, mappings)
+            if _binding_issues:
+                return EvidenceBuildResult(status="REJECTED", reasons=_binding_issues)
+            _data_ticker = str(getattr(data, "ticker", None) or "").strip().upper()
+            if not _data_ticker:
+                return EvidenceBuildResult(
+                    status="REJECTED", reasons=("TARGET_TICKER_MISSING",)
+                )
+            if str(target_ticker or "").strip().upper() != _data_ticker:
+                return EvidenceBuildResult(
+                    status="REJECTED", reasons=("TARGET_TICKER_CONFLICT",)
+                )
+            # T72: the evidence-ingestion branch requires an independently declared
+            # security identity (ticker-based) and refuses when it is absent rather
+            # than silently skipping identity validation.
+            _sec_id = str(
+                getattr(getattr(data, "market", None), "security_identifier", "") or ""
+            ).strip()
+            if not _sec_id:
+                return EvidenceBuildResult(
+                    status="REJECTED", reasons=("SECURITY_IDENTITY_UNVERIFIABLE",)
+                )
+            _share_obs = (observations or {}).get("shares_outstanding")
+            _share_concept = (
+                str(getattr(getattr(_share_obs, "provenance", None), "concept", "") or "").strip()
+                or None
+            )
             context = ValuationEvidenceContext(
                 cutoff=cutoff,
                 facts=dict(observations),
                 mappings=dict(mappings),
                 ticker=target_ticker,
+                currency=_valuation_currency(data),
+                security_identifier=_sec_id,
                 share_basis=target_share_basis,
-                share_concept=next(
-                    (
-                        str(getattr(getattr(o, "provenance", None), "concept", "") or "")
-                        for o in (observations or {}).values()
-                    ),
-                    None,
-                ),
+                share_concept=_share_concept,
             )
             object.__setattr__(
                 context,
