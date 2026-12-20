@@ -1481,7 +1481,13 @@ def _validate_context(
     if allowed is None or actual_concept not in allowed:
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_SHARE_CONCEPT_MISMATCH",))
     share_period = _date_text(getattr(getattr(share_obs, "provenance", None), "period_end", None))
-    ttm_period = _date_text(getattr(getattr(data, "ttm", None), "period_end", None))
+    # T180: resolve the TTM target date (a ``TTM(...)`` label, not an ISO string) so
+    # a valid label compares as its date, and an unresolved label falls through to
+    # the explicit CONTEXT_TTM_PERIOD_UNRESOLVED refusal below.
+    _ttm_target = resolve_ttm_target_date(
+        getattr(getattr(data, "ttm", None), "period_end", None)
+    )
+    ttm_period = _ttm_target.isoformat() if _ttm_target is not None else None
     if share_period and ttm_period and share_period != ttm_period:
         return EvidenceBuildResult(status="REJECTED", reasons=("SHARE_PERIOD_MISMATCH",))
     digest = getattr(context, "provenance_digest", None)
@@ -1530,11 +1536,12 @@ def _validate_context(
     if context_periods and target_periods and not (context_periods & target_periods):
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_PERIOD_MISMATCH",))
     ttm = getattr(data, "ttm", None)
-    ttm_period_raw = getattr(ttm, "period_end", None) if ttm is not None else None
-    if ttm is not None and ttm_period_raw is not None:
-        ttm_date = resolve_ttm_target_date(ttm_period_raw)
+    if ttm is not None:
+        ttm_date = resolve_ttm_target_date(getattr(ttm, "period_end", None))
         if ttm_date is None:
-            # T179: an unresolvable TTM target date must refuse, not skip the check.
+            # T179/T180: a present TTM with a missing or unresolvable target date
+            # must refuse, not skip the period check (``period_end is None`` used to
+            # bypass this branch entirely).
             return EvidenceBuildResult(
                 status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_UNRESOLVED",)
             )
