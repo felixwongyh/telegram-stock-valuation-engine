@@ -158,14 +158,27 @@ class ValuationPipeline:
         # surfaces can straddle a staleness/future edge and disagree.
         valuation_cutoff = live_valuation_cutoff()
 
-        # T25 P0-3: use the single evidence-context builder. This entry point
-        # has no SEC evidence source yet, so the builder returns an explicit
-        # unqualified result rather than inventing context.
-        from analysis.evidence_context_builder import build_qualification_context
+        # T25 P0-3 / T169: use the single evidence-context builder. When the
+        # one-ticker annual SEC pilot (UVE_SEC_EVIDENCE_PILOT) is enabled, the
+        # controlled annual SEC ingestion is wired in for the pilot ticker; the
+        # result is still UNQUALIFIED (no production signer). For every other
+        # ticker the builder returns an explicit unqualified result rather than
+        # inventing context.
+        from analysis.sec_evidence_pilot import run_sec_evidence_pilot, status_line
 
-        _evidence = build_qualification_context(
-            data, ticker=ticker, cutoff=valuation_cutoff
-        )
+        try:
+            _sec_pilot = run_sec_evidence_pilot(
+                data, ticker=ticker, cutoff=valuation_cutoff
+            )
+            _evidence = _sec_pilot.evidence
+        except Exception as e:  # noqa: BLE001 - never let evidence wiring break the report
+            log.warning("SEC evidence pilot failed (fail-closed): %s", e)
+            from analysis.evidence_context_builder import build_qualification_context
+
+            _sec_pilot = None
+            _evidence = build_qualification_context(
+                data, ticker=ticker, cutoff=valuation_cutoff
+            )
         router = ModelRouter()
         model_results = router.run_all(
             data,
@@ -280,6 +293,9 @@ class ValuationPipeline:
             header += (
                 "🚨 **警告：当前为 SYNTHETIC 演示数据，非 live 市场数据。**\n"
             )
+        _sec_status = status_line(_sec_pilot)
+        if _sec_status:
+            header += _sec_status + "\n"
         header += "\n"
         return header + report
 
