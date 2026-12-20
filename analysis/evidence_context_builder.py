@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from config import CURRENCY_RISK_FREE_RATES
@@ -796,6 +797,48 @@ def _parse_date(value: Any) -> Optional[date]:
         return None
 
 
+# T179: the TTM period is represented by a *label* (``TTM(2026-09-30)``), not an
+# ISO date, so ``_parse_date`` cannot resolve it. This is the single, narrow
+# target-date contract for the valuation balance-sheet period. It accepts only
+# an exact ``TTM(<YYYY-MM-DD>)`` label, an exact ISO ``YYYY-MM-DD`` string, or an
+# already-resolved date. Anything else (None, empty, ``TTM()``, a malformed or
+# impossible date, arbitrary text that merely contains a date) resolves to
+# ``None`` — never a fallback to "today", a filing date, or a fact date.
+_TTM_LABEL_RE = re.compile(r"^TTM\((\d{4}-\d{2}-\d{2})\)$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def resolve_ttm_target_date(value: Any) -> Optional[date]:
+    """Resolve the valuation balance-sheet target date from the TTM representation.
+
+    Returns a ``date`` for a supported representation, else ``None``. This never
+    guesses: an unresolved value must fail closed at the caller (it must not be
+    silently downgraded to a period-less reconciliation).
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    label = _TTM_LABEL_RE.match(text)
+    if label is not None:
+        candidate = label.group(1)
+    elif _ISO_DATE_RE.match(text):
+        candidate = text
+    else:
+        return None
+    try:
+        return date.fromisoformat(candidate)
+    except ValueError:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # T39 A-1: annual historical evidence reconciliation.
 #
@@ -1176,10 +1219,30 @@ def reconcile_balance_sheet_for_context(data: Any, context: Any) -> Any:
     market = getattr(data, "market", None)
     ttm = getattr(data, "ttm", None)
     currency = str(getattr(ttm, "currency", "USD") or "USD") if ttm is not None else "USD"
-    period_end = _parse_date(getattr(ttm, "period_end", None)) if ttm is not None else None
+    period_end = resolve_ttm_target_date(getattr(ttm, "period_end", None)) if ttm is not None else None
     cik = str(getattr(data, "cik", "") or "")
     sec_obs = _balance_sheet_sec_observations(context)
     rows: list[MetricReconciliation] = []
+    if period_end is None:
+        # T179: without a valid target date the period contract cannot be enforced —
+        # debt selection would receive ``period_end=None`` and skip period checks.
+        # Refuse before any cash/debt selection rather than reconcile period-lessly.
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=(
+                        "TTM_TARGET_DATE_UNRESOLVED: ttm.period_end="
+                        f"{getattr(ttm, 'period_end', None)!r} could not be resolved to a "
+                        "balance-sheet date; balance-sheet reconciliation refuses"
+                    ),
+                ),
+            )
+        )
 
     # ---- Cash and cash equivalents ----
     cash_provider = getattr(market, "cash_and_equivalents", None)
@@ -1466,10 +1529,16 @@ def _validate_context(
     target_periods = _statement_periods(data)
     if context_periods and target_periods and not (context_periods & target_periods):
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_PERIOD_MISMATCH",))
-    ttm_period = getattr(getattr(data, "ttm", None), "period_end", None)
-    if ttm_period is not None and context_periods:
-        ttm_text = ttm_period.isoformat() if hasattr(ttm_period, "isoformat") else str(ttm_period)
-        if ttm_text not in context_periods:
+    ttm = getattr(data, "ttm", None)
+    ttm_period_raw = getattr(ttm, "period_end", None) if ttm is not None else None
+    if ttm is not None and ttm_period_raw is not None:
+        ttm_date = resolve_ttm_target_date(ttm_period_raw)
+        if ttm_date is None:
+            # T179: an unresolvable TTM target date must refuse, not skip the check.
+            return EvidenceBuildResult(
+                status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_UNRESOLVED",)
+            )
+        if context_periods and ttm_date.isoformat() not in context_periods:
             return EvidenceBuildResult(
                 status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_MISMATCH",)
             )
@@ -1837,5 +1906,6 @@ __all__ = [
     "evidence_context_digest",
     "evidence_context_payload",
     "reconcile_annual_history_for_context",
+    "resolve_ttm_target_date",
     "validate_snapshot_values",
 ]
