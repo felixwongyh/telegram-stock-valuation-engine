@@ -39,14 +39,14 @@ def test_universe_matches_the_pinned_snapshot(t03, monkeypatch):
     assert tickers, "pinned universe must not be empty"
     # Every selected ticker must have a file for *that* snapshot.
     for t in tickers:
-        assert (t03.CACHE / f"{t}_20261123.json").exists(), t
+        assert (t03._cache_dir() / f"{t}_20261123.json").exists(), t
 
 
 def test_universe_excludes_a_ticker_only_present_in_another_vintage(t03, monkeypatch):
     """AMD exists at 20261206 but not 20261123: it must not enter a pinned run."""
     monkeypatch.setenv("UVE_SNAPSHOT_ID", "20261123")
     tickers = t03._tickers()
-    if (t03.CACHE / "AMD_20261123.json").exists():
+    if (t03._cache_dir() / "AMD_20261123.json").exists():
         pytest.skip("AMD now has a 20261123 snapshot; the scenario no longer applies")
     assert "AMD" not in tickers
 

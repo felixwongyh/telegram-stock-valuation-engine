@@ -182,6 +182,10 @@ class SecProvenance:
     fiscal_period: Optional[str] = None
     period_start: Optional[date] = None
     frame: Optional[str] = None
+    #: XBRL dimensional context (axis, member) pairs, canonical (sorted, exact).
+    #: Empty for the un-dimensioned ``companyfacts`` facts; populated only by a
+    #: share extraction that parses an XBRL instance. Additive — default ``()``.
+    dimensions: Tuple[Tuple[str, str], ...] = ()
 
     def issues(self) -> Tuple[FilingFactIssue, ...]:
         out: List[FilingFactIssue] = []
@@ -267,6 +271,7 @@ class SecProvenance:
             "fiscal_period": self.fiscal_period,
             "period_start": _iso(self.period_start),
             "frame": self.frame,
+            "dimensions": [list(pair) for pair in self.dimensions],
         }
 
 

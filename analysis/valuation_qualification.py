@@ -42,8 +42,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from config import get_logger
 from data import filing_facts as _ff
@@ -444,7 +445,7 @@ def qualify_derived_fcf(
         )
         sub_verdicts.append(v)
         if v.qualified:
-            lineage.extend(f"{name}:{l}" for l in v.lineage)
+            lineage.extend(f"{name}:{ln}" for ln in v.lineage)
 
     failed = [v for v in sub_verdicts if not v.qualified]
     if failed:
@@ -568,6 +569,274 @@ def qualify_valuation_inputs(
     return QualifiedInputs(verdicts=verdicts)
 
 
+# ---------------------------------------------------------------------------
+# T151: derived four-quarter TTM FCF qualification (additive, fail-closed).
+# ---------------------------------------------------------------------------
+
+_TTM_CAPEX_CONCEPTS = frozenset({
+    "PaymentsToAcquirePropertyPlantAndEquipment",
+    "PaymentsToAcquireProductiveAssets",
+    "PaymentsForCapitalImprovements",
+    "PaymentsToAcquireOtherPropertyPlantAndEquipment",
+})
+_TTM_COMPONENTS = ("EBIT", "D_AND_A", "CAPEX", "INCOME_TAX", "PRETAX")
+#: T153: fixed Operating-NWC concept→role allowlist, mirroring T142/T143 ``nwc_derivation``.
+#: Roles are derived here, never taken from caller ``included_concepts``.
+_TTM_NWC_ASSETS = frozenset({
+    "AccountsReceivableNetCurrent", "AccountsReceivableGrossCurrent", "ReceivablesNetCurrent",
+    "InventoryNet", "PrepaidExpenseCurrent",
+})
+_TTM_NWC_LIABILITIES = frozenset({
+    "AccountsPayableCurrent", "AccountsPayableTradeCurrent", "AccruedLiabilitiesCurrent",
+    "ContractWithCustomerLiabilityCurrent", "DeferredRevenueCurrent",
+})
+_TTM_NWC_ROLE = {**{c: "asset" for c in _TTM_NWC_ASSETS}, **{c: "liability" for c in _TTM_NWC_LIABILITIES}}
+_TTM_NWC_OVERLAP = (
+    ("AMBIGUOUS_AR", frozenset({"AccountsReceivableNetCurrent", "AccountsReceivableGrossCurrent", "ReceivablesNetCurrent"})),
+    ("AMBIGUOUS_AP", frozenset({"AccountsPayableCurrent", "AccountsPayableTradeCurrent"})),
+    ("AMBIGUOUS_CONTRACT_LIABILITY", frozenset({"ContractWithCustomerLiabilityCurrent", "DeferredRevenueCurrent"})),
+)
+_TTM_NWC_CORE_ASSET = frozenset({"AccountsReceivableNetCurrent", "AccountsReceivableGrossCurrent", "ReceivablesNetCurrent"})
+_TTM_NWC_CORE_LIABILITY = frozenset({"AccountsPayableCurrent", "AccountsPayableTradeCurrent"})
+_TTM_ANNUAL_DAYS = 350
+
+
+def _ttm_local(concept: Any) -> str:
+    return str(concept or "").split(":")[-1]
+
+
+_TTM_METHOD = {1: "reported_standalone", 2: "ytd_difference", 3: "ytd_difference", 4: "annual_minus_ytd"}
+
+
+def _ttm_component_total(component: Any):
+    """Recompute a component's TTM, re-applying the T150C lineage invariants (T153).
+
+    A caller can construct an ``FCFEvidenceBundle`` directly and bypass the T150C
+    builder, so the qualification layer re-validates period_start/duration/prior-
+    boundary/unrelated-source/duplicate/arithmetic before trusting the derivation.
+    """
+    by_end: Dict[Any, Any] = {}
+    for o in component.raw_observations:
+        pe = o.provenance.period_end
+        if pe in by_end:
+            return None, "DUPLICATE_SOURCE_PERIOD"
+        by_end[pe] = o
+    required_ends = set()
+    for q in component.quarters:
+        required_ends.add(q.period_end)
+        if q.fiscal_quarter != 1:
+            required_ends.add(q.period_start - timedelta(days=1))
+    for pe in by_end:
+        if pe not in required_ends:
+            return None, "UNRELATED_SOURCE"
+    total = 0.0
+    for q in sorted(component.quarters, key=lambda x: (x.fiscal_year, x.fiscal_quarter)):
+        fq = q.fiscal_quarter
+        cur = by_end.get(q.period_end)
+        if cur is None:
+            return None, f"Q{fq}_MISSING_SOURCE"
+        if q.calculation_method != _TTM_METHOD.get(fq):
+            return None, f"Q{fq}_METHOD_MISMATCH"
+        cps = cur.provenance.period_start
+        dur = (cur.provenance.period_end - cps).days if cps is not None else None
+        if fq == 1:
+            if cps != q.period_start:
+                return None, "Q1_PERIOD_START_MISMATCH"
+            if dur is None or not (0 < dur < _TTM_ANNUAL_DAYS):
+                return None, "Q1_DURATION_MISMATCH"
+            qv = float(cur.value)
+            if abs(float(q.value) - qv) > 1e-6:
+                return None, "Q1_NORMALIZED_QUARTER_VALUE_MISMATCH"
+            total += qv
+        else:
+            prior = by_end.get(q.period_start - timedelta(days=1))
+            if prior is None:
+                return None, f"Q{fq}_MISSING_PRIOR_SOURCE"
+            if cps != prior.provenance.period_start:
+                return None, f"Q{fq}_PERIOD_START_MISMATCH"
+            if fq == 4:
+                if dur is None or dur < _TTM_ANNUAL_DAYS:
+                    return None, "Q4_DURATION_MISMATCH"
+            elif dur is None or not (0 < dur < _TTM_ANNUAL_DAYS):
+                return None, f"Q{fq}_DURATION_MISMATCH"
+            qv = float(cur.value) - float(prior.value)
+            if abs(float(q.value) - qv) > 1e-6:
+                return None, f"Q{fq}_NORMALIZED_QUARTER_VALUE_MISMATCH"
+            total += qv
+    return total, None
+
+
+def _ttm_reconstruct_nwc(observations, included_concepts):
+    """Reconstruct Operating NWC from qualified raw facts using the fixed allowlist.
+
+    Semantic asset/liability roles come from ``_TTM_NWC_ROLE`` — never from caller
+    ``included_concepts``. Declared descriptors are validated for support + role
+    consistency only; the reconstruction reads the genuine raw facts.
+    """
+    for entry in included_concepts or ():
+        concept, role = entry
+        local = _ttm_local(concept)
+        fixed = _TTM_NWC_ROLE.get(local)
+        if fixed is None:
+            return None, f"NWC_CONCEPT_UNSUPPORTED:{local}"
+        if role != fixed:
+            return None, f"NWC_ROLE_MISMATCH:{local}"
+    if not observations:
+        return None, "NWC_NO_OBSERVATIONS"
+    seen = set()
+    total = 0.0
+    for o in observations:
+        local = _ttm_local(o.provenance.concept)
+        fixed = _TTM_NWC_ROLE.get(local)
+        if fixed is None:
+            return None, f"NWC_CONCEPT_UNSUPPORTED:{local}"
+        if local in seen:
+            return None, f"NWC_DUPLICATE_COMPONENT:{local}"
+        seen.add(local)
+        total += float(o.value) if fixed == "asset" else -float(o.value)
+    for code, group in _TTM_NWC_OVERLAP:
+        if len({_ttm_local(c) for c in group} & seen) > 1:
+            return None, code
+    if not (seen & _TTM_NWC_CORE_ASSET):
+        return None, "NWC_MISSING_CORE_ASSET"
+    if not (seen & _TTM_NWC_CORE_LIABILITY):
+        return None, "NWC_MISSING_CORE_LIABILITY"
+    return total, None
+
+
+def qualify_ttm_fcf_evidence(
+    *,
+    bundle: Any,
+    fcf: Any,
+    cutoff: Any,
+    mappings: Dict[str, Any],
+    policy: Any = _ff.FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
+) -> InputQualification:
+    """Qualify a four-quarter derived-TTM FCF from genuine raw observations.
+
+    Additive and fail-closed. Every raw ``FilingFactObservation`` retained by the
+    T149/T150C bundle is qualified through the existing :func:`qualify_fact`
+    (no new trust model, no attestation minted); the quarterly derivation, TTM
+    aggregation, tax rate, NOPAT and FCF are then independently recomputed from
+    those raws and reconciled with the supplied ``fcf`` result. Arithmetic alone
+    never yields QUALIFIED — an unqualified source poisons the whole metric.
+    """
+    name = "free_cash_flow"
+    if bundle is None or fcf is None:
+        return InputQualification(name, QualificationStatus.MISSING_EVIDENCE, detail="bundle/fcf missing")
+    if str(getattr(bundle, "cik", "")) != str(getattr(fcf, "cik", "")):
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("CIK_MISMATCH",))
+    comps = {c.name: c for c in bundle.components}
+    missing = [n for n in _TTM_COMPONENTS if n not in comps]
+    if missing:
+        return InputQualification(
+            name, QualificationStatus.MISSING_EVIDENCE,
+            reason_codes=tuple(f"MISSING_{n}" for n in missing),
+        )
+
+    sub: List[InputQualification] = []
+    codes: List[str] = []
+    for comp_name in _TTM_COMPONENTS:
+        comp = comps[comp_name]
+        if not comp.raw_observations:
+            codes.append(f"{comp_name}_RAW_MISSING")
+        for i, o in enumerate(comp.raw_observations):
+            v = qualify_fact(
+                input_name=f"{comp_name}_RAW{i}", observation=o, cutoff=cutoff,
+                mapping_decision=mappings.get(_ttm_local(o.provenance.concept)), policy=policy,
+            )
+            sub.append(v)
+            if not v.qualified:
+                codes.extend(v.reason_codes or (f"{comp_name}_RAW_UNQUALIFIED",))
+    for label, obs in (
+        ("NWC_CURRENT", bundle.nwc.current.observations),
+        ("NWC_PREVIOUS", bundle.nwc.previous.observations),
+    ):
+        if not obs:
+            codes.append(f"{label}_MISSING")
+        for i, o in enumerate(obs):
+            v = qualify_fact(
+                input_name=f"{label}_RAW{i}", observation=o, cutoff=cutoff,
+                mapping_decision=mappings.get(_ttm_local(o.provenance.concept)), policy=policy,
+            )
+            sub.append(v)
+            if not v.qualified:
+                codes.extend(v.reason_codes or (f"{label}_UNQUALIFIED",))
+    if codes:
+        status = (
+            QualificationStatus.REJECTED
+            if any(c not in _MISSING_CODES for c in codes)
+            else QualificationStatus.MISSING_EVIDENCE
+        )
+        return InputQualification(name, status, reason_codes=tuple(codes), detail="raw evidence unqualified")
+
+    vals: Dict[str, float] = {}
+    for comp_name in _TTM_COMPONENTS:
+        total, err = _ttm_component_total(comps[comp_name])
+        if err:
+            return InputQualification(name, QualificationStatus.REJECTED, reason_codes=(f"{comp_name}_{err}",))
+        if abs(total - float(comps[comp_name].ttm.value)) > 1e-6:
+            return InputQualification(name, QualificationStatus.REJECTED, reason_codes=(f"{comp_name}_TTM_MISMATCH",))
+        vals[comp_name] = total
+
+    if _ttm_local(comps["CAPEX"].ttm.concept) not in _TTM_CAPEX_CONCEPTS:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("CAPEX_CONCEPT_UNSUPPORTED",))
+    if vals["CAPEX"] < 0:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("CAPEX_SIGN_AMBIGUOUS",))
+    if vals["CAPEX"] == 0 and not comps["CAPEX"].raw_observations:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("CAPEX_ZERO_UNSOURCED",))
+
+    pretax, tax = vals["PRETAX"], vals["INCOME_TAX"]
+    if pretax <= 0:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("PRETAX_NON_POSITIVE",))
+    if tax < 0:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("TAX_BENEFIT_UNSUPPORTED",))
+    rate = tax / pretax
+    if not (0.0 <= rate <= 1.0):
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("TAX_RATE_OUT_OF_RANGE",))
+
+    cur_nwc, err = _ttm_reconstruct_nwc(bundle.nwc.current.observations, bundle.nwc.result.included_concepts)
+    if err:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=(err,))
+    prev_nwc, err = _ttm_reconstruct_nwc(bundle.nwc.previous.observations, bundle.nwc.result.included_concepts)
+    if err:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=(err,))
+    sourced = {_ttm_local(o.provenance.concept) for o in bundle.nwc.current.observations} | {
+        _ttm_local(o.provenance.concept) for o in bundle.nwc.previous.observations}
+    for entry in bundle.nwc.result.included_concepts or ():
+        local = _ttm_local(entry[0])
+        if local not in sourced:
+            return InputQualification(name, QualificationStatus.REJECTED, reason_codes=(f"NWC_MISSING_COMPONENT:{local}",))
+    rcur = getattr(bundle.nwc.result, "current_nwc", None)
+    rprev = getattr(bundle.nwc.result, "previous_nwc", None)
+    if rcur is None or abs(cur_nwc - float(rcur)) > 1e-6:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("NWC_CURRENT_MISMATCH",))
+    if rprev is None or abs(prev_nwc - float(rprev)) > 1e-6:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("NWC_PREVIOUS_MISMATCH",))
+    delta = cur_nwc - prev_nwc
+    if abs(delta - float(bundle.nwc.result.delta_nwc)) > 1e-6:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("NWC_DELTA_MISMATCH",))
+    if (
+        bundle.nwc.current.period_end != fcf.period_end
+        or bundle.nwc.previous.period_end != fcf.period_start - timedelta(days=1)
+    ):
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("NWC_PERIOD_ALIGNMENT",))
+
+    nopat = vals["EBIT"] * (1.0 - rate)
+    fcf_value = nopat + vals["D_AND_A"] - vals["CAPEX"] - delta
+    if abs(fcf_value - float(fcf.free_cash_flow)) > 1e-6:
+        return InputQualification(name, QualificationStatus.REJECTED, reason_codes=("FCF_MISMATCH",))
+
+    accs = {o.provenance.accession_number for c in comps.values() for o in c.raw_observations}
+    accs |= {o.provenance.accession_number for o in bundle.nwc.current.observations}
+    accs |= {o.provenance.accession_number for o in bundle.nwc.previous.observations}
+    return InputQualification(
+        name, QualificationStatus.QUALIFIED,
+        qualified_value=fcf_value, lineage=tuple(sorted(accs)), components=tuple(sub),
+        detail="four-quarter TTM FCF fully reconciled from qualified raw evidence",
+    )
+
+
 __all__ = [
     "InputQualification",
     "QualificationStatus",
@@ -575,5 +844,6 @@ __all__ = [
     "ValuationEvidenceContext",
     "qualify_derived_fcf",
     "qualify_fact",
+    "qualify_ttm_fcf_evidence",
     "qualify_valuation_inputs",
 ]

@@ -10,11 +10,9 @@ must agree that the data genuinely does not support a solve.
 from __future__ import annotations
 
 import logging
-import os
 
 import pytest
 
-from tests._snapshot_support import snapshot_pinned
 
 logging.disable(logging.CRITICAL)
 #: The recorded 50-ticker snapshot these expectations were measured on. Pinned
@@ -25,7 +23,9 @@ SNAPSHOT_ID = "20261123"
 
 @pytest.fixture(scope="module", autouse=True)
 def _pin_snapshot_env():
-    with snapshot_pinned(SNAPSHOT_ID):
+    from tests._isolated_cache import isolated_frozen_cache
+
+    with isolated_frozen_cache():
         yield
 
 # Kept in sync with the frozen 50-ticker benchmark set.

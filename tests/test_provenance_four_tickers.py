@@ -36,7 +36,9 @@ from data.provenance import (
 from data.providers import YahooFinanceProvider
 
 SNAPSHOT_ID = "20261123"
-CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "yahoo_finance"
+#: Canonical frozen snapshot (committed fixtures, no AMD). A stale/extra file in
+#: the developer's ``.cache`` must not influence what this file asserts.
+CACHE_DIR = Path(__file__).resolve().parent / "fixtures" / "frozen_20261123" / "yahoo_finance"
 
 
 def _snapshot_path(ticker: str) -> Path:
@@ -45,14 +47,11 @@ def _snapshot_path(ticker: str) -> Path:
 
 @pytest.fixture(scope="module", autouse=True)
 def _pin_snapshot():
-    """Pin the snapshot with ``monkeypatch`` so teardown also runs on exception."""
-    from _pytest.monkeypatch import MonkeyPatch
+    """Pin the snapshot and isolate the cache from the developer's ``.cache``."""
+    from tests._isolated_cache import isolated_frozen_cache
 
-    mp = MonkeyPatch()
-    mp.setenv("UVE_SNAPSHOT_ID", SNAPSHOT_ID)
-    mp.setenv("UVE_FREEZE_CACHE", "1")
-    yield
-    mp.undo()
+    with isolated_frozen_cache():
+        yield
 
 
 def _load(ticker: str):

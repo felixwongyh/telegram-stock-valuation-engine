@@ -195,6 +195,21 @@ class MarketData:
     effective_tax_rate: Optional[float] = None
     implied_cost_of_debt: Optional[float] = None
 
+    def __post_init__(self) -> None:
+        # T82/T84: ``security_identity`` is the auditable identity record and the
+        # only source of a *verified* identifier (via ``verified_identifier``).
+        # ``security_identifier`` is the legacy ticker-shaped identity field the
+        # T72 evidence-ingestion contract validates against the ticker; assigning
+        # it does NOT create a VERIFIED identity (it never touches
+        # ``security_identity``) and it is rejected by the qualification boundary
+        # when it disagrees with the target ticker. Both are kept OUT of the
+        # dataclass field set so they never perturb the valuation-input fingerprint
+        # (``_object_fields`` enumerates ``dataclasses.fields``).
+        if "security_identifier" not in self.__dict__:
+            self.security_identifier = None
+        if "security_identity" not in self.__dict__:
+            self.security_identity = None
+
     def net_debt_or_zero(self) -> float:
         if self.net_debt is not None:
             return float(self.net_debt)

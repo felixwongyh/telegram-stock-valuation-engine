@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -197,9 +196,11 @@ def test_ki05_amd_missing_from_cache_but_present_in_registry():
     from benchmark.registry import BY_TICKER
     root = Path(__file__).resolve().parents[2]
     assert "AMD" in BY_TICKER
-    assert not (root / ".cache/yahoo_finance/AMD_20261123.json").exists(), (
-        "AMD snapshot reappeared; update the audit"
-    )
+    # Check the committed canonical snapshot, not the developer's .cache: an
+    # extra AMD_20261123.json there must not change what this audit asserts.
+    assert not (
+        root / "tests/fixtures/frozen_20261123/yahoo_finance/AMD_20261123.json"
+    ).exists(), "AMD snapshot reappeared; update the audit"
 
 
 def test_ki05_stress_universe_is_scoped_to_the_pinned_snapshot():
@@ -208,7 +209,7 @@ def test_ki05_stress_universe_is_scoped_to_the_pinned_snapshot():
     AMD) cannot leak into a pinned-20261123 run."""
     src = (Path(__file__).resolve().parents[2]
            / "tests/stress/test_t03_data_integrity.py").read_text()
-    assert 'CACHE.glob(f"*_{snapshot}.json")' in src
+    assert '_cache_dir().glob(f"*_{snapshot}.json")' in src
     assert 'CACHE.glob("*_*.json")' not in src
 
 

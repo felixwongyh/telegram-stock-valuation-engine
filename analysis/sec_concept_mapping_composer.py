@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -265,6 +265,14 @@ class ComposedObservation:
     rule_id: str
     rule_rationale: str
     priority: int
+    # Share-observation extensions (additive; default empty for financial metrics).
+    period_start: Optional[date] = None
+    availability: Optional[datetime] = None
+    dimensions: Tuple[Tuple[str, str], ...] = ()
+    caliber: Optional[str] = None
+    scope: Optional[str] = None
+    target_ticker: Optional[str] = None
+    target_share_class: Optional[str] = None
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -273,6 +281,13 @@ class ComposedObservation:
             "namespace": self.namespace,
             "unit": self.unit,
             "period_end": self.period_end.isoformat(),
+            "period_start": self.period_start.isoformat() if self.period_start else None,
+            "availability": self.availability.isoformat() if self.availability else None,
+            "dimensions": [list(pair) for pair in self.dimensions],
+            "caliber": self.caliber,
+            "scope": self.scope,
+            "target_ticker": self.target_ticker,
+            "target_share_class": self.target_share_class,
             "accession_number": self.accession_number,
             "cik": self.cik,
             "form": self.form,

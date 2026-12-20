@@ -31,8 +31,20 @@ from config import GrowthBandVerdict
 CACHE = Path(__file__).resolve().parents[2] / ".cache" / "yahoo_finance"
 GOLDEN = Path(__file__).with_name("t03_status_golden.json")
 
+
+def _cache_dir() -> Path:
+    """Runtime cache dir: an isolated test cache when set, else ``CACHE``.
+
+    The isolation fixture points ``UVE_ISOLATED_CACHE`` at a temp copy of the
+    committed fixtures, so a stale/extra file in the developer's ``.cache``
+    (e.g. a re-fetched ``AMD_20261123.json``) cannot change the pinned universe.
+    """
+    override = os.environ.get("UVE_ISOLATED_CACHE")
+    return Path(override) if override else CACHE
+
+
 pytestmark = pytest.mark.skipif(
-    not CACHE.is_dir(), reason="frozen yahoo_finance cache not present"
+    not _cache_dir().is_dir(), reason="frozen yahoo_finance cache not present"
 )
 
 
@@ -50,7 +62,7 @@ def _tickers() -> list[str]:
 
     snapshot = resolve_snapshot_id()
     out = []
-    for f in sorted(CACHE.glob(f"*_{snapshot}.json")):
+    for f in sorted(_cache_dir().glob(f"*_{snapshot}.json")):
         name = f.name.rsplit("_", 1)[0]
         if not name.startswith("^"):  # ^TNX is the risk-free rate, not a company
             out.append(name)

@@ -184,6 +184,18 @@ def _composition_digest(composition: Any) -> Optional[str]:
                 "decision_fingerprint": (
                     o.decision.fingerprint() if getattr(o, "decision", None) is not None else None
                 ),
+                # Share-observation fields (None for financial metrics). Dimensions
+                # and period_start are already covered via ``provenance.as_dict()``;
+                # these are the observation-level fields not carried by provenance.
+                "availability": (
+                    o.availability.isoformat()
+                    if getattr(o, "availability", None) is not None
+                    else None
+                ),
+                "caliber": getattr(o, "caliber", None),
+                "scope": getattr(o, "scope", None),
+                "target_ticker": getattr(o, "target_ticker", None),
+                "target_share_class": getattr(o, "target_share_class", None),
             }
             for o in composition.accepted
         ],

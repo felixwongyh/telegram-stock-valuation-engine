@@ -1,3 +1,621 @@
+## T115 — Role A: D1 ShareFact→Evidence Provenance Bridge
+
+### Scope
+D1 only. No D2–D6, no production wiring, no Telegram/router/SOLVED/M5. Baseline `fd99f4f`.
+
+### Changed
+- `analysis/share_evidence_bridge.py` (`06bf8b71…`, new): `BridgedShareFactProvenance`
+  (marker `None` default; minted only after Phase C verification), `bridge_share_fact`
+  (verifies `trusted_share_provenance` then mints), `_mint_bridged_provenance`,
+  `_same_instant`. `verify` re-runs the full Phase C chain against the live fact and
+  re-derives the T93 fact digest (binds basis/scope/target/availability/class).
+- `analysis/share_count_evidence.py` (`b69e123e…`): `_trusted_provenance` adds an explicit
+  `BridgedShareFactProvenance` branch (the `ShareFactProvenance` branch is unchanged);
+  `_BASIS_TO_CALIBER` extended with the Phase C caliber strings (`period_end_dei` etc.) —
+  additive, old strings kept, period-end vs weighted-average distinction preserved.
+- `tests/test_t115_share_evidence_bridge.py` (`d06bc51a…`, new, 27).
+
+### Verified
+- Positive: genuine authenticated Phase C fact → bridge → `build_share_count_evidence`
+  accepts (`qualified=True`); identity/payload/availability/dimensions preserved.
+- Negative (20): fabricated fact, direct provenance (both types), transplant, wrong
+  cik/accession/payload/url/form/availability/metric/caliber/dimensions/class/value/unit,
+  legacy untrusted, fake T66, wrong target class; financial branch unchanged.
+- Mutation 12/12 caught; restored (`06bf8b71…` / `b69e123e…` / `cc834614…`).
+- Focused 303; top-level 3518/21; stress 183/1 (165 + 18); audit 1673/3 →
+  **5374 passed / 25 skipped / 0 failed**. Ruff clean.
+- Trust-boundary (producer/composer/extractor/engine/T66/context/telegram) byte-identical;
+  no production caller; HEAD `fd99f4f`.
+- Phase B INDEPENDENTLY ACCEPTED · Phase C INDEPENDENTLY ACCEPTED · D1 IMPLEMENTED, PENDING
+  INDEPENDENT REVIEW · D2–D6 NOT AUTHORIZED · Positive path NOT AVAILABLE · Production
+  wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T112 — Role A: Close T111 Extractor-Injection Trust Bypass
+
+### Scope
+Narrow repair of the T111 P1. No Phase D, no production wiring, no M5. Baseline `fd99f4f`.
+
+### Changed
+- `analysis/share_fact_producer.py` (`cc834614…`): `ingest_share_facts(ticker, *,
+  cutoff, client=None, target_cik=None)` owns the production `FilingShareExtractor`;
+  `extractor=` removed (→ `TypeError`). The only injectable dependency is a raw-byte
+  `client` transport consumed by the real `fetch_filing_instance_authenticated`
+  (SHA256 + verification + host/path + identity validation all execute). P6 (marker
+  default `None`) and complete seven-arg binding unchanged.
+- `data/filing_share_extractor.py` (`eb474a27…`): additive `FilingShareExtractor(client=None)`
+  byte-transport seam; production `client=None` unchanged. Strictly necessary for
+  deterministic transport injection without mocking the authenticated wrapper.
+- `tests/test_t108_share_fact_producer.py` (`e263f0dc…`): transport-only fixture.
+- `tests/test_t112_extractor_injection_boundary.py` (`3246b649…`, new, 12).
+
+### Verified
+- Extractor/fake-extractor/caller-fact/caller-observation/fabricated-digest all fail;
+  real hash + identity + host/path checks execute; changed bytes change the digest;
+  genuine positive via real fetch+parse+mint.
+- Mutation 7/7 caught (M1 extractor, M3 SHA256, M5 identity, M6 host/path, M7 marker,
+  M8 observation digest, M9 partial identity; M2→M1, M4→M3); restored.
+- Focused 304 passed; top-level 3491/21; stress 183/1 (165 + 18); audit 1673/3 →
+  **5347 passed / 25 skipped / 0 failed**. Ruff clean.
+- Trust-boundary (T66/T93/T95/T97/T104/T106/telegram) byte-identical; no production
+  caller; HEAD `fd99f4f`.
+- Phase B INDEPENDENTLY ACCEPTED · Phase C NOT ESTABLISHED · Genuine producer NOT
+  ESTABLISHED · Positive path NOT AVAILABLE · Production wiring NOT AUTHORIZED ·
+  Production readiness BLOCKED · M5 PROHIBITED. Independent Role B acceptance required.
+
+
+## T110 — Role A: Repair of T109 REJECT (P1 + P6 + binding)
+
+### Scope
+Narrow trust-boundary repair only. No Phase D, no production wiring, no M5.
+Baseline `fd99f4f`.
+
+### Changed
+- `analysis/share_fact_producer.py` (`20c59841…`):
+  - **P1** — trusted entry `ingest_share_facts(ticker, *, cutoff, extractor=None,
+    target_cik=None)` fetches via `FilingShareExtractor.extract` (authenticated
+    `fetch_raw` hashes the actual bytes); `produce_share_facts(facts, ...)` constructs
+    only and never mints; the old facts-arg shape raises `TypeError`.
+  - **P6** — `ComposedShareProvenance.marker` defaults to `None`; only
+    `_mint_composed_share_provenance` sets the real marker.
+  - **Binding** — `verify` requires complete source identity (cik/accession/
+    payload_sha256/form/period/instance_url/availability), recomputes
+    `observation_digest` + `fact_digest`, and checks fact↔observation consistency.
+  - Renamed `_mint_share_fact_provenance` → `_mint_composed_share_provenance` (T93 intact).
+- `tests/test_t108_share_fact_producer.py` (`962f5fd0…`, rewritten to the new API).
+- `tests/test_t110_share_fact_provenance_boundary.py` (`3a093098…`, new, 20).
+
+### Verified
+- P1/P6/binding/name-collision regressions; mutation 10/10 caught (M7→M6, M8→M1);
+  restored to `20c59841…`.
+- Focused 292 passed; top-level 3479/21; stress 183/1 (165 + 18); audit 1673/3 →
+  **5335 passed / 25 skipped / 0 failed**. Ruff clean.
+- Trust-boundary + production files byte-identical; no production caller; HEAD `fd99f4f`.
+- Phase B INDEPENDENTLY ACCEPTED · Phase C original REJECTED · T109 amendments
+  IMPLEMENTED, PENDING ROLE B · Genuine producer NOT ESTABLISHED · Positive path NOT
+  AVAILABLE · Production wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T108 — Role A: Phase C — Genuine SEC ShareFact Construction & Provenance Minting
+
+### Scope
+Phase C implementation only. No production caller, no qualification/SOLVED wiring,
+no M5. Baseline `fd99f4f`.
+
+### Changed
+- `analysis/share_observation_composer.py` (`4d6d5919…`): T107 N-1 (cross-accession
+  equal-value preserved as separate identity-bearing observations; dedupe only within
+  an accession; deterministic) + `filing_date` on `ComposedShareObservation`.
+- `analysis/share_fact_producer.py` (`87cbccf8…`, new): `produce_share_fact` +
+  `ComposedShareProvenance` + `_mint_share_fact_provenance` + `trusted_share_provenance`
+  + `ingest_share_facts` (offline compose→construct→mint; `qualified=False`).
+- `tests/test_t108_share_fact_producer.py` (`b8b77bc0…`, new, 23).
+
+### Verified
+- Positive flow + end-to-end via the real authenticated extractor; adversarial
+  negatives; cross-accession preserve/permutation/dedupe.
+- Mutation 8/8 caught (identity ×2, digest, bypass composer, caller obs, caliber,
+  cutoff, dims, cross-accession); restored to `4d6d5919…` / `87cbccf8…`.
+- T107 N-2: T106 report clarifies the stress partition total is **183 / 1** (165 + 18).
+- Focused 274 passed; top-level 3462/21; stress 183/1; audit 1673/3 →
+  **5318 passed / 25 skipped / 0 failed**. Ruff clean.
+- Trust-boundary + production files byte-identical; no production caller; no
+  `ShareFactProvenance` integration (focused capability, Phase D); HEAD `fd99f4f`.
+- Phase B INDEPENDENTLY ACCEPTED · Phase C IMPLEMENTED, PENDING ROLE B · Genuine SEC
+  ShareFact producer PENDING INDEPENDENT VERIFICATION · Positive qualification path
+  NOT AVAILABLE · Production qualification wiring NOT AUTHORIZED · Production readiness
+  BLOCKED · M5 PROHIBITED.
+
+
+## T106 — Role A: Phase B — Genuine SEC Share Observation Composition
+
+### Scope
+Composition only. No provenance mint, no production caller, no qualification wiring.
+Baseline `fd99f4f`.
+
+### Changed
+- `analysis/share_observation_composer.py` (`edc838ae…`, new): `compose_share_observations`
+  turns genuine `FilingShareFact` (via `fact.identity`) into UNQUALIFIED
+  `ComposedShareObservation`. Distinct `ShareMetric` per caliber; identity validation
+  (CIK/accession/form/period/url/digest); T93/T95/T97 dimension trust gate; conservative
+  `availability_for` PIT availability + tz-aware cutoff; conflict refusal; `qualified=False`.
+- `tests/test_t106_share_observation_composer.py` (`3f3a78a5…`, new, 29).
+
+### Verified
+- 7 positive + 21 negative + 1 engine-caliber-regression tests.
+- Mutation 9/9 caught (identity, accession, cutoff, legacy/malformed dims, caliber merge,
+  weighted-avg-as-period-end, companyfacts url, non-class dim, conflict); restored to `edc838ae…`.
+- Focused 252 passed; top-level 3439/21; stress 165/1 + 18; audit 1673/3 →
+  **5295 passed / 25 skipped / 0 failed**. Ruff clean.
+- Trust-boundary + production files byte-identical; `compose_share_observations` has no
+  production caller; no `ShareFactProvenance` minted; HEAD `fd99f4f`.
+- Phase B composition IMPLEMENTED (composition only, unqualified) · Genuine SEC ShareFact
+  producer NOT AVAILABLE · Positive path NOT AVAILABLE · ShareFact provenance NOT MINTED ·
+  Live qualification wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T104 — Role A: PIT Pipeline Production-Path Audit + R-C4
+
+### Scope
+Audit-first. No production change (no PIT bug confirmed), no provenance mint, no
+qualification wiring. Baseline `fd99f4f`.
+
+### Finding
+- Production path `telegram_bot.py:164` → `build_qualification_context(data,
+  ticker, cutoff)` with **no** SEC observations → `UNAVAILABLE_NO_EVIDENCE` (no
+  context, no SOLVED). `ingest_sec_evidence`/`build_share_count_evidence` are
+  test-only (no production caller). The pipeline composes + returns observations
+  when invoked but is **not wired** — intentional, out of scope (Live qualification
+  wiring NOT AUTHORIZED). No bug in builder or pipeline.
+
+### Changed
+- `tests/test_t104_pit_pipeline_production_path.py` (`4f948a0e…`, new, 6): production
+  entrypoint fails closed; empty observations not qualified; naive cutoff rejected;
+  ingestion produces observations; R-C4 re-hash accept/reject. No production source
+  change.
+
+### Verified
+- R-C4: `fetch_filing_instance_authenticated` independently re-hashes and rejects
+  `sha256(body) != reported` (None, no fact, no text fallback); accepts correct
+  digest. M7 (bypass re-hash) → R-C4 test **1 failed** (`assert res is None`);
+  restored (hash `06fe77bf…` verified).
+- R-D2/R-D3 documented and preserved.
+- Focused 321 passed; top-level 3410/21; stress 165/1 + 18; audit 1673/3 →
+  **5266 passed / 25 skipped / 0 failed**. Ruff clean. T66/T93/T95/T97 + production
+  files byte-identical; HEAD `fd99f4f`.
+- Genuine SEC ShareFact producer NOT AVAILABLE · Positive path NOT AVAILABLE ·
+  ShareFact provenance NOT MINTED · Live qualification wiring NOT AUTHORIZED ·
+  Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T102 — Role A: Close T101 R-C1 / R-C2 / R-C3
+
+### Scope
+Bounded Phase A correction of T100. No Phase B, no provenance mint, no
+qualification wiring. Baseline `fd99f4f`.
+
+### Changed
+- `data/filing_share_extractor.py` (`06fe77bf…`): `FilingShareFact.identity`
+  additive field; `extract` binds each fact to its filing's `FilingInstanceIdentity`
+  via `dataclasses.replace`; strict `utf-8` decode (drop on `UnicodeDecodeError`,
+  no replacement/lossy/text fallback); raw bytes + identity kept in `self._raw_bytes`.
+- `tests/test_t102_t101_amendments.py` (`87516461…`, new, 14).
+
+### Verified
+- R-C1: structural, immutable per-fact identity; two filings / duplicate accession /
+  partial failure / no-identity / shared-extractor / repeated extraction all correct.
+- R-C2: malformed UTF-8 rejected; other valid filing still processed.
+- R-C3: missing contact → `_default_sec_client()` None → fetch None; no `_fetch_text`.
+- Mutation M7/M8/M9/M10 each → 1 failed; restored (hash `06fe77bf…` verified).
+- Focused 217 passed; top-level 3404/21; stress 165/1 + 18; audit 1673/3 →
+  **5260 passed / 25 skipped / 0 failed**. Ruff clean.
+- T66/T93/T95/T97 byte-identical; `ShareFact.provenance` remains `None`; `as_dict()`
+  unchanged; no `/val`/router/report/dashboard.
+- Genuine SEC ShareFact producer NOT AVAILABLE · Positive path NOT AVAILABLE ·
+  ShareFact provenance NOT MINTED · Live qualification wiring NOT AUTHORIZED ·
+  Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T100 — Phase A: Authenticated SEC Filing-Instance Fetch + Identity Binding
+
+### Scope
+Phase A only. No provenance mint, no positive ShareFact path, no `/val`, no M5.
+Baseline `fd99f4f`.
+
+### Changed
+- `data/filing_share_extractor.py` (`8307c457…`): raw-byte fetch via
+  `SecEdgarClient.fetch_raw` + `FilingInstanceIdentity` (CIK/accession/form/period/
+  URL/exact-bytes SHA256); `build_filing_identity` / `_url_identifies` /
+  `fetch_filing_instance_authenticated`; `extract()` uses it (decode at boundary,
+  no `r.text` fallback); `_get_latest_filings` carries `cik`.
+- `tests/test_t100_sec_filing_instance_phase_a.py` (`545b6d33…`, new, 26).
+
+### Verified
+- Raw bytes hashed (not decoded/re-serialised); empty/HTTP/host/scheme/traversal
+  rejected; caller cannot supply bytes/hash; identity validated vs submissions
+  record + URL; rebinding rejected; companyfacts vs filing-instance separate.
+- Mutation 8/8 executed and caught; 2 not executed (r.text fallback needs network;
+  conflation has no clean mutation) — stated honestly.
+- Regression: top-level 3390/21; stress 165/1 + 18; audit 1673/3 →
+  **5246 passed / 25 skipped / 0 failed**. Ruff clean.
+- T66 `_EvidenceProvenance` + `_composition_digest` unchanged; T93/T95/T97 files
+  byte-identical; `ShareFact.provenance` remains `None`; no qualification wiring.
+- Genuine SEC ShareFact producer NOT AVAILABLE · Positive path NOT AVAILABLE ·
+  ShareFact provenance NOT MINTED · Live qualification wiring NOT AUTHORIZED ·
+  Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T97 — R-B1 Dimensions Trust Gate Tightening
+
+### Scope
+Bounded fix. No SEC ingestion wiring, no `/val`, no SOLVED change, no M5. Baseline
+`fd99f4f`.
+
+### Changed
+- `analysis/share_count_evidence.py` (`994cd1e6…`): `_dimensions_trust_ok` →
+  `parse_dimensions(...).is_trusted` — accepts only STRUCTURED / EMPTY_STRUCTURED;
+  MISSING / LEGACY_OPAQUE / INVALID fail closed (single authoritative rule).
+- `tests/test_t97_dimensions_trust_gate.py` (`095c2fe7…`, new, 17).
+- `tests/test_t95_dimensions_trust.py` (`41830700…`, MISSING assertion → rejected).
+
+### Verified
+- Mutation 5/5 executed and caught (accept MISSING / accept non-legacy / accept
+  INVALID / reject EMPTY_STRUCTURED / bypass is_trusted), restored + hash-verified.
+- Focused T95/T93/T88–T90: 177 passed. Top-level 3364/21; stress 165/1 + 18; audit
+  1673/3 → **5220 passed / 25 skipped / 0 failed**. Ruff clean.
+- T66 `_EvidenceProvenance` / `_composition_digest` / `_fact_binding_payload`
+  unchanged. Genuine SEC ShareFact producer NOT AVAILABLE · Positive path NOT
+  AVAILABLE · Production SEC integration NOT AUTHORIZED · Live qualification wiring
+  NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T95 — R-A1 Legacy Dimensions Ambiguity Fix
+
+### Scope
+Narrow fix of T94 R-A1. No SEC ingestion wiring, no `/val`, no SOLVED change, no
+M5. Baseline `fd99f4f`.
+
+### Changed
+- `data/share_count_engine.py` (`ed19a68a…`): tagged `canonical_dimensions`
+  (`xbrl-dims/v1:` structured / `xbrl-dims/legacy:` legacy / `None` missing);
+  `DimensionKind` + `DimensionInfo` + `parse_dimensions`; extraction always tags
+  (issuer-wide → `v1:[]`).
+- `analysis/share_count_evidence.py` (`51babc4f…`): `_dimensions_trust_ok` fail-closed
+  gate in `_trusted_provenance` / `_mint` / `verify`; kind-aware `is_dimensioned`.
+- `tests/test_t95_dimensions_trust.py` (`f8879232…`, new, 25).
+- `tests/test_t93_sharefact_provenance_bridge.py` (`07bc2b99…`, 4 assertions updated).
+
+### Verified
+- Structured vs legacy never collide; prefix stripping → untagged → LEGACY_OPAQUE
+  (fail closed); no silent legacy upgrade; caller facts remain `UNTRUSTED_PROVENANCE`.
+- Fact digest binds tagged dimensions (representation/trust change → new digest).
+- Mutation 9/9 caught, restored + hash-verified.
+- Top-level 3347/21; stress 165/1 + 18; audit 1673/3 → **5203 passed / 25 skipped /
+  0 failed**. Ruff clean. T66 `_EvidenceProvenance` unchanged.
+- T88–T90 CLOSED · T91 ACCEPTED · T93 components not fully wired · T94 R-A1 fixed
+  by T95 (pending Role B) · Genuine SEC ShareFact producer NOT AVAILABLE · Positive
+  path NOT AVAILABLE · Production SEC integration NOT AUTHORIZED · Live qualification
+  wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T93 — Genuine SEC ShareFact Provenance Bridge (components)
+
+### Scope
+Additive bridge components; end-to-end positive path NOT AVAILABLE (needs real SEC
+ingestion to verify). No `/val`, router, report, dashboard, or M5 wiring. Baseline
+`fd99f4f`; `analysis/share_count_evidence.py` unchanged (`62ed5ac6…`).
+
+### Implemented
+- `data/share_count_engine.py`: `canonical_dimensions` (deterministic sorted JSON of
+  [axis,member] pairs; missing=None, empty="[]", legacy string passthrough; no
+  strip/lower; malformed → sentinel) + used in `_enrich_from_filing_xbrl` (replaces
+  lossy `str(dict)`).
+- `data/filing_facts.py`: `SecProvenance.dimensions` + `as_dict()`.
+- `analysis/sec_concept_mapping_composer.py`: `ComposedObservation` share fields
+  (period_start/availability/dimensions/caliber/scope/target_*) + `as_dict()`.
+- `analysis/sec_evidence_ingestion.py`: `_composition_digest` covers the share fields
+  (additive; no `_EvidenceProvenance` change).
+- `data/sec_edgar_client.py`: `fetch_raw` — verbatim XBRL payload + `sha256`, no JSON.
+
+### Tests
+- `tests/test_t93_sharefact_provenance_bridge.py` (23). Mutation 10/10 caught (incl.
+  canonical-dims lower/no-sort, digest caliber, fetch_raw JSON, plus T88/T90
+  invariants), restored + hash-verified.
+
+### Verified
+- Top-level 3322/21; stress 165/1 + 18; audit 1673/3 → **5178 passed / 25 skipped / 0 failed**.
+- Ruff clean. Qualification behavior unchanged (additive digest; no wiring).
+- T88–T90 CLOSED · T91 ACCEPTED · T66 INTACT · Genuine SEC ShareFact producer NOT
+  AVAILABLE · Positive path NOT AVAILABLE · Production SEC integration NOT AUTHORIZED ·
+  Live qualification wiring NOT AUTHORIZED · Production readiness BLOCKED · M5
+  PROHIBITED.
+
+
+## T90 — Role A: Close T89 G1 / G2 Test Coverage Gaps (test-only)
+
+### Scope
+Test-only. No production source changed. Baseline `fd99f4f`; only
+`tests/test_t88_sharefact_binding_r1r2.py` amended.
+
+### G1 — dimensions exactness
+- `TestR1DimensionsExactness` (5): `"ClassA"` vs `"classa"` / `" ClassA"` /
+  `"ClassA "` / `"  ClassA "` all differ; no case-fold, no strip. Catches
+  `.strip()`/`.lower()`/`.casefold()` in `_canonical_dimensions`.
+
+### G2 — decision fingerprint value
+- `TestG2DecisionFingerprintBinding` (3): a differing `decision.fingerprint()`
+  changes `_composition_digest`; deterministic; replacing the fingerprint
+  invalidates the expected composition identity. This proves **composition-digest
+  sensitivity**, not a genuine T66 provenance path (no genuine upstream producer;
+  end-to-end positive verification remains unavailable and is not asserted).
+
+### Mutation (5/5 caught, restored + hash-verified)
+drop `dimensions`; add `.strip().lower()`; drop unit compare; `count==1`→`count>=1`;
+drop `decision_fingerprint` from `_composition_digest`.
+
+### Verified
+- T88 43 (was 35); T86+T88 77; top-level 3299/21; stress 165/1 + 18; audit 1673/3 →
+  **5155 passed / 25 skipped / 0 failed**. Ruff clean. Production
+  `analysis/share_count_evidence.py` = `62ed5ac6…` unchanged.
+- T66 boundary intact · fail-closed enforced · Genuine SEC ShareFact producer NOT
+  AVAILABLE · Positive path NOT AVAILABLE · Production SEC integration NOT AUTHORIZED
+  · Live qualification wiring NOT AUTHORIZED · Production readiness BLOCKED · M5
+  PROHIBITED.
+
+
+## T88 — Role A: Close T87 R-1 / R-2 ShareFact Binding Gaps
+
+### Scope
+Two bounded fixes to the T86 fact-level binding. No production route wired; no signer;
+no M5. Baseline `fd99f4f`; only `analysis/share_count_evidence.py` amended.
+
+### R-1 — dimensions binding (PASS)
+- `_fact_binding_payload` now binds `dimensions` via `_canonical_dimensions`:
+  missing `None` ≠ empty `""` ≠ `"ClassA"`; exact string, no normalisation; non-string
+  → fail closed (`None` payload).
+
+### R-2 — full-dimension observation matching (PASS, fail closed)
+- `_observation_matches_share_fact` compares concept/value/unit/period_start/period_end/
+  accession/cik/dimensions/caliber/scope/availability/target_ticker/target_share_class
+  + accepted mapping decision, reading each value from the **observation**;
+  `_composition_has_matching_share_obs` requires exactly one match (duplicates → none).
+- The real `ComposedObservation` lacks dimensions/caliber/scope/period_start/
+  availability/target → **no match**; a non-share observation never matches.
+  `ShareFactProvenance.verify` passes the full context.
+
+### Tests
+- `tests/test_t88_sharefact_binding_r1r2.py` (35): R-1 dimensions (7); R-2 pure
+  matching incl. every field mismatch / missing field / non-share / duplicate (26);
+  fail-closed preserved (2). Mutation **4/4 caught**.
+
+### Verified
+- Top-level 3291/21; stress 165/1 + 18; audit 1673/3 → **5147 passed / 25 skipped / 0 failed**.
+- T76/T78/T80 hashes unchanged; HEAD `fd99f4f`; Ruff clean; no production wiring.
+- R-1 PASS · R-2 PASS (positive path unavailable) · T66 integrity PASS · Fact-level
+  binding PASS · Genuine SEC ShareFact path NOT AVAILABLE · Caller/fixture/mock
+  fail-closed PASS · Production SEC integration NOT AUTHORIZED · Live qualification
+  wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T86 — Role A: Exact ShareFact Provenance Binding
+
+### Scope
+Closes T85's single amendment: bind trusted SEC provenance to the exact `ShareFact`
+content, verified **together with** T66. No production route wired; no signer; no M5.
+Baseline `fd99f4f`; only `analysis/share_count_evidence.py` amended.
+
+### Fact-level binding
+- `analysis/share_count_evidence.py`: canonical payload (`_fact_binding_payload`) over
+  value/unit/basis/scope/concept/cik/accession/period_end/period_start/availability/
+  target_ticker/target_share_class/composition_digest; deterministic `_fact_digest`
+  (sha256 of sorted JSON; non-finite → `None`).
+- `ShareFactProvenance` (frozen, opaque, non-serialisable): `verify` checks private
+  marker → T66 upstream (`verify_production_provenance`) → composition digest →
+  matching accepted observation → recomputed fact digest.
+- Private `_mint_share_fact_provenance` refuses without a genuine upstream; builder
+  gains optional `target_ticker`/`target_share_class`; still refuses every
+  caller-supplied fact with `UNTRUSTED_PROVENANCE`.
+
+### Why callers cannot mint/transplant
+A plain `source`/enum/bool is not a `ShareFactProvenance`; a fabricated one has no
+genuine upstream; even a genuine upstream cannot validate a `ShareFact` (the M3
+composition has no share-count observation); any content change alters the digest;
+provenance is non-picklable and `as_dict` drops it.
+
+### Tests
+- `tests/test_t86_sharefact_binding.py` (34): caller/fixture/mock rejection;
+  exact-content digest determinism + field sensitivity; creation/replacement/
+  serialization; semantics separate from provenance.
+- Mutation **4/4 caught** (drop value / ticker / composition_digest; always-trust gate).
+
+### Verified
+- Top-level 3256/21; stress 165/1 + 18; audit 1673/3 → **5112 passed / 25 skipped / 0 failed**.
+- T76/T78/T80 hashes unchanged; HEAD `fd99f4f`; Ruff clean; no production wiring.
+- Exact binding PASS · T66 preserved PASS · Transplantation resistance NOT TESTABLE
+  (no genuine path) · Caller/fixture/mock fail-closed PASS · Genuine SEC ShareFact
+  creation NOT AVAILABLE · Production SEC integration NOT AUTHORIZED · Live
+  qualification wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T84 — Role A: Minimal T82 Amendments (R1–R3)
+
+### Scope
+Narrow hardening. **No production route wired.** Baseline `fd99f4f`; T76/T78/T80/T82 preserved.
+
+### R1 — `verified_identifier` hardening (PASS)
+- `analysis/security_identity.py`: `verified_identifier` independently re-validates
+  status + normalized/consistent ticker + present-and-valid CIK + present share class
+  (not trusting `validation_status` alone). Direct `SecurityIdentity(VERIFIED, …)`
+  with missing/invalid CIK/class → `None`.
+
+### R2 — MarketData identity mutability (PASS)
+- Read-only-property route **rejected** (broke 314 tests via the T72 contract that
+  assigns `market.security_identifier`). Retained the mutable attribute and **proved**
+  the boundary: assignment never creates a VERIFIED identity; a mismatched identifier
+  is rejected by `_security_identity_issue`; a non-ticker identifier is unverifiable;
+  the identity fields stay out of the valuation-input fingerprint. Comment-only edit
+  to `data/models.py` / `data/providers.py` (behaviour unchanged from T82).
+
+### R3 — SEC provenance binding (PASS, fail closed)
+- `data/share_count_engine.py`: `ShareFact.provenance` (opaque, `compare=False`,
+  excluded from `as_dict`).
+- `analysis/share_count_evidence.py`: `_trusted_provenance` reuses the T66
+  `_EvidenceProvenance`/`verify_production_provenance` boundary; the builder runs all
+  semantic checks then refuses `UNTRUSTED_PROVENANCE` for every caller-supplied fact
+  (a `source="SEC"` string is not provenance). Fail closed until the ingestion path
+  mints a genuine capability.
+
+### Tests
+- T82 (25) + T84 (22) = **47 passed**; mutation **4/4 caught** (CIK, class,
+  provenance gate, VERIFIED status gate).
+
+### Verified
+- Top-level 3222/21; stress 165/1 + 18; audit 1673/3 → **5078 passed / 25 skipped / 0 failed**.
+- T76/T78/T80 hashes unchanged; HEAD `fd99f4f`; Ruff clean; no production wiring.
+- R1 PASS · R2 PASS · R3 PASS · Production SEC integration NOT AUTHORIZED · Live
+  qualification wiring NOT AUTHORIZED · Production readiness BLOCKED · M5 PROHIBITED.
+
+
+## T82 — Role A: MarketData Security Identity + SEC Share-Count Evidence
+
+### Scope
+Foundation only. **No production route wired.** Baseline `fd99f4f`; T76/T78/T80 preserved.
+
+### Added
+- `analysis/security_identity.py` (new): `SecurityIdentity` + `SecurityIdentityStatus`
+  {VERIFIED, ISSUER_ONLY, TICKER_ONLY, AMBIGUOUS, ABSENT}; `build_security_identity()`
+  (VERIFIED = ticker + issuer CIK + share class; CIK-only = ISSUER_ONLY; ticker-only
+  = TICKER_ONLY; conflict = AMBIGUOUS); `verified_identifier()` (None unless VERIFIED);
+  `normalize_ticker()` (suffix + leading-zero safe, no int coercion).
+- `analysis/share_count_evidence.py` (new): `ShareBasis`/`ShareScope` +
+  `build_share_count_evidence()` validating basis↔caliber (weighted-avg ≠
+  point-in-time), class vs issuer-wide scope, CIK, accession, cutoff/availability,
+  unit, value — refuses with named reasons.
+
+### Changed
+- `data/models.py`: `MarketData.security_identifier` (str) + `security_identity`
+  (record) as **non-field** attributes via `__post_init__` → excluded from the
+  valuation-input fingerprint (zero drift).
+- `data/providers.py`: Yahoo `MarketData(...)` records `security_identity` from
+  ticker/currency/instrument_type/exchange → **TICKER_ONLY**; `security_identifier`
+  stays `None` (fail closed). Synthetic data carries no identity.
+
+### Tests
+- `tests/test_t82_security_identity.py` (13) + `tests/test_t82_share_count_evidence.py`
+  (12) → **25 passed**; mutation 4/4 caught.
+
+### Verified
+- Top-level 3200/21; stress 165/1 + 18; audit 1673/3 → **5056 passed / 25 skipped / 0 failed**.
+- T76/T78/T80 hashes unchanged; HEAD `fd99f4f`; Ruff clean; no route wired.
+- Security identity contract ACCEPTED; Yahoo identity PARTIAL; SEC share-count
+  evidence ACCEPTED; Production integration NOT AUTHORIZED; Production readiness
+  BLOCKED; Live wiring NOT AUTHORIZED; M5 PROHIBITED.
+
+
+## T80 — Role A: Isolate Audit Test Cache (deterministic regression)
+
+### Scope
+Test infrastructure only. No production valuation change. Baseline `fd99f4f`; T76/T78 preserved.
+
+### Root cause
+Extra `AMD_*.json` in the developer's `.cache/yahoo_finance/` (not in the committed
+fixture manifest) changed the pinned universe and the "AMD missing" expectations;
+`test_ki03` also depended on the wall-clock date. The seed's `main()` swallows the
+divergence error, so drift silently influenced the tests.
+
+### Changed (tests only)
+- `tests/_isolated_cache.py` (new): `isolated_frozen_cache()` seeds a temp cache
+  from `tests/fixtures/frozen_20261123` (no AMD) and redirects the provider +
+  `UVE_ISOLATED_CACHE`; restores on exit.
+- `tests/audit/conftest.py`, `tests/stress/conftest.py` (new): autouse isolation
+  (mutation audit excluded — it seeds its own copied repo).
+- `tests/stress/test_t03_data_integrity.py`: runtime `_cache_dir()`.
+- `tests/audit/test_t17_universe_vintage.py`: `t03._cache_dir()`.
+- `tests/test_provenance_four_tickers.py`, `tests/test_status_matrix.py`: isolated.
+- `tests/audit/test_t16_ki_audit.py`: `test_ki05` checks the canonical fixtures.
+- `tests/audit/test_t16_mutation_audit.py`: exclude `.cache` from the copy; subprocess seeds.
+- `tests/test_t80_cache_isolation.py` (new, 8 tests).
+
+### Verified
+- Top-level 3175/21; stress 165/1 + 18; audit 1673/3 + 0 failed; mutation audit 10/3.
+- Order/repeat 68 passed ×3. AMD cache unchanged. T76/T78 hashes OK. Ruff clean.
+- Cache isolation CLOSED; audit reproducibility PASS; production source changes NONE;
+  Production Readiness BLOCKED; Live Wiring NOT AUTHORIZED; M5 PROHIBITED.
+
+
+## T78 — Role A: Close T77 R1 + R2 (Snapshot Identity Amendment)
+
+### Scope
+T77 R1 (direct-caller identity gap in `evidence_qualification_from_snapshot`) + R2 (coverage).
+No live wiring; no signer; no M5. Production Readiness BLOCKED.
+
+### Changed
+- `analysis/final_qualification.py`: `evidence_qualification_from_snapshot(snapshot, *, ticker, ...)`
+  now requires the independent current target ticker, fails closed when missing/empty (explicit guard,
+  since `require_qualified(ticker=None)` intentionally skips), and forwards `ticker=` to
+  `require_qualified`. Caller `_attach_result_final_qualification` passes `data.ticker` (never the
+  snapshot's own payload ticker).
+- `tests/test_t78_final_qualification_snapshot.py` (new, 8 tests): direct GOOG/GOOGL + inverse →
+  REJECTED; same-security → MISSING_EVIDENCE (no gate bypass); missing/whitespace/CIK-only → REJECTED;
+  M1 `_compute_mac` binds ticker; M5 reverse-DCF passes target_ticker.
+
+### Verified
+- Focused 343 passed; top-level 3166/22; stress 165/1 + 18; audit 1672/3 + 1 **pre-existing**
+  cache/clock failure (`test_ki03`, fails on HEAD code, passes under `UVE_SNAPSHOT_ID=20261212`).
+- Mutations M-A/M-B/M-C1/M-C2 all caught; restored; sha verified.
+- Ruff: `final_qualification.py` 2 pre-existing (F402/F841, identical on HEAD); 0 new.
+
+
+## T76 — Role A: QualifiedSnapshot Security Identity Binding (+ 7203.T)
+
+### Scope
+T75 R2 (snapshot binds the security, not only the issuer CIK) and R1 (`7203.T`). No live wiring;
+no signer; no M5. Production Readiness remains BLOCKED.
+
+### Changed
+- `analysis/historical_evidence_snapshot.py`: `HistoricalEvidenceSnapshot` gains a `ticker` field
+  bound into `_payload()`/`fingerprint()`/`_compute_mac()`; `compose_snapshot(ticker=...)` captures
+  the normalized ticker (threaded through `_result`/`_build`); `require_qualified(..., ticker=...)`
+  rejects CIK-only/mismatched snapshots. Opaque/immutable/non-serializable authority preserved.
+- `analysis/evidence_context_builder.py`: `validate_snapshot_values(..., target_ticker=...)` compares
+  the snapshot ticker to the independent current target (`SNAPSHOT_TICKER_MISSING` /
+  `SNAPSHOT_SECURITY_MISSING` / `SNAPSHOT_SECURITY_MISMATCH`); builder passes `target_ticker`.
+- `models/reverse_dcf.py`: snapshot path passes `target_ticker=data.ticker`.
+- `tests/test_t76_snapshot_security_identity.py` (new, 10 tests): GOOG/GOOGL cross-security refusal,
+  same-security pass (no gate bypass), missing/whitespace identity fail-closed, changed-identity MAC.
+- `tests/test_t72_security_identity.py`: added `7203.T` to the international-ticker matrix + suffix
+  intact / distinct / no-int-coercion assertions.
+
+### Verified
+- Full: **5014 passed / 0 failed / 26 skipped** (T74 5002 + 12).
+- Mutations M1–M4 (ignore ticker / disable compare / disable missing-id refusal / allow cross-security)
+  all detected; restored; sha verified.
+- Bridge/ingestion untouched; builder keeps six pre-existing Ruff findings; touched files Ruff clean.
+
+
+## T74 — Role A: Identity Review Amendments (R1, R2, R3)
+
+### Scope
+T73 R1/R2/R3 only. No live wiring; no signer; no M5. Production Readiness remains BLOCKED.
+
+### Changed
+- `analysis/evidence_context_builder.py`: widened `_looks_like_ticker` to accept exchange-suffixed
+  numeric-leading tickers (`9988.HK`, `0700.HK`, `600519.SS`, `7203.T`) while rejecting
+  colon-qualified/FIGI-like values; compares as strings (no zero-stripping / int conversion).
+  No equivalence mappings; mismatches remain `SECURITY_IDENTIFIER_MISMATCH`.
+- `tests/test_t72_security_identity.py`: added `TestInternationalTickers` (R1) and
+  `TestDataSideIdentityMismatch` (R3, via the `qualification_context` branch); ADR-vs-ordinary
+  case now asserts `SECURITY_IDENTIFIER_MISMATCH`.
+- `docs/audit/T74_ROLE_A_IDENTITY_BRANCH_BOUNDARIES.md` (R2): documents the three branch identity
+  authorities; flags the pre-existing, signer-gated `qualified_snapshot` entity-vs-share-class
+  limitation for T75 (not redesigned).
+
+### Verified
+- Qual/SEC/audit batch 809 passed. Full: **5002 passed / 0 failed / 26 skipped** (T72 4991 + 11).
+- Mutations (mismatch-off, missing-id-off, data-side-off, payload-identity-off) all detected; restored.
+- Bridge/ingestion unchanged; builder keeps its six pre-existing Ruff findings; T72 test Ruff clean.
+
+
 ## T72 — Role A: Security Identity Cross-Validation (R1) + Ruff Audit Accuracy (L2)
 
 ### Scope

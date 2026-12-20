@@ -115,18 +115,26 @@ def _normalise_currency(value: Any) -> Optional[str]:
 
 
 def _looks_like_ticker(raw: str) -> bool:
-    """Whether ``raw`` is plausibly a ticker token (not a FIGI/exchange QName).
+    """Whether ``raw`` is a plausible provider (Yahoo) ticker token.
 
-    This only classifies the *refusal code*; it is not an equivalence rule. A
-    value that is not ticker-shaped (e.g. ``BBG000B9XRY4``, ``AAPL:NASDAQ``,
-    ``9988.HK``) has no trusted mapping to a ticker here and is unverifiable.
+    This classifies the *refusal code* only; it is not an equivalence rule. The
+    market-data provider accepts US-style symbols (``AAPL``, ``BRK.B``, ``BRK-B``)
+    and exchange-suffixed international symbols (``9988.HK``, ``0700.HK``,
+    ``600519.SS``). A value that is neither (e.g. ``BBG000B9XRY4``,
+    ``AAPL:NASDAQ``) has no trusted mapping to a ticker here and is unverifiable.
     """
     text = str(raw or "").strip().upper()
     if not (1 <= len(text) <= 10):
         return False
-    if not text[0].isalpha():
+    if not all(ch.isalnum() or ch in ".-" for ch in text):
         return False
-    return all(ch.isalnum() or ch in ".-" for ch in text)
+    if text[0].isalpha():
+        return True
+    # Numeric-leading international tickers require an exchange suffix
+    # (e.g. 9988.HK, 0700.HK, 600519.SS). Compare as strings so leading zeroes
+    # and exchange suffixes are preserved (never int-converted or stripped).
+    root, dot, suffix = text.rpartition(".")
+    return bool(dot) and root.isdigit() and suffix.isalpha() and 1 <= len(suffix) <= 3
 
 
 def _security_identity_issue(declared: Any, ticker: Any) -> Optional[str]:
@@ -1550,6 +1558,7 @@ def validate_snapshot_values(
     *,
     target_cik: Optional[str] = None,
     cutoff: Any = None,
+    target_ticker: Optional[str] = None,
 ) -> Tuple[str, ...]:
     """Compare a qualified M5 snapshot against the caller's target identity."""
     try:
@@ -1567,8 +1576,21 @@ def validate_snapshot_values(
             return ("SNAPSHOT_ENTITY_MISMATCH",)
         if _utc(getattr(payload, "cutoff", None)) != _utc(cutoff):
             return ("SNAPSHOT_CUTOFF_MISMATCH",)
+        # T76: bind the actual security, not merely the issuer CIK. The current
+        # target ticker is independent of the snapshot; a CIK-only snapshot or a
+        # different ticker (e.g. GOOG vs GOOGL) must fail closed.
+        _current_ticker = str(
+            target_ticker if target_ticker is not None else getattr(data, "ticker", None)
+        ).strip().upper()
+        _snapshot_ticker = str(getattr(payload, "ticker", "") or "").strip().upper()
+        if not _current_ticker:
+            return ("SNAPSHOT_TICKER_MISSING",)
+        if not _snapshot_ticker:
+            return ("SNAPSHOT_SECURITY_MISSING",)
+        if _snapshot_ticker != _current_ticker:
+            return ("SNAPSHOT_SECURITY_MISMATCH",)
         facts = require_qualified(
-            snapshot, cutoff=cutoff, entity_cik=target_cik
+            snapshot, cutoff=cutoff, entity_cik=target_cik, ticker=_current_ticker
         )
         by_name = {fact.name: fact for fact in facts}
         target_periods = _statement_periods(data)
@@ -1686,6 +1708,7 @@ def build_qualification_context(
             data,
             target_cik=target_cik,
             cutoff=cutoff,
+            target_ticker=target_ticker,
         )
         if mismatches:
             return EvidenceBuildResult(status="REJECTED", reasons=mismatches)
