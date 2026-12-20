@@ -17,9 +17,10 @@ generated or provisioned here.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Iterator, Optional, Tuple
 
 PILOT_ENV = "UVE_SEC_EVIDENCE_PILOT"
 PILOT_TICKER_ENV = "UVE_SEC_EVIDENCE_PILOT_TICKER"
@@ -84,14 +85,33 @@ def _default_cik_resolver(ticker: str) -> Optional[str]:
         return None
 
 
-def _bind_security_identifier(data: Any, ticker: str) -> None:
-    """Declare the security identity as the ticker (a factual binding, not data)."""
+@contextlib.contextmanager
+def _transient_security_identifier(data: Any, ticker: str) -> Iterator[None]:
+    """Temporarily declare the security identity as the ticker for the build.
+
+    The qualification builder reads ``data.market.security_identifier`` directly
+    and exposes no non-mutating identity argument; a broad builder refactor is out
+    of scope. To avoid a persistent side effect on the shared valuation data, the
+    identifier is set only when empty, and the original value is restored on exit
+    (so the caller's data object is unchanged after the pilot returns). A
+    pre-existing identifier is never overwritten.
+    """
     market = getattr(data, "market", None)
-    if market is not None and not getattr(market, "security_identifier", None):
+    previous = getattr(market, "security_identifier", None) if market is not None else None
+    set_it = market is not None and not previous
+    if set_it:
         try:
             market.security_identifier = ticker
         except Exception:  # noqa: BLE001 - immutable data simply skips the binding
-            pass
+            set_it = False
+    try:
+        yield
+    finally:
+        if set_it:
+            try:
+                market.security_identifier = previous
+            except Exception:  # noqa: BLE001 - best-effort restore
+                pass
 
 
 def run_sec_evidence_pilot(
@@ -104,13 +124,34 @@ def run_sec_evidence_pilot(
     build_fn: Optional[Callable[..., Any]] = None,
     cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
     pilot: Optional[bool] = None,
+    _test_seam: bool = False,
 ) -> SecPilotOutcome:
     """Run the annual SEC pilot for the configured ticker, else behave as today.
 
     For a non-pilot ticker (or when the pilot is disabled) this reproduces the
     existing behaviour exactly: ``build_qualification_context`` with no evidence,
     which returns ``UNAVAILABLE_NO_EVIDENCE``.
+
+    Dependency-injection note: ``ingest_fn``/``bridge_fn``/``build_fn``/
+    ``cik_resolver``/``pilot`` are **test-only seams**. Supplying any of them
+    requires ``_test_seam=True`` and otherwise raises, so an accidental production
+    caller cannot silently substitute fake ingestion/bridge/build/CIK behaviour.
+    This is a clarity/defence-in-depth guard, **not** a security boundary: the sole
+    production caller (``telegram_bot``) passes none of them and therefore always
+    uses the real defaults (``ingest_sec_evidence`` / ``bridge_sec_evidence`` /
+    ``build_qualification_context`` / ``_default_cik_resolver``). No environment
+    variable or request parameter selects these functions.
     """
+    _injected = any(
+        x is not None for x in (ingest_fn, bridge_fn, build_fn, cik_resolver, pilot)
+    )
+    if _injected and not _test_seam:
+        raise ValueError(
+            "run_sec_evidence_pilot: dependency injection is test-only; "
+            "production callers must use the real defaults "
+            "(pass _test_seam=True in tests)"
+        )
+
     from analysis.evidence_context_builder import build_qualification_context
 
     if build_fn is None:
@@ -197,17 +238,19 @@ def run_sec_evidence_pilot(
 
     # Phase 2 — feed the bridged observations to the qualification builder. The
     # builder still requires a valid production attestation, which does not exist,
-    # so the result remains UNQUALIFIED (fail closed).
-    _bind_security_identifier(data, resolved_ticker)
-    ev = build_fn(
-        data,
-        ticker=ticker,
-        cutoff=cutoff,
-        observations=dict(getattr(bridge, "observations", {}) or {}),
-        mappings=dict(getattr(bridge, "mappings", {}) or {}),
-        target_cik=getattr(bridge, "cik", None),
-        target_ticker=resolved_ticker,
-    )
+    # so the result remains UNQUALIFIED (fail closed). The security identity is
+    # declared only for the duration of the build and then restored, so the shared
+    # valuation data is not mutated as a side effect.
+    with _transient_security_identifier(data, resolved_ticker):
+        ev = build_fn(
+            data,
+            ticker=ticker,
+            cutoff=cutoff,
+            observations=dict(getattr(bridge, "observations", {}) or {}),
+            mappings=dict(getattr(bridge, "mappings", {}) or {}),
+            target_cik=getattr(bridge, "cik", None),
+            target_ticker=resolved_ticker,
+        )
     return SecPilotOutcome(
         pilot=True,
         ticker=resolved_ticker,
@@ -243,11 +286,24 @@ def status_line(outcome: Optional[SecPilotOutcome]) -> Optional[str]:
     )
 
 
+def error_status_line(exc_name: Optional[str]) -> Optional[str]:
+    """A non-sensitive status line for a pilot exception (never claims success).
+
+    Only the exception *class name* is surfaced — no message, response body or
+    transport detail — and the line explicitly states the result stays UNQUALIFIED
+    so a failed pilot can never read as a successful bridge.
+    """
+    if not exc_name:
+        return None
+    return f"🔒 SEC 年度证据：采集异常（{exc_name}，保持 UNQUALIFIED）"
+
+
 __all__ = [
     "DEFAULT_PILOT_TICKER",
     "PILOT_ENV",
     "PILOT_TICKER_ENV",
     "SecPilotOutcome",
+    "error_status_line",
     "pilot_enabled",
     "pilot_ticker",
     "run_sec_evidence_pilot",

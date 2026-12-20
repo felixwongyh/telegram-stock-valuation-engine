@@ -164,8 +164,14 @@ class ValuationPipeline:
         # result is still UNQUALIFIED (no production signer). For every other
         # ticker the builder returns an explicit unqualified result rather than
         # inventing context.
-        from analysis.sec_evidence_pilot import run_sec_evidence_pilot, status_line
+        from analysis.sec_evidence_pilot import (
+            error_status_line,
+            run_sec_evidence_pilot,
+            status_line,
+        )
 
+        _sec_pilot = None
+        _sec_pilot_error = None
         try:
             _sec_pilot = run_sec_evidence_pilot(
                 data, ticker=ticker, cutoff=valuation_cutoff
@@ -175,7 +181,9 @@ class ValuationPipeline:
             log.warning("SEC evidence pilot failed (fail-closed): %s", e)
             from analysis.evidence_context_builder import build_qualification_context
 
-            _sec_pilot = None
+            # Non-sensitive diagnostic (class name only) so a failed pilot stays
+            # observable without exposing message/transport detail.
+            _sec_pilot_error = type(e).__name__
             _evidence = build_qualification_context(
                 data, ticker=ticker, cutoff=valuation_cutoff
             )
@@ -293,7 +301,7 @@ class ValuationPipeline:
             header += (
                 "🚨 **警告：当前为 SYNTHETIC 演示数据，非 live 市场数据。**\n"
             )
-        _sec_status = status_line(_sec_pilot)
+        _sec_status = status_line(_sec_pilot) or error_status_line(_sec_pilot_error)
         if _sec_status:
             header += _sec_status + "\n"
         header += "\n"

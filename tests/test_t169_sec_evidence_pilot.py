@@ -68,6 +68,7 @@ def _run(monkeypatch, *, data=None, cutoff=_CUTOFF, body=None, pilot=True,
         cutoff=cutoff,
         pilot=pilot,
         cik_resolver=cik_resolver if cik_resolver is not None else (lambda _t: CIK),
+        _test_seam=True,
     )
 
 
@@ -122,7 +123,7 @@ def test_non_pilot_ticker_is_unavailable(monkeypatch):
     data.market.ticker = "MSFT"
     out = run_sec_evidence_pilot(
         data, ticker="MSFT", cutoff=_CUTOFF, pilot=True,
-        cik_resolver=lambda _t: CIK,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
     )
     assert out.is_pilot_ticker is False
     assert out.ingestion_status is None
@@ -132,7 +133,7 @@ def test_non_pilot_ticker_is_unavailable(monkeypatch):
 def test_pilot_disabled_is_unavailable(monkeypatch):
     out = run_sec_evidence_pilot(
         _pilot_data(), ticker=TICKER, cutoff=_CUTOFF, pilot=False,
-        cik_resolver=lambda _t: CIK,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
     )
     assert out.build_status == "UNAVAILABLE_NO_EVIDENCE"
     assert "PILOT_DISABLED" in out.reasons
@@ -168,7 +169,7 @@ def test_sec_fetch_failure_refused(monkeypatch):
     )
     out = run_sec_evidence_pilot(
         _pilot_data(), ticker=TICKER, cutoff=_CUTOFF, pilot=True,
-        cik_resolver=lambda _t: CIK,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
     )
     assert out.ingestion_status == SecIngestionStatus.SEC_FETCH_FAILED.value
     assert out.build_status != "QUALIFIED"
