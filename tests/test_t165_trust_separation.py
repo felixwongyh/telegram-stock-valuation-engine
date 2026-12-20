@@ -112,8 +112,9 @@ def test_injected_key_verifies_test_attestation():
     assert att.verify(ctx) is True
 
 
-def test_fixture_teardown_restores_verifier_and_env(monkeypatch):
-    # Sanity: the production anchor env var is not set by the conftest fixture.
+def test_production_verifier_and_env_are_clean_during_test_fixture(monkeypatch):
+    # During the test (autouse fixture active) the production anchor env var is
+    # not set by the conftest fixture, and the real verifier stays fail-closed.
     assert os.environ.get("UVE_ATTESTATION_PUBLIC_MODULUS") is None
     assert os.environ.get("UVE_TRUST_TEST_ATTESTATION_KEY") is None
     # The real verifier is still fail-closed in a clean configuration.

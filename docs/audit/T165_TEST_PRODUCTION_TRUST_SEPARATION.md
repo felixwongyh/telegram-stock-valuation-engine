@@ -60,8 +60,10 @@ This is not a production-readiness claim and does not authorize production signi
 - The private exponent is generated at runtime and never leaves process memory.
 
 ## Evidence: test-only injection does not alter production trust configuration
-- `test_fixture_teardown_restores_verifier_and_env` — after the fixture, `UVE_ATTESTATION_PUBLIC_MODULUS`
-  and `UVE_TRUST_TEST_ATTESTATION_KEY` are unset and the real verifier is fail-closed.
+- `test_production_verifier_and_env_are_clean_during_test_fixture` — while the autouse fixture is
+  active, `UVE_ATTESTATION_PUBLIC_MODULUS` and `UVE_TRUST_TEST_ATTESTATION_KEY` are unset and the real
+  verifier is fail-closed. (This asserts the in-fixture state, not post-teardown state; monkeypatch
+  restoration itself is covered by pytest's guarantee and the subprocess isolation tests.)
 - `test_test_only_injection_not_inherited_by_subprocess` — in-process verifier returns the ephemeral
   key, but a clean subprocess returns `None`.
 
