@@ -37,6 +37,7 @@ from analysis.metric_reconciliation import (
     reconcile_material_metrics,
     select_annual_observation,
     select_balance_sheet_observations,
+    select_balance_sheet_snapshot,
     select_mutually_exclusive_debt,
 )
 from analysis.valuation_input_identity import canonical_json
@@ -1243,6 +1244,32 @@ def reconcile_balance_sheet_for_context(data: Any, context: Any) -> Any:
                 ),
             )
         )
+
+    # T183: strict single-accession balance-sheet snapshot boundary. Every
+    # balance-sheet metric (cash/STI/debt/lease) must come from ONE eligible
+    # accession at the target period; multiple eligible accessions, a missing
+    # accession, an issuer mismatch, or a fact unavailable at the cutoff refuse
+    # the whole snapshot (no mixing, no backfill, no newest heuristic).
+    snapshot = select_balance_sheet_snapshot(
+        sec_obs,
+        target_period=period_end,
+        expected_cik=cik,
+        cutoff=getattr(context, "cutoff", None),
+    )
+    if not snapshot.ok:
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=snapshot.status or MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=f"SNAPSHOT_REFUSED: {snapshot.detail}",
+                ),
+            )
+        )
+    sec_obs = snapshot.observations
 
     # ---- Cash and cash equivalents ----
     cash_provider = getattr(market, "cash_and_equivalents", None)

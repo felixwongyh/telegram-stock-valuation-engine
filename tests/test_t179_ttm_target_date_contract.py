@@ -117,15 +117,16 @@ class TestFailClosedReconciliation:
 
     def test_resolvable_target_reaches_reconciliation(self, monkeypatch):
         captured = []
-        real = ecb.select_mutually_exclusive_debt
+        real = ecb.select_balance_sheet_snapshot
 
-        def _spy(observations, *, period_end=None, **kwargs):
-            captured.append(period_end)
-            return real(observations, period_end=period_end, **kwargs)
+        def _spy(observations, *, target_period=None, **kwargs):
+            captured.append(target_period)
+            return real(observations, target_period=target_period, **kwargs)
 
-        monkeypatch.setattr(ecb, "select_mutually_exclusive_debt", _spy)
+        monkeypatch.setattr(ecb, "select_balance_sheet_snapshot", _spy)
         report = reconcile_balance_sheet_for_context(_data("TTM(2026-09-30)"), _context())
-        # A resolvable target date must reach debt selection with the resolved date.
+        # T183: the snapshot boundary runs before debt selection; a resolvable
+        # target date must reach it with the resolved date.
         assert captured == [date(2026, 9, 30)]
         assert not _has_unresolved(report)
 

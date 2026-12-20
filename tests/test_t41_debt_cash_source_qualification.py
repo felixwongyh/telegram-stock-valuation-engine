@@ -18,10 +18,7 @@ from __future__ import annotations
 
 from datetime import date
 
-import pytest
-
 from analysis.evidence_context_builder import reconcile_balance_sheet_for_context
-from analysis.metric_reconciliation import MetricReconciliationStatus
 from config import SolverStatus
 from data.filing_facts import (
     FilingAvailabilityPolicy,
@@ -145,7 +142,10 @@ class TestCash:
         )
         report = _report(data, facts)
         assert not report.ok
-        assert "CASH_AND_EQUIVALENTS:ISSUER_MISMATCH" in _codes(report)
+        # T183: issuer validation now runs at the single-accession snapshot
+        # boundary, so the whole snapshot is refused (stricter than a per-metric
+        # cash refusal); a wrong CIK is still refused.
+        assert any("ISSUER_MISMATCH" in c for c in _codes(report))
 
     def test_wrong_period_refused(self):
         data = t18._model_data()
