@@ -233,6 +233,20 @@ for _m, _names in _METRIC_CONCEPT_PRIORITY.items():
 #: Metrics selected through the mutually-exclusive debt family logic.
 _DEBT_METRICS = frozenset(DEBT_FAMILY_METRIC.values())
 
+#: T174: D&A concept tiers. A combined depreciation+amortization(+depletion/
+#: accretion) measure is the required FCF D&A add-back. The pure-depreciation
+#: concepts are narrower *components* of that measure: they must never be treated
+#: as an equal alternative to a combined concept, and never summed with it (the
+#: component is a subset of the combined amount).
+_DA_COMBINED_CONCEPTS = frozenset(
+    {
+        "DepreciationDepletionAndAmortization",
+        "DepreciationAmortizationAndAccretionNet",
+        "DepreciationAndAmortization",
+    }
+)
+_DA_COMPONENT_CONCEPTS = frozenset({"Depreciation", "DepreciationNonproduction"})
+
 
 class CompositionStatus(str, Enum):
     ACCEPTED = "accepted"
@@ -520,6 +534,46 @@ def _select_non_debt(
     return selected, refusals
 
 
+def _select_depreciation_amortization(
+    items: Sequence[ComposedObservation],
+) -> Tuple[List[ComposedObservation], List[ComposedRefusal]]:
+    """T174: select the combined D&A measure; never a pure-depreciation component.
+
+    A combined concept (``DepreciationDepletionAndAmortization`` /
+    ``DepreciationAmortizationAndAccretionNet`` / ``DepreciationAndAmortization``)
+    is the required measure. Pure ``Depreciation`` / ``DepreciationNonproduction``
+    are narrower *components*: they are never selected as a substitute and never
+    summed. Rules:
+
+    * Combined concepts present -> apply the standard per-period distinct-value
+      check *among combined concepts only* (two conflicting combined concepts at
+      one period remain ``AMBIGUOUS_SELECTION`` — fail closed); component facts
+      are ignored so they cannot create spurious ambiguity.
+    * Only components present -> the required combined measure is missing; refuse
+      (``COMBINED_DA_MISSING``) rather than substitute the narrower fact.
+    """
+    combined = [o for o in items if _local_name(o.concept) in _DA_COMBINED_CONCEPTS]
+    components = [o for o in items if _local_name(o.concept) in _DA_COMPONENT_CONCEPTS]
+
+    selected, refusals = _select_non_debt(
+        CanonicalMetric.DEPRECIATION_AMORTIZATION, combined
+    )
+    if not combined and components:
+        refusals.append(
+            ComposedRefusal(
+                concept=",".join(sorted({o.concept for o in components})),
+                status=CompositionStatus.MISSING_METADATA,
+                reason_codes=("COMBINED_DA_MISSING",),
+                detail=(
+                    "only a pure depreciation component is present; the combined "
+                    "D&A measure is required (component not substituted or summed)"
+                ),
+                metric=CanonicalMetric.DEPRECIATION_AMORTIZATION,
+            )
+        )
+    return selected, refusals
+
+
 def _is_duration_concept(local: str) -> bool:
     spec = _CONCEPT_SPECS.get(local)
     return bool(spec) and spec[0] == "duration"
@@ -687,7 +741,10 @@ def compose_metric_observations(
 
     annual_lists: Dict[str, List[FilingFactObservation]] = {}
     for metric, items in by_metric.items():
-        selected, sel_refusals = _select_non_debt(metric, items)
+        if metric is CanonicalMetric.DEPRECIATION_AMORTIZATION:
+            selected, sel_refusals = _select_depreciation_amortization(items)
+        else:
+            selected, sel_refusals = _select_non_debt(metric, items)
         refusals.extend(sel_refusals)
         for obs in selected:
             annual_lists.setdefault(metric.value, []).append(obs.fact)
