@@ -276,6 +276,9 @@ class MetricReconciliationStatus(str, Enum):
     # T183: more than one eligible accession remained for a balance-sheet
     # snapshot. Combining them (or picking the newest) would mix filings.
     CROSS_ACCESSION_AMBIGUOUS = "CROSS_ACCESSION_AMBIGUOUS"
+    # T185: one eligible accession carried more than one actual period_end within
+    # the ±5-day window. A snapshot must be one exact period (no nearest pick).
+    MIXED_PERIOD = "MIXED_PERIOD"
     # T45 RA-6: a selected debt amount (provider total or SEC component) is
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
@@ -1096,6 +1099,18 @@ def select_balance_sheet_snapshot(
             detail="TARGET_PERIOD_REQUIRED: a balance-sheet target period is mandatory",
             candidates=obs,
         )
+    # 0. Missing period identity fails closed (never silently excluded).
+    missing_period = tuple(o for o in obs if o.period_end is None)
+    if missing_period:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.PERIOD_MISMATCH,
+            detail=(
+                f"PERIOD_IDENTITY_MISSING: {len(missing_period)} balance-sheet "
+                "observation(s) have no period_end; the snapshot fails closed "
+                "rather than excluding them"
+            ),
+            candidates=obs,
+        )
     # 1. Target-period filter (5-day slack); never infer/substitute a period.
     period_matched = tuple(
         o for o in obs
@@ -1189,9 +1204,25 @@ def select_balance_sheet_snapshot(
             candidates=issuer_matched,
         )
     accession = accessions[0]
+    retained = tuple(o for o in issuer_matched if str(o.accession).strip() == accession)
+    # 5. Exact period identity: the retained accession must carry exactly one
+    # actual period_end. Multiple distinct periods (T184) refuse — never pick the
+    # nearest period and never drop facts from the other period.
+    periods = sorted({o.period_end for o in retained})
+    if len(periods) != 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.MIXED_PERIOD,
+            detail=(
+                "MIXED_PERIOD: a single accession carries "
+                f"{len(periods)} distinct balance-sheet period_end values "
+                f"{[p.isoformat() for p in periods]}; exactly one exact period is "
+                "required (no nearest-period selection, no fact dropping)"
+            ),
+            candidates=issuer_matched,
+        )
     selected = tuple(
         sorted(
-            (o for o in issuer_matched if str(o.accession).strip() == accession),
+            retained,
             key=lambda o: (
                 o.metric.value,
                 o.concept,
