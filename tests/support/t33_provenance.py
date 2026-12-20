@@ -1,26 +1,106 @@
-"""Test-only RSA signer for the T33 evidence attestation.
+"""Test-only RSA signer for the T33 evidence attestation (T165 — ephemeral key).
 
-This module is deliberately outside the production import graph. Production
-contains only the public verification key; it contains no signing key and no
-issuance helper. Tests that need a positive evidence context import this module
-explicitly. A caller importing this test-support file is outside the supported
-production API boundary; production itself cannot mint an attestation.
+The previous static test key was permanently compromised (its private exponent
+was committed). T165 removes all committed key material: this module now
+generates a **fresh ephemeral key pair in process memory at import time** using
+only the Python standard library. Nothing is written to disk, to environment
+variables, or to the repository.
+
+Test trust is injected into the verifier by a narrowly scoped monkeypatch in
+``tests/conftest.py`` — never by configuring the production trust-anchor
+environment variable. A clean subprocess never sees this key.
 """
 
 from __future__ import annotations
+
+import math
+import secrets
 
 from analysis.evidence_context_builder import (
     ProvenanceAttestation,
     evidence_context_digest,
 )
 
-_N = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
-_D = 5960055371924573912193209797400901520124495397103704725889000464114261644283814443332946535947043715084579497651336911078257683186516722469176921015441072175717639473807855539650472719322269622875201877282011302904481463623599919657680881831509519507421877082400132349351221546355977926807379982333245571302751913300088247073563902332909728298548910539637753925934816188583647171627061886574053552646616906545311615655850725299639932941157098005024487434474111294333575083612569107336246770749954724374838333488805246845667021989302137473795555282588143739170851919192556892689685821640077040907000541442275484043053
+_E = 65537
+_PRIME_BITS = 600  # -> ~1200-bit modulus (>= production MIN_MODULUS_BITS=1024)
+_MR_ROUNDS = 24
+
+_SMALL_PRIMES = (
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71,
+    73, 79, 83, 89, 97,
+)
+
+
+def _is_probable_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    for p in _SMALL_PRIMES:
+        if n % p == 0:
+            return n == p
+    d = n - 1
+    r = 0
+    while d % 2 == 0:
+        d //= 2
+        r += 1
+    for _ in range(_MR_ROUNDS):
+        a = secrets.randbelow(n - 3) + 2
+        x = pow(a, d, n)
+        if x == 1 or x == n - 1:
+            continue
+        for _ in range(r - 1):
+            x = (x * x) % n
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _gen_prime(bits: int) -> int:
+    while True:
+        candidate = secrets.randbits(bits) | (1 << (bits - 1)) | 1
+        if _is_probable_prime(candidate):
+            return candidate
+
+
+def _egcd(a: int, b: int) -> tuple[int, int, int]:
+    if b == 0:
+        return (a, 1, 0)
+    g, x, y = _egcd(b, a % b)
+    return (g, y, x - (a // b) * y)
+
+
+def _modinv(a: int, m: int) -> int:
+    g, x, _ = _egcd(a % m, m)
+    if g != 1:
+        raise ValueError("modular inverse does not exist")
+    return x % m
+
+
+def _generate_keypair() -> tuple[int, int, int]:
+    while True:
+        p = _gen_prime(_PRIME_BITS)
+        q = _gen_prime(_PRIME_BITS)
+        if p == q:
+            continue
+        phi = (p - 1) * (q - 1)
+        if math.gcd(_E, phi) == 1:
+            n = p * q
+            return n, _E, _modinv(_E, phi)
+
+
+#: Fresh ephemeral key pair, generated once per test process (never committed).
+_N, _E, _D = _generate_keypair()
+
+#: The public half tests inject into the verifier (via monkeypatch only).
+TEST_PUBLIC_KEY: tuple[int, int] = (_N, _E)
+
 
 def issue_context_attestation(context):
-    """Sign the complete canonical evidence context with the test-only key."""
+    """Sign the complete canonical evidence context with the ephemeral test key."""
     digest = int(evidence_context_digest(context), 16)
     signature = pow(digest, _D, _N)
     return ProvenanceAttestation(format(signature, "x"))
 
-__all__ = ["issue_context_attestation"]
+
+__all__ = ["issue_context_attestation", "TEST_PUBLIC_KEY"]

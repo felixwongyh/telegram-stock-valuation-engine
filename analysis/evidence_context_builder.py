@@ -75,6 +75,14 @@ SUPPORTED_CURRENCIES = frozenset(CURRENCY_RISK_FREE_RATES)
 
 EVIDENCE_CONTEXT_IDENTITY_SCHEMA = "t33-evidence-context-identity-v1"
 
+#: T165 — the permanently compromised test-support public modulus (its private
+#: half was previously committed). It must NEVER be trusted, even if someone
+#: configures it as the production anchor. This denylist is a *secondary*
+#: safeguard; the primary fix is that no committed private key exists and tests
+#: inject trust via monkeypatch, not via the production anchor variable.
+_KNOWN_COMPROMISED_TEST_MODULUS = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
+
+
 def _trusted_public_key() -> Optional[Tuple[int, int]]:
     """The (modulus, exponent) the verifier currently trusts, or ``None``.
 
@@ -102,6 +110,10 @@ def _trusted_public_key() -> Optional[Tuple[int, int]]:
         return None
     anchor = verifier_trust_anchor()
     if anchor is not None:
+        if anchor[0] == _KNOWN_COMPROMISED_TEST_MODULUS:
+            # T165: the known-compromised test key is never trusted, even if
+            # configured as the production anchor.
+            return None
         return anchor
     if str(os.environ.get(ENV_VERIFIER_MODULUS, "")).strip():
         # A production anchor is configured but unparseable/malformed: fail closed.

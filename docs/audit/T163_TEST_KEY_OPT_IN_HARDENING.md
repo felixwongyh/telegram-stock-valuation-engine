@@ -72,3 +72,24 @@ and `ENV_TRUST_TEST_ATTESTATION_KEY` are both gone.
 - No production key created; no production signing caller; SEC ingestion authenticity unchanged.
 - **Not** a production-readiness claim. Production signing integration is unauthorized and SEC
   authenticity remains BLOCKED.
+
+---
+
+## Correction (T165) — this report's "no env combination restores the test key" claim was inaccurate
+
+T164 independently showed that although T163 removed the built-in key constants and the
+`UVE_TRUST_TEST_ATTESTATION_KEY` opt-in, the **production anchor variable**
+`UVE_ATTESTATION_PUBLIC_MODULUS` could still be set to the former committed test modulus, which restored
+trust (and `UVE_REQUIRE_PRODUCTION_SIGNER=1` did not prevent it). Additionally `tests/conftest.py`
+provisioned that modulus through the same production env var.
+
+T165 fixes the underlying boundary:
+- All committed test key material is removed; the test key is generated **ephemerally at runtime**
+  (in-memory only) in `tests/support/t33_provenance.py`.
+- Test trust is injected by a scoped `monkeypatch` of the verifier lookup in `tests/conftest.py` —
+  it never sets `UVE_ATTESTATION_PUBLIC_MODULUS`.
+- The production verifier rejects the known-compromised modulus even when configured as the anchor
+  (secondary safeguard).
+
+This historical T163 claim is corrected, not rewritten. See
+`docs/audit/T165_TEST_PRODUCTION_TRUST_SEPARATION.md`.

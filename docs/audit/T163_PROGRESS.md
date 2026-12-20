@@ -27,3 +27,9 @@ unchanged; T137–T158 checks intact; T161 work preserved; no merge/PR/deploy.
 ## Limitation
 Committed test key remains compromised; must never be provisioned as a production anchor. Production
 signing integration unauthorized; SEC authenticity BLOCKED. Not a production-readiness claim.
+
+## Correction (T165)
+The claim "no environment-variable combination restores the test key" was inaccurate: the production
+anchor variable could still trust the former committed test modulus. T165 removes all committed key
+material (ephemeral runtime key), separates test trust from production config (monkeypatch injection),
+and denies the known-compromised modulus. See `docs/audit/T165_TEST_PRODUCTION_TRUST_SEPARATION.md`.

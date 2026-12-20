@@ -1,9 +1,14 @@
-"""T163 — eliminate the residual production test-key trust path.
+"""T163/T165 — production test-key trust hardening (clean subprocesses).
 
 These tests spawn clean, ordinary Python processes (no pytest, no conftest) and
-prove that **no environment-variable combination** restores the permanently
-compromised built-in test key. The verifier trusts only a provisioned production
-anchor (``UVE_ATTESTATION_PUBLIC_MODULUS``).
+prove the verifier trusts only a provisioned production anchor
+(``UVE_ATTESTATION_PUBLIC_MODULUS``).
+
+Correction (T165): T163 removed the built-in key + ``UVE_TRUST_TEST_ATTESTATION_KEY``
+opt-in, but the *anchor* variable could still be pointed at the former committed
+test modulus. T165 removes all committed key material (ephemeral runtime key) and
+adds a production denylist rejecting the known-compromised modulus, so no
+environment-variable combination restores the compromised key.
 """
 
 from __future__ import annotations
@@ -71,6 +76,18 @@ def test_clean_process_explicit_anchor_trusts_that_key():
         )
     )
     assert got == repr((TEST_KEY_MODULUS, 65537))
+
+
+def test_clean_process_former_committed_modulus_is_rejected():
+    # T165: the known-compromised test modulus is denied even as the anchor.
+    from analysis.evidence_context_builder import _KNOWN_COMPROMISED_TEST_MODULUS
+
+    assert _trusted(
+        _clean_env(
+            UVE_ATTESTATION_PUBLIC_MODULUS=format(_KNOWN_COMPROMISED_TEST_MODULUS, "x"),
+            UVE_ATTESTATION_PUBLIC_EXPONENT="10001",
+        )
+    ) == "None"
 
 
 def test_clean_process_malformed_anchor_fails_closed():

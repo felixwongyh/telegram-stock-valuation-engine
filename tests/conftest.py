@@ -18,19 +18,35 @@ from classification.classifier import BusinessClassifier
 
 
 @pytest.fixture(autouse=True)
-def _provision_test_verifier_anchor(monkeypatch):
-    """T163 — tests explicitly provision the test key as the production anchor.
+def _inject_test_verifier_trust(monkeypatch):
+    """T165 — inject test trust via a scoped monkeypatch, never via env vars.
 
-    Production code trusts **only** a provisioned anchor; there is no built-in
-    test key and no opt-in flag. Here the test suite deliberately supplies the
-    compromised test-support key's *public* modulus as the verifier anchor, via
-    monkeypatch (auto-restored → no leakage into other tests or processes).
-    Tests that must observe the fail-closed default delete these vars.
+    The production ``_trusted_public_key`` is left untouched; we replace the
+    module attribute only for the duration of each test. The wrapper honours a
+    real production anchor, production-only mode, and a malformed anchor, and
+    only falls back to the ephemeral test key when no production trust is
+    configured. ``monkeypatch`` restores the original afterwards, so nothing
+    leaks into other tests, and a clean subprocess never inherits this trust.
     """
-    from tests.support.t33_provenance import _N as _test_key_modulus
+    import os
 
-    monkeypatch.setenv("UVE_ATTESTATION_PUBLIC_MODULUS", format(_test_key_modulus, "x"))
-    monkeypatch.setenv("UVE_ATTESTATION_PUBLIC_EXPONENT", format(65537, "x"))
+    import analysis.evidence_context_builder as ecb
+    from analysis.production_signer import ENV_VERIFIER_MODULUS, require_production_signer
+    from tests.support.t33_provenance import TEST_PUBLIC_KEY
+
+    real = ecb._trusted_public_key
+
+    def _patched():
+        anchor = real()
+        if anchor is not None:
+            return anchor
+        if require_production_signer():
+            return None
+        if str(os.environ.get(ENV_VERIFIER_MODULUS, "")).strip():
+            return None  # malformed production anchor -> fail closed
+        return TEST_PUBLIC_KEY
+
+    monkeypatch.setattr(ecb, "_trusted_public_key", _patched)
 
 
 @pytest.fixture(scope="session")
