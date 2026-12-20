@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -14,6 +15,22 @@ if str(ROOT) not in sys.path:
 
 from data import FinancialNormalizer, SyntheticDataProvider, DataValidator
 from classification.classifier import BusinessClassifier
+
+
+@pytest.fixture(autouse=True)
+def _provision_test_verifier_anchor(monkeypatch):
+    """T163 — tests explicitly provision the test key as the production anchor.
+
+    Production code trusts **only** a provisioned anchor; there is no built-in
+    test key and no opt-in flag. Here the test suite deliberately supplies the
+    compromised test-support key's *public* modulus as the verifier anchor, via
+    monkeypatch (auto-restored → no leakage into other tests or processes).
+    Tests that must observe the fail-closed default delete these vars.
+    """
+    from tests.support.t33_provenance import _N as _test_key_modulus
+
+    monkeypatch.setenv("UVE_ATTESTATION_PUBLIC_MODULUS", format(_test_key_modulus, "x"))
+    monkeypatch.setenv("UVE_ATTESTATION_PUBLIC_EXPONENT", format(65537, "x"))
 
 
 @pytest.fixture(scope="session")

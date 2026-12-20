@@ -654,7 +654,7 @@ class TestGroupGDerived:
             components=sources, cutoffs={k: CUTOFF for k in sources}, mappings=maps,
         )
         assert v.status is QualificationStatus.QUALIFIED
-        assert any("accession=" in l for l in v.lineage)
+        assert any("accession=" in ln for ln in v.lineage)
 
 
 # ===========================================================================

@@ -13,12 +13,13 @@ different financial data.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+import os
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from config import CURRENCY_RISK_FREE_RATES
 from analysis.metric_reconciliation import (
@@ -39,10 +40,13 @@ from analysis.metric_reconciliation import (
 )
 from analysis.valuation_input_identity import canonical_json
 from analysis.valuation_qualification import (
-    QualificationStatus,
     ValuationEvidenceContext,
     qualify_valuation_inputs,
 )
+
+#: Marker status: production SEC evidence ingestion is not implemented. Exported
+#: so callers can test for it; no ingestion path produces a trusted context.
+PRODUCTION_EVIDENCE_INGESTION_NOT_IMPLEMENTED = "PRODUCTION_EVIDENCE_INGESTION_NOT_IMPLEMENTED"
 
 #: T37 R-1 — financial metrics that materially drive the reverse-DCF projection
 #: (NOPAT = operating_income x (1 - tax); FCF adds back D&A; capex is the cash
@@ -71,40 +75,40 @@ SUPPORTED_CURRENCIES = frozenset(CURRENCY_RISK_FREE_RATES)
 
 EVIDENCE_CONTEXT_IDENTITY_SCHEMA = "t33-evidence-context-identity-v1"
 
-#: Test-only RSA public key used to verify attestations produced by the isolated
-#: test-support module. Production has no signing key or issuance path: until a
-#: genuine M1-M5 ingestion boundary exists, ordinary callers cannot produce an
-#: attestation and their contexts remain unqualified. The private half lives
-#: only in tests/support/t33_provenance.py.
-_ATTESTATION_PUBLIC_N = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
-_ATTESTATION_PUBLIC_E = 65537
-
-
 def _trusted_public_key() -> Optional[Tuple[int, int]]:
     """The (modulus, exponent) the verifier currently trusts, or ``None``.
 
-    Resolution order (fail-closed):
+    T163 — fail-closed, no built-in test key. Resolution order:
 
     1. A provisioned production public key (``UVE_ATTESTATION_PUBLIC_MODULUS``)
-       is trusted — the only key that may qualify a production result.
-    2. In production-only mode (``UVE_REQUIRE_PRODUCTION_SIGNER``) with no
-       production key configured, *nothing* is trusted, so the isolated test key
-       can never be used to qualify production evidence (T47 RA-4).
-    3. Otherwise the built-in test-support key is trusted (unit-test default).
+       is the *only* key that may ever be trusted.
+    2. A configured-but-malformed production modulus -> ``None`` (never falls
+       back to any built-in key).
+    3. Production-only mode (``UVE_REQUIRE_PRODUCTION_SIGNER``) -> ``None``.
+    4. Otherwise ``None`` — the fail-closed default.
+
+    The permanently compromised test-support key is **never** trusted here. Tests
+    that need it provision it explicitly as the production anchor via a
+    test-only fixture; no environment-variable combination restores a built-in
+    test key.
     """
     try:
         from analysis.production_signer import (
+            ENV_VERIFIER_MODULUS,
             require_production_signer,
             verifier_trust_anchor,
         )
-    except Exception:  # noqa: BLE001 - a missing signer module is fail-closed only in prod mode
-        return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
+    except Exception:  # noqa: BLE001 - a missing signer module is fail-closed
+        return None
     anchor = verifier_trust_anchor()
     if anchor is not None:
         return anchor
+    if str(os.environ.get(ENV_VERIFIER_MODULUS, "")).strip():
+        # A production anchor is configured but unparseable/malformed: fail closed.
+        return None
     if require_production_signer():
         return None
-    return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
+    return None
 
 
 def _normalise_currency(value: Any) -> Optional[str]:
@@ -207,12 +211,15 @@ class ProvenanceAttestation:
 
     This object is a *verifier*, not a mint. It contains only a signature; a
     caller can construct an arbitrary signature, but verification fails unless
-    the signature was produced by a trusted private key. By default the trusted
-    key is the isolated test-support key (production has no signing key). A
-    deployment may provision a production public key via
-    ``UVE_ATTESTATION_PUBLIC_MODULUS``; when ``UVE_REQUIRE_PRODUCTION_SIGNER`` is
-    set the test key is *not* trusted, so a test-only signer can never qualify a
-    production result (T47 RA-4).
+    the signature was produced by a trusted private key. By default **no key is
+    trusted** (fail-closed, T161/T163). A deployment may provision a production
+    public key via ``UVE_ATTESTATION_PUBLIC_MODULUS`` — the *only* key that can
+    ever be trusted. There is no built-in test key and no environment variable
+    that restores one; the permanently compromised test-support key is only ever
+    trusted when tests explicitly provision its public modulus as the anchor.
+    When ``UVE_REQUIRE_PRODUCTION_SIGNER`` is set nothing but a provisioned
+    production key is trusted, so a test-only signer can never qualify a
+    production result (T47 RA-4 / T163).
     """
 
     __slots__ = ("_signature",)
