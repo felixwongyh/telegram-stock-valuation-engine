@@ -15,6 +15,7 @@ rejected valid observation.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -22,6 +23,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional, Tuple
 
+from data.filing_artifact_bundle import ArtifactRole
 from data.filing_facts import FilingFactObservation
 from data.filing_instance_facts import (
     Context,
@@ -30,6 +32,7 @@ from data.filing_instance_facts import (
     FilingInstanceResult,
     Period,
     Unit,
+    parse_consolidated_facts,
 )
 
 __all__ = [
@@ -37,6 +40,9 @@ __all__ = [
     "MatchResult",
     "SelectionStatus",
     "SelectionResult",
+    "ArtifactBoundInstance",
+    "BindResult",
+    "bind_artifact_instance",
     "select_eligible_facts",
     "match_observation_to_fact",
     "verify_observation",
@@ -154,6 +160,62 @@ class SelectionResult:
     reason: str = ""
     detail: str = ""
     diagnostics: Tuple[str, ...] = ()
+
+
+#: Opaque capability proving an ``ArtifactBoundInstance`` came from the binder.
+#: This is a structural guard against accidental misuse, **not** a cryptographic
+#: boundary against code executing in the same Python process.
+class _BindAuthority:
+    __slots__ = ()
+
+
+_BIND_AUTHORITY = _BindAuthority()
+
+
+@dataclass(frozen=True)
+class ArtifactBoundInstance:
+    """Parsed XBRL facts bound to the exact bytes and identity of one artifact.
+
+    Only :func:`bind_artifact_instance` may construct this: the parsed
+    ``instance_result`` was produced from the artifact's exact ``body`` bytes, the
+    digest was recomputed from those bytes and checked against ``identity.sha256``,
+    and the role/CIK/accession were checked against the identity. A caller cannot
+    pair an arbitrary parsed result with an unrelated artifact.
+    """
+
+    identity: Any                       # FilingArtifactIdentity of the XBRL instance
+    instance_result: FilingInstanceResult
+    cik: str
+    accession: str
+    form: str
+    sha256: str
+    byte_length: int
+    _authority: Any = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._authority is not _BIND_AUTHORITY:
+            raise ValueError(
+                "ArtifactBoundInstance may only be produced by bind_artifact_instance()"
+            )
+        if not isinstance(self.instance_result, FilingInstanceResult):
+            raise ValueError("instance_result must be a FilingInstanceResult")
+
+    @property
+    def facts(self) -> Tuple[Fact, ...]:
+        return self.instance_result.facts
+
+
+@dataclass(frozen=True)
+class BindResult:
+    """Outcome of binding a bundle's exact bytes to parsed facts."""
+
+    bound: Optional[ArtifactBoundInstance] = None
+    refusal_code: str = ""
+    refusal_detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.bound is not None and not self.refusal_code
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +451,30 @@ def _refusal(
     )
 
 
-def _validate_context(observation: Any, filing_bundle: Any) -> Optional[MatchResult]:
+@dataclass(frozen=True)
+class _FilingRef:
+    cik: Optional[str]
+    accession: Optional[str]
+    form: str
+    identity: Any
+
+
+def _filing_ref(source: Any) -> Optional[_FilingRef]:
+    """Extract (cik, accession, form, instance identity) from a bundle or bound instance."""
+    if source is None:
+        return None
+    if isinstance(source, ArtifactBoundInstance):
+        return _FilingRef(source.cik, source.accession, source.form, source.identity)
+    instance = getattr(source, "xbrl_instance", None)
+    return _FilingRef(
+        getattr(source, "cik", None),
+        getattr(source, "accession", None),
+        str(getattr(source, "form", "") or ""),
+        getattr(instance, "identity", None),
+    )
+
+
+def _validate_context(observation: Any, source: Any) -> Optional[MatchResult]:
     if not isinstance(observation, FilingFactObservation):
         return MatchResult(status=MatchStatus.INVALID_INPUT,
                            reason="observation_type_invalid",
@@ -410,12 +495,13 @@ def _validate_context(observation: Any, filing_bundle: Any) -> Optional[MatchRes
         return _refusal(MatchStatus.UNSUPPORTED, "taxonomy_unsupported",
                         f"taxonomy={taxonomy!r}", observation)
 
-    if filing_bundle is None:
+    ref = _filing_ref(source)
+    if ref is None:
         return _refusal(MatchStatus.UNSUPPORTED, "filing_identity_missing",
                         "no filing bundle supplied", observation)
-    b_cik = _norm_cik(getattr(filing_bundle, "cik", None))
-    b_acc = _norm_accession(getattr(filing_bundle, "accession", None))
-    b_form = str(getattr(filing_bundle, "form", "") or "").strip()
+    b_cik = _norm_cik(ref.cik)
+    b_acc = _norm_accession(ref.accession)
+    b_form = ref.form.strip()
     if b_cik is None or b_acc is None or not b_form:
         return _refusal(MatchStatus.UNSUPPORTED, "filing_identity_incomplete",
                         "bundle is missing cik/accession/form", observation)
@@ -435,15 +521,93 @@ def _validate_context(observation: Any, filing_bundle: Any) -> Optional[MatchRes
     if str(prov.form or "").strip().upper() != b_form.upper():
         return _refusal(MatchStatus.IDENTITY_MISMATCH, "form_mismatch",
                         f"observation form={prov.form!r} bundle form={b_form!r}", observation)
-    if str(prov.form or "").strip().upper().endswith("/A"):
-        return _refusal(MatchStatus.IDENTITY_MISMATCH, "amendment_not_allowed",
-                        f"observation form={prov.form!r} is an amendment", observation)
 
-    instance = getattr(filing_bundle, "xbrl_instance", None)
-    if getattr(instance, "identity", None) is None:
+    if ref.identity is None:
         return _refusal(MatchStatus.UNSUPPORTED, "instance_identity_missing",
                         "bundle carries no xbrl_instance identity", observation)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Artifact binding — parse the bundle's exact bytes and bind the parse to identity
+# ---------------------------------------------------------------------------
+def _is_hex_sha256(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def bind_artifact_instance(filing_bundle: Any) -> BindResult:
+    """Parse a bundle's exact ``xbrl_instance.body`` and bind the result to identity.
+
+    Fail-closed steps: bundle/xbrl_instance/identity/body present; role is
+    ``XBRL_INSTANCE``; identity CIK/accession are present and equal the bundle's;
+    ``identity.sha256`` is a well-formed digest equal to the digest **recomputed
+    from the exact bytes**; ``identity.byte_length`` (when an int) equals the body
+    length. Only then are the bytes parsed. The returned ``ArtifactBoundInstance``
+    retains the exact identity; it cannot be constructed outside this function.
+    """
+    if filing_bundle is None:
+        return BindResult(refusal_code="filing_bundle_missing", refusal_detail="no bundle")
+    instance = getattr(filing_bundle, "xbrl_instance", None)
+    if instance is None:
+        return BindResult(refusal_code="xbrl_instance_missing",
+                          refusal_detail="bundle has no xbrl_instance artifact")
+    identity = getattr(instance, "identity", None)
+    body = getattr(instance, "body", None)
+    if identity is None:
+        return BindResult(refusal_code="instance_identity_missing",
+                          refusal_detail="xbrl_instance has no identity")
+    if not isinstance(body, (bytes, bytearray)) or not body:
+        return BindResult(refusal_code="instance_body_missing",
+                          refusal_detail="xbrl_instance has no body bytes")
+
+    role = getattr(identity, "role", None)
+    role_value = getattr(role, "value", role)
+    if role_value != ArtifactRole.XBRL_INSTANCE.value:
+        return BindResult(refusal_code="wrong_artifact_role",
+                          refusal_detail=f"identity role={role_value!r} is not XBRL_INSTANCE")
+
+    b_cik = _norm_cik(getattr(filing_bundle, "cik", None))
+    b_acc = _norm_accession(getattr(filing_bundle, "accession", None))
+    i_cik = _norm_cik(getattr(identity, "cik", None))
+    i_acc = _norm_accession(getattr(identity, "accession", None))
+    if not b_cik or not b_acc or not i_cik or not i_acc:
+        return BindResult(refusal_code="identity_incomplete",
+                          refusal_detail="cik/accession missing on bundle or identity")
+    if b_cik != i_cik:
+        return BindResult(refusal_code="cik_mismatch",
+                          refusal_detail=f"bundle cik={b_cik!r} identity cik={i_cik!r}")
+    if b_acc != i_acc:
+        return BindResult(refusal_code="accession_mismatch",
+                          refusal_detail=f"bundle accession={b_acc!r} identity accession={i_acc!r}")
+
+    declared = str(getattr(identity, "sha256", "") or "").strip().lower()
+    if not _is_hex_sha256(declared):
+        return BindResult(refusal_code="identity_digest_missing_or_malformed",
+                          refusal_detail="identity.sha256 is not 64 lowercase hex chars")
+    actual = hashlib.sha256(bytes(body)).hexdigest()
+    if actual != declared:
+        return BindResult(refusal_code="digest_mismatch",
+                          refusal_detail="recomputed sha256 does not match identity.sha256")
+
+    declared_len = getattr(identity, "byte_length", None)
+    if isinstance(declared_len, int) and not isinstance(declared_len, bool):
+        if declared_len != len(body):
+            return BindResult(refusal_code="byte_length_mismatch",
+                              refusal_detail=f"identity byte_length={declared_len} body={len(body)}")
+
+    parsed = parse_consolidated_facts(bytes(body))
+    form = str(getattr(filing_bundle, "form", "") or "").strip()
+    bound = ArtifactBoundInstance(
+        identity=identity,
+        instance_result=parsed,
+        cik=b_cik,
+        accession=b_acc,
+        form=form,
+        sha256=actual,
+        byte_length=len(body),
+        _authority=_BIND_AUTHORITY,
+    )
+    return BindResult(bound=bound)
 
 
 # ---------------------------------------------------------------------------
@@ -496,9 +660,10 @@ def select_eligible_facts(
 # Matcher — full correspondence of one observation to one parsed fact
 # ---------------------------------------------------------------------------
 def match_observation_to_fact(
-    observation: Any, fact: Any, *, filing_bundle: Any
+    observation: Any, fact: Any, *, filing_bundle: Any = None, bound: Any = None
 ) -> MatchResult:
-    ctx = _validate_context(observation, filing_bundle)
+    source = bound if bound is not None else filing_bundle
+    ctx = _validate_context(observation, source)
     if ctx is not None:
         return ctx
     if not isinstance(fact, Fact):
@@ -550,17 +715,29 @@ def match_observation_to_fact(
                         f"observation value={observation.value!r} fact value={fact.value!r}",
                         observation)
 
-    artifact = getattr(getattr(filing_bundle, "xbrl_instance", None), "identity", None)
-    diagnostics = (f"decimals={fact.decimals!r}", f"context_id={fact.context_id!r}")
+    # All correspondence checks passed. A MATCHED result additionally requires the
+    # fact to be an element of a verified artifact-bound parse — an unbound fact
+    # (or a fact parsed from a different artifact) is refused.
+    if bound is None:
+        return _refusal(MatchStatus.UNSUPPORTED, "unbound_fact",
+                        "fact is not bound to a verified artifact parse", observation)
+    if not any(fact is bf for bf in bound.instance_result.facts):
+        return _refusal(MatchStatus.UNSUPPORTED, "fact_not_from_artifact",
+                        "supplied fact is not an element of the bound parse", observation)
+    diagnostics = (
+        f"decimals={fact.decimals!r}",
+        f"context_id={fact.context_id!r}",
+        f"artifact_sha256={bound.sha256}",
+    )
     return MatchResult(
         status=MatchStatus.MATCHED,
         reason="exact_correspondence",
-        detail="observation corresponds to exactly one parsed fact",
+        detail="observation corresponds to a fact parsed from the verified artifact",
         observation_concept=prov.concept,
         observation_accession=prov.accession_number,
         observation_period_end=prov.period_end,
         matched_fact=fact,
-        matched_artifact=artifact,
+        matched_artifact=bound.identity,
         candidate_count=1,
         diagnostics=diagnostics,
         _authority=_MATCH_AUTHORITY,
@@ -597,10 +774,24 @@ def _sort_key(fact: Fact) -> Tuple[Any, ...]:
 
 
 def verify_observation(
-    observation: Any, instance_result: Any, *, filing_bundle: Any
+    observation: Any, instance_result: Any, *, filing_bundle: Any = None, bound: Any = None
 ) -> MatchResult:
-    """Select current-period facts, then require exactly one exact correspondence."""
-    selection = select_eligible_facts(observation, instance_result, filing_bundle=filing_bundle)
+    """Select current-period facts, then require exactly one exact correspondence.
+
+    ``MATCHED`` requires a verified artifact-bound parse: pass an
+    ``ArtifactBoundInstance`` as ``instance_result`` (or via ``bound=``). A raw
+    ``FilingInstanceResult`` is never accepted as artifact-bound evidence and
+    cannot yield ``MATCHED``.
+    """
+    if isinstance(instance_result, ArtifactBoundInstance):
+        bound = instance_result
+        instance_result = bound.instance_result
+    if bound is not None and instance_result is not bound.instance_result:
+        return _refusal(MatchStatus.UNSUPPORTED, "instance_result_not_from_artifact",
+                        "supplied instance_result is not the bound parse", observation)
+    source = bound if bound is not None else filing_bundle
+
+    selection = select_eligible_facts(observation, instance_result, filing_bundle=source)
     if selection.status in (
         SelectionStatus.UNSUPPORTED,
         SelectionStatus.INVALID_INPUT,
@@ -619,7 +810,7 @@ def verify_observation(
 
     facts = selection.eligible
     if len(facts) == 1:
-        return match_observation_to_fact(observation, facts[0], filing_bundle=filing_bundle)
+        return match_observation_to_fact(observation, facts[0], filing_bundle=source, bound=bound)
 
     # More than one eligible candidate: accept only if they are all equivalent
     # (genuine duplicates); otherwise the correspondence is ambiguous.
@@ -634,7 +825,8 @@ def verify_observation(
                         diagnostics=selection.diagnostics)
 
     representative = sorted(facts, key=_sort_key)[0]
-    result = match_observation_to_fact(observation, representative, filing_bundle=filing_bundle)
+    result = match_observation_to_fact(observation, representative,
+                                       filing_bundle=source, bound=bound)
     if result.status is MatchStatus.MATCHED:
         return replace(
             result,

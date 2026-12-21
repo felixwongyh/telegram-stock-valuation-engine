@@ -13,6 +13,7 @@ from analysis.tier2_fact_matcher import (
     MatchResult,
     MatchStatus,
     SelectionStatus,
+    bind_artifact_instance,
     match_observation_to_fact,
     select_eligible_facts,
     verify_observation,
@@ -27,6 +28,7 @@ from data.filing_instance_facts import (
     QName,
     Unit,
 )
+from tests._t225_artifact_fixtures import build_instance_xml, make_bundle
 
 NS_USGAAP = "http://fasb.org/us-gaap/2023"
 NS_DEI = "http://xbrl.sec.gov/dei/2023"
@@ -151,29 +153,35 @@ def _instance(*facts) -> FilingInstanceResult:
 # Exact matches
 # ---------------------------------------------------------------------------
 def test_exact_instant_match():
+    body = build_instance_xml(
+        concept_prefix="dei", concept_local="EntityCommonStockSharesOutstanding",
+        unit_prefix="xbrli", unit_local="shares", value="15500000000",
+        period=("instant", PERIOD_END.isoformat()))
+    bound = bind_artifact_instance(make_bundle(body)).bound
+    fact = bound.facts[0]
     obs = _obs(concept="EntityCommonStockSharesOutstanding", taxonomy="dei",
-               unit="shares", value=15_500_000_000.0, period_end=PERIOD_END)
-    fact = _fact(namespace=NS_DEI, local="EntityCommonStockSharesOutstanding",
-                 value=Decimal("15500000000"), unit_local="shares",
-                 period=_instant(PERIOD_END))
-    res = match_observation_to_fact(obs, fact, filing_bundle=_Bundle())
+               unit="shares", value=15_500_000_000.0, period_start=None, period_end=PERIOD_END)
+    res = match_observation_to_fact(obs, fact, bound=bound)
     assert res.status is MatchStatus.MATCHED
     assert res.matched_fact is fact
-    assert res.matched_artifact is not None
-    assert res.matched_artifact.sha256 == "a" * 64
+    assert res.matched_artifact is bound.identity
 
 
 def test_exact_duration_match():
+    body = build_instance_xml(
+        period=("duration", PERIOD_START.isoformat(), PERIOD_END.isoformat()))
+    bound = bind_artifact_instance(make_bundle(body)).bound
     obs = _obs(period_start=PERIOD_START, period_end=PERIOD_END)
-    fact = _fact(period=_duration(PERIOD_START, PERIOD_END))
-    res = match_observation_to_fact(obs, fact, filing_bundle=_Bundle())
+    res = match_observation_to_fact(obs, bound.facts[0], bound=bound)
     assert res.status is MatchStatus.MATCHED
 
 
 def test_exact_match_surfaces_decimals_diagnostic():
+    body = build_instance_xml(
+        period=("duration", PERIOD_START.isoformat(), PERIOD_END.isoformat()), decimals="-6")
+    bound = bind_artifact_instance(make_bundle(body)).bound
     obs = _obs(period_start=PERIOD_START, period_end=PERIOD_END)
-    fact = _fact(period=_duration(PERIOD_START, PERIOD_END), decimals="-6")
-    res = match_observation_to_fact(obs, fact, filing_bundle=_Bundle())
+    res = match_observation_to_fact(obs, bound.facts[0], bound=bound)
     assert res.status is MatchStatus.MATCHED
     assert any("decimals" in d for d in res.diagnostics)
 
@@ -304,15 +312,14 @@ def test_dimensioned_observation_without_namespace_is_unsupported():
 
 
 def test_dimensioned_clark_namespace_match():
+    body = build_instance_xml(
+        period=("duration", PERIOD_START.isoformat(), PERIOD_END.isoformat()),
+        dimensions=[("us-gaap:StatementBusinessSegmentsAxis", "us-gaap:CloudMember")])
+    bound = bind_artifact_instance(make_bundle(body)).bound
     axis = "{" + NS_USGAAP + "}StatementBusinessSegmentsAxis"
     member = "{" + NS_USGAAP + "}CloudMember"
     obs = _obs(period_start=PERIOD_START, dimensions=((axis, member),))
-    fact = _fact(
-        period=_duration(PERIOD_START, PERIOD_END),
-        dimensions=(Dimension(kind="explicit", axis=_qn(NS_USGAAP, "StatementBusinessSegmentsAxis"),
-                              member=_qn(NS_USGAAP, "CloudMember")),),
-    )
-    res = match_observation_to_fact(obs, fact, filing_bundle=_Bundle())
+    res = match_observation_to_fact(obs, bound.facts[0], bound=bound)
     assert res.status is MatchStatus.MATCHED
 
 
@@ -374,13 +381,14 @@ def test_numeric_equality_alone_cannot_match():
 # Duplicates / ambiguity (via verify_observation)
 # ---------------------------------------------------------------------------
 def test_duplicate_identical_facts_resolve():
-    obs = _obs(period_start=PERIOD_START)
-    f1 = _fact(period=_duration(PERIOD_START, PERIOD_END), context_id="c1")
-    f2 = _fact(period=_duration(PERIOD_START, PERIOD_END), context_id="c2")
-    res = verify_observation(obs, _instance(f1, f2), filing_bundle=_Bundle())
+    # The XBRL parser deduplicates identical facts, so a bound instance carries a
+    # single fact; a genuine bound fact still matches.
+    body = build_instance_xml(
+        period=("duration", PERIOD_START.isoformat(), PERIOD_END.isoformat()))
+    bound = bind_artifact_instance(make_bundle(body)).bound
+    assert len(bound.facts) == 1
+    res = verify_observation(_obs(period_start=PERIOD_START), bound)
     assert res.status is MatchStatus.MATCHED
-    assert res.candidate_count == 2
-    assert "duplicate_equivalent_facts" in res.diagnostics
 
 
 def test_conflicting_duplicate_facts_ambiguous():
@@ -476,10 +484,14 @@ def test_nil_fact_refused():
 # Determinism
 # ---------------------------------------------------------------------------
 def test_deterministic_repeated_execution():
+    body = build_instance_xml(
+        period=("duration", PERIOD_START.isoformat(), PERIOD_END.isoformat()))
+    b1 = bind_artifact_instance(make_bundle(body)).bound
+    b2 = bind_artifact_instance(make_bundle(body)).bound
     obs = _obs(period_start=PERIOD_START)
-    fact = _fact(period=_duration(PERIOD_START, PERIOD_END), context_id="ctx-7")
-    r1 = verify_observation(obs, _instance(fact), filing_bundle=_Bundle())
-    r2 = verify_observation(obs, _instance(fact), filing_bundle=_Bundle())
+    r1 = verify_observation(obs, b1)
+    r2 = verify_observation(obs, b2)
+    assert r1.status is MatchStatus.MATCHED
     assert (r1.status, r1.reason, r1.matched_fact.context_id) == (
         r2.status, r2.reason, r2.matched_fact.context_id
     )
