@@ -27,3 +27,9 @@ Branch `agent/t18-a03-m5-phase1a-fix2`; HEAD `4833eb0fc0cdb38b444ebf89c83c3d1b69
 ## Non-goals / limitations
 No SEC-origin authentication, no filing-identity proof, no primary-document (iXBRL) verification, no Tier-2 provenance,
 no concept→metric mapping, no valuation/SOLVED. Tier-2 is not implemented.
+
+## T215 hardening (amendment)
+Parser hardened (see `T215_PARSER_HARDENING.md` / `T215_PROGRESS.md`): scoped QName resolution, strict decimal lexical
+validation, strict duplicate equivalence, context/entity/period structural validation, strict `xsi:nil` lexical
+validation. Tests: 75 passed in `tests/test_filing_instance_facts.py`; full suite 6126 passed / 25 skipped. Still
+parser-only; non-goals unchanged.

@@ -8,6 +8,8 @@ explicit issue.
 
 from __future__ import annotations
 
+import pytest
+
 from datetime import date
 from decimal import Decimal
 
@@ -331,3 +333,225 @@ def test_nonnumeric_fact_not_treated_as_numeric():
     assert f.numeric is False
     assert f.value is None
     assert f.lexical_value == "Apple Inc."
+
+
+# ===========================================================================
+# T215 hardening
+# ===========================================================================
+def _rev(lexical, *, ctx="c1", unit="usd", attrs=""):
+    return f'<us-gaap:Revenues contextRef="{ctx}" unitRef="{unit}"{attrs}>{lexical}</us-gaap:Revenues>'
+
+
+# --- Fix 1: namespace-scoped QName resolution -----------------------------
+def test_prefix_rebinding_resolves_per_scope():
+    body = (
+        '<xbrli:context id="cA"><xbrli:entity>'
+        '<xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+        "</xbrli:entity><xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        '<xbrli:segment><xbrldi:explicitMember dimension="p:AxisA">p:MemberA</xbrldi:explicitMember></xbrli:segment>'
+        "</xbrli:context>"
+        '<xbrli:context id="cB"><xbrli:entity>'
+        '<xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+        "</xbrli:entity><xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        '<xbrli:segment xmlns:p="urn:B"><xbrldi:explicitMember dimension="p:AxisB">p:MemberB</xbrldi:explicitMember></xbrli:segment>'
+        "</xbrli:context>"
+        + UNIT_USD
+        + _rev("1", ctx="cA")
+        + _rev("2", ctx="cB")
+    )
+    r = parse_consolidated_facts(_wrap(body, extra_ns='xmlns:p="urn:A"'))
+    assert r.ok, r.issues
+    by_ctx = {f.context_id: f for f in r.facts}
+    (dimA,) = by_ctx["cA"].context.dimensions
+    (dimB,) = by_ctx["cB"].context.dimensions
+    assert dimA.axis == QName("urn:A", "AxisA")
+    assert dimA.member == QName("urn:A", "MemberA")
+    assert dimB.axis == QName("urn:B", "AxisB")
+    assert dimB.member == QName("urn:B", "MemberB")
+
+
+def test_unprefixed_qname_uses_default_namespace():
+    unit = '<xbrli:unit id="u"><xbrli:measure xmlns="urn:def">Foo</xbrli:measure></xbrli:unit>'
+    body = CTX_INSTANT + unit + '<us-gaap:Revenues contextRef="c1" unitRef="u">7</us-gaap:Revenues>'
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    u = r.facts[0].unit
+    assert u is not None
+    assert u.numerator == (QName("urn:def", "Foo"),)
+
+
+def test_unresolved_prefix_produces_issue_and_rejects_fact():
+    ctx = (
+        '<xbrli:context id="c1"><xbrli:entity>'
+        '<xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+        "</xbrli:entity><xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        '<xbrli:segment><xbrldi:explicitMember dimension="nosuch:Axis">nosuch:Member</xbrldi:explicitMember></xbrli:segment>'
+        "</xbrli:context>"
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "UNRESOLVED_QNAME_PREFIX" in _codes(r)
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+def test_same_local_name_two_namespaces_distinct():
+    body = CTX_INSTANT + UNIT_USD + (
+        '<us-gaap:Revenues contextRef="c1" unitRef="usd">111</us-gaap:Revenues>'
+        '<custom:Revenues contextRef="c1" unitRef="usd">222</custom:Revenues>'
+    )
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    concepts = {f.concept for f in r.facts}
+    assert QName(US_GAAP, "Revenues") in concepts
+    assert QName(CUSTOM, "Revenues") in concepts
+    assert QName(US_GAAP, "Revenues") != QName(CUSTOM, "Revenues")
+
+
+# --- Fix 2: strict XML Schema decimal lexical validation -------------------
+@pytest.mark.parametrize(
+    "lex", ["0", "+5", "-0", ".5", "5.", "00012", "3.14", "-0.00", "123456789012345678901234567890"]
+)
+def test_valid_decimal_lexical_forms(lex):
+    r = parse_consolidated_facts(_wrap(CTX_INSTANT + UNIT_USD + _rev(lex)))
+    assert r.ok, r.issues
+    (f,) = r.facts
+    assert f.value == Decimal(lex)
+    assert f.lexical_value == lex
+
+
+@pytest.mark.parametrize(
+    "lex",
+    ["1E3", "1e3", "1_000", "NaN", "INF", "-Infinity", "", "+", "-", ".", "1.2.3",
+     "0x10", "1,000", "1 2", "--5", "+-5"],
+)
+def test_invalid_decimal_lexical_forms(lex):
+    r = parse_consolidated_facts(_wrap(CTX_INSTANT + UNIT_USD + _rev(lex)))
+    assert "MALFORMED_NUMERIC_VALUE" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+# --- Fix 3: strict duplicate-fact equivalence ------------------------------
+def test_conflict_on_decimals_difference():
+    body = CTX_INSTANT + UNIT_USD + (
+        _rev("100", attrs=' decimals="-6"') + _rev("100", attrs=' decimals="-3"')
+    )
+    r = parse_consolidated_facts(_wrap(body))
+    assert "CONFLICTING_DUPLICATE_FACT" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+def test_conflict_on_lexical_difference_same_decimal():
+    body = CTX_INSTANT + UNIT_USD + _rev("1.0") + _rev("1.00")
+    r = parse_consolidated_facts(_wrap(body))
+    assert Decimal("1.0") == Decimal("1.00")
+    assert "CONFLICTING_DUPLICATE_FACT" in _codes(r)
+    assert r.facts == ()
+
+
+def test_conflict_nil_vs_numeric():
+    body = CTX_INSTANT + UNIT_USD + (
+        '<us-gaap:Revenues contextRef="c1" unitRef="usd" xsi:nil="true"/>' + _rev("100")
+    )
+    r = parse_consolidated_facts(_wrap(body))
+    assert "CONFLICTING_DUPLICATE_FACT" in _codes(r)
+    assert r.facts == ()
+
+
+# --- Fix 4: context / entity / period structural validation ----------------
+def _ctx(inner, cid="c1"):
+    return f'<xbrli:context id="{cid}">{inner}</xbrli:context>'
+
+
+_ENTITY_OK = (
+    '<xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier></xbrli:entity>'
+)
+_PERIOD_INSTANT = "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+
+
+def _ctx_case(code, inner):
+    body = _ctx(inner) + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert code in _codes(r), (code, _codes(r))
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+def test_context_missing_entity():
+    _ctx_case("CONTEXT_MISSING_ENTITY", _PERIOD_INSTANT)
+
+
+def test_context_missing_identifier():
+    _ctx_case("CONTEXT_MISSING_IDENTIFIER", "<xbrli:entity></xbrli:entity>" + _PERIOD_INSTANT)
+
+
+def test_context_blank_scheme():
+    ent = '<xbrli:entity><xbrli:identifier scheme="">0000320193</xbrli:identifier></xbrli:entity>'
+    _ctx_case("CONTEXT_INVALID_IDENTIFIER", ent + _PERIOD_INSTANT)
+
+
+def test_context_blank_identifier_value():
+    ent = '<xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">   </xbrli:identifier></xbrli:entity>'
+    _ctx_case("CONTEXT_INVALID_IDENTIFIER", ent + _PERIOD_INSTANT)
+
+
+def test_context_missing_period():
+    _ctx_case("CONTEXT_MISSING_PERIOD", _ENTITY_OK)
+
+
+def test_context_invalid_date():
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + "<xbrli:period><xbrli:instant>2023-13-40</xbrli:instant></xbrli:period>")
+
+
+def test_context_instant_and_duration_mixed():
+    period = (
+        "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant>"
+        "<xbrli:startDate>2022-10-01</xbrli:startDate><xbrli:endDate>2023-09-30</xbrli:endDate></xbrli:period>"
+    )
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + period)
+
+
+def test_context_duration_missing_end():
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + "<xbrli:period><xbrli:startDate>2022-10-01</xbrli:startDate></xbrli:period>")
+
+
+def test_context_duration_invalid_order():
+    period = "<xbrli:period><xbrli:startDate>2023-09-30</xbrli:startDate><xbrli:endDate>2022-10-01</xbrli:endDate></xbrli:period>"
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + period)
+
+
+def test_context_multiple_period_declarations():
+    period = "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant><xbrli:instant>2023-06-30</xbrli:instant></xbrli:period>"
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + period)
+
+
+# --- Fix 5: strict xsi:nil boolean lexical validation ----------------------
+@pytest.mark.parametrize("lex,expect_nil", [("true", True), ("1", True), ("false", False), ("0", False)])
+def test_valid_nil_lexicals(lex, expect_nil):
+    text = "" if expect_nil else "100"
+    body = CTX_INSTANT + UNIT_USD + (
+        f'<us-gaap:Revenues contextRef="c1" unitRef="usd" xsi:nil="{lex}">{text}</us-gaap:Revenues>'
+    )
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (f,) = r.facts
+    assert f.is_nil is expect_nil
+    if expect_nil:
+        assert f.value is None
+    else:
+        assert f.value == Decimal("100")
+
+
+@pytest.mark.parametrize("lex", ["yes", "TRUE", "True", "2", "-1", "t", "f", ""])
+def test_invalid_nil_lexicals_are_refused(lex):
+    body = CTX_INSTANT + UNIT_USD + (
+        f'<us-gaap:Revenues contextRef="c1" unitRef="usd" xsi:nil="{lex}">100</us-gaap:Revenues>'
+    )
+    r = parse_consolidated_facts(_wrap(body))
+    assert "INVALID_XSI_NIL" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False

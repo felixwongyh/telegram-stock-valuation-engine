@@ -74,3 +74,11 @@ This parser does **not** authenticate SEC origin, prove filing identity, verify 
 correspondence, or establish Tier-2 provenance. It does not interpret Inline XBRL `scale`/`sign` (a separate task), does not
 map concepts to metrics, does not assemble PIT cutoffs, and performs no valuation/SOLVED logic. Tier-2 is **not**
 implemented; this is only an isolated parsing primitive.
+
+## T215 hardening amendment
+The parser was hardened by T215 (see `T215_PARSER_HARDENING.md`): namespace-scoped QName resolution (prefix rebinding +
+default namespace via a scoped `iterparse` stack), strict XML Schema `decimal` lexical validation (no exponent /
+underscores / NaN / Infinity), strict duplicate-fact equivalence (lexical/value/decimals/nil differences are conflicts),
+context/entity/period structural validation (malformed contexts reject their facts), and strict `xsi:nil` boolean lexical
+validation (`true/false/1/0` only; invalid lexicals refused, never treated as `false`). Tests: 75 in
+`tests/test_filing_instance_facts.py`. Still parser-only; the non-goals above are unchanged.
