@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -14,6 +15,38 @@ if str(ROOT) not in sys.path:
 
 from data import FinancialNormalizer, SyntheticDataProvider, DataValidator
 from classification.classifier import BusinessClassifier
+
+
+@pytest.fixture(autouse=True)
+def _inject_test_verifier_trust(monkeypatch):
+    """T165 — inject test trust via a scoped monkeypatch, never via env vars.
+
+    The production ``_trusted_public_key`` is left untouched; we replace the
+    module attribute only for the duration of each test. The wrapper honours a
+    real production anchor, production-only mode, and a malformed anchor, and
+    only falls back to the ephemeral test key when no production trust is
+    configured. ``monkeypatch`` restores the original afterwards, so nothing
+    leaks into other tests, and a clean subprocess never inherits this trust.
+    """
+    import os
+
+    import analysis.evidence_context_builder as ecb
+    from analysis.production_signer import ENV_VERIFIER_MODULUS, require_production_signer
+    from tests.support.t33_provenance import TEST_PUBLIC_KEY
+
+    real = ecb._trusted_public_key
+
+    def _patched():
+        anchor = real()
+        if anchor is not None:
+            return anchor
+        if require_production_signer():
+            return None
+        if str(os.environ.get(ENV_VERIFIER_MODULUS, "")).strip():
+            return None  # malformed production anchor -> fail closed
+        return TEST_PUBLIC_KEY
+
+    monkeypatch.setattr(ecb, "_trusted_public_key", _patched)
 
 
 @pytest.fixture(scope="session")

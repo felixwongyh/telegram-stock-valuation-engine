@@ -501,6 +501,19 @@ class SecEdgarClient:
         url = _COMPANYFACTS_URL.format(cik=c)
         return self._fetch(url, source_id=f"sec:companyfacts:{c}")
 
+    def fetch_raw(self, url: str, *, source_id: Optional[str] = None) -> SecOutcome:
+        """Fetch an arbitrary payload (e.g. an XBRL instance XML) verbatim.
+
+        Unlike :meth:`fetch_companyfacts`/:meth:`fetch_submissions` this does NOT
+        require the body to be JSON — the exact bytes are preserved with their
+        ``sha256`` so a caller can bind the real source payload identity. The URL
+        is trusted only insofar as the caller (the ingestion boundary) supplies it;
+        this method never invents a source identity.
+        """
+        if not isinstance(url, str) or not url:
+            return self._invalid(url, "raw", "url")
+        return self._fetch(url, source_id=source_id or f"sec:raw:{url}", raw=True)
+
     # -- internals -------------------------------------------------------
     def _invalid(self, value: Any, kind: str, field_name: str) -> SecOutcome:
         return SecOutcome(
@@ -526,7 +539,7 @@ class SecEdgarClient:
 
         return httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0))
 
-    def _fetch(self, url: str, *, source_id: str) -> SecOutcome:
+    def _fetch(self, url: str, *, source_id: str, raw: bool = False) -> SecOutcome:
         # Client construction is inside the protected boundary: a failure here
         # (missing dependency, bad TLS config, ...) becomes an explicit non-OK
         # outcome, never an exception escaping to the caller.
@@ -564,6 +577,14 @@ class SecEdgarClient:
                 body = getattr(resp, "content", None)
 
                 if code == 200:
+                    if raw:
+                        # Preserve arbitrary bytes (e.g. XBRL XML) with sha256; the
+                        # caller validates the format. Never a JSON requirement.
+                        if not body:
+                            return self._finish(SecFetchStatus.EMPTY_BODY, url, source_id,
+                                                200, body, "HTTP 200 with empty body", attempts)
+                        return self._finish(SecFetchStatus.OK, url, source_id,
+                                            200, body, "", attempts)
                     return self._classify_success(url, source_id, body, attempts)
 
                 # All 5xx are SERVER_ERROR; only the transient subset retries.

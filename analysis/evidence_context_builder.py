@@ -13,12 +13,14 @@ different financial data.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+import os
+import re
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from config import CURRENCY_RISK_FREE_RATES
 from analysis.metric_reconciliation import (
@@ -35,14 +37,18 @@ from analysis.metric_reconciliation import (
     reconcile_material_metrics,
     select_annual_observation,
     select_balance_sheet_observations,
+    select_balance_sheet_snapshot,
     select_mutually_exclusive_debt,
 )
 from analysis.valuation_input_identity import canonical_json
 from analysis.valuation_qualification import (
-    QualificationStatus,
     ValuationEvidenceContext,
     qualify_valuation_inputs,
 )
+
+#: Marker status: production SEC evidence ingestion is not implemented. Exported
+#: so callers can test for it; no ingestion path produces a trusted context.
+PRODUCTION_EVIDENCE_INGESTION_NOT_IMPLEMENTED = "PRODUCTION_EVIDENCE_INGESTION_NOT_IMPLEMENTED"
 
 #: T37 R-1 — financial metrics that materially drive the reverse-DCF projection
 #: (NOPAT = operating_income x (1 - tax); FCF adds back D&A; capex is the cash
@@ -71,40 +77,52 @@ SUPPORTED_CURRENCIES = frozenset(CURRENCY_RISK_FREE_RATES)
 
 EVIDENCE_CONTEXT_IDENTITY_SCHEMA = "t33-evidence-context-identity-v1"
 
-#: Test-only RSA public key used to verify attestations produced by the isolated
-#: test-support module. Production has no signing key or issuance path: until a
-#: genuine M1-M5 ingestion boundary exists, ordinary callers cannot produce an
-#: attestation and their contexts remain unqualified. The private half lives
-#: only in tests/support/t33_provenance.py.
-_ATTESTATION_PUBLIC_N = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
-_ATTESTATION_PUBLIC_E = 65537
+#: T165 — the permanently compromised test-support public modulus (its private
+#: half was previously committed). It must NEVER be trusted, even if someone
+#: configures it as the production anchor. This denylist is a *secondary*
+#: safeguard; the primary fix is that no committed private key exists and tests
+#: inject trust via monkeypatch, not via the production anchor variable.
+_KNOWN_COMPROMISED_TEST_MODULUS = 27355147342938637193319307408940603888535545545205231222115513930713380865706866529358590736491449258036143044861381549221638334827000941274770493213037435897472297653543345367467822018784479604620218883075227590058897799670836048365111839245860310943196831595297813136734435638597361537164735758958884726274471899960160679284315684507773160782781782616430550846155828350681844474691190465978702060151182559279982754360613009895911149473712638212685580346965844979416369895413560426037904426218868264029356180884856527539483299096391472240140128489042129033037439055681031851520114979389141110638508564067370255836849
 
 
 def _trusted_public_key() -> Optional[Tuple[int, int]]:
     """The (modulus, exponent) the verifier currently trusts, or ``None``.
 
-    Resolution order (fail-closed):
+    T163 — fail-closed, no built-in test key. Resolution order:
 
     1. A provisioned production public key (``UVE_ATTESTATION_PUBLIC_MODULUS``)
-       is trusted — the only key that may qualify a production result.
-    2. In production-only mode (``UVE_REQUIRE_PRODUCTION_SIGNER``) with no
-       production key configured, *nothing* is trusted, so the isolated test key
-       can never be used to qualify production evidence (T47 RA-4).
-    3. Otherwise the built-in test-support key is trusted (unit-test default).
+       is the *only* key that may ever be trusted.
+    2. A configured-but-malformed production modulus -> ``None`` (never falls
+       back to any built-in key).
+    3. Production-only mode (``UVE_REQUIRE_PRODUCTION_SIGNER``) -> ``None``.
+    4. Otherwise ``None`` — the fail-closed default.
+
+    The permanently compromised test-support key is **never** trusted here. Tests
+    that need it provision it explicitly as the production anchor via a
+    test-only fixture; no environment-variable combination restores a built-in
+    test key.
     """
     try:
         from analysis.production_signer import (
+            ENV_VERIFIER_MODULUS,
             require_production_signer,
             verifier_trust_anchor,
         )
-    except Exception:  # noqa: BLE001 - a missing signer module is fail-closed only in prod mode
-        return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
+    except Exception:  # noqa: BLE001 - a missing signer module is fail-closed
+        return None
     anchor = verifier_trust_anchor()
     if anchor is not None:
+        if anchor[0] == _KNOWN_COMPROMISED_TEST_MODULUS:
+            # T165: the known-compromised test key is never trusted, even if
+            # configured as the production anchor.
+            return None
         return anchor
+    if str(os.environ.get(ENV_VERIFIER_MODULUS, "")).strip():
+        # A production anchor is configured but unparseable/malformed: fail closed.
+        return None
     if require_production_signer():
         return None
-    return (_ATTESTATION_PUBLIC_N, _ATTESTATION_PUBLIC_E)
+    return None
 
 
 def _normalise_currency(value: Any) -> Optional[str]:
@@ -115,18 +133,26 @@ def _normalise_currency(value: Any) -> Optional[str]:
 
 
 def _looks_like_ticker(raw: str) -> bool:
-    """Whether ``raw`` is plausibly a ticker token (not a FIGI/exchange QName).
+    """Whether ``raw`` is a plausible provider (Yahoo) ticker token.
 
-    This only classifies the *refusal code*; it is not an equivalence rule. A
-    value that is not ticker-shaped (e.g. ``BBG000B9XRY4``, ``AAPL:NASDAQ``,
-    ``9988.HK``) has no trusted mapping to a ticker here and is unverifiable.
+    This classifies the *refusal code* only; it is not an equivalence rule. The
+    market-data provider accepts US-style symbols (``AAPL``, ``BRK.B``, ``BRK-B``)
+    and exchange-suffixed international symbols (``9988.HK``, ``0700.HK``,
+    ``600519.SS``). A value that is neither (e.g. ``BBG000B9XRY4``,
+    ``AAPL:NASDAQ``) has no trusted mapping to a ticker here and is unverifiable.
     """
     text = str(raw or "").strip().upper()
     if not (1 <= len(text) <= 10):
         return False
-    if not text[0].isalpha():
+    if not all(ch.isalnum() or ch in ".-" for ch in text):
         return False
-    return all(ch.isalnum() or ch in ".-" for ch in text)
+    if text[0].isalpha():
+        return True
+    # Numeric-leading international tickers require an exchange suffix
+    # (e.g. 9988.HK, 0700.HK, 600519.SS). Compare as strings so leading zeroes
+    # and exchange suffixes are preserved (never int-converted or stripped).
+    root, dot, suffix = text.rpartition(".")
+    return bool(dot) and root.isdigit() and suffix.isalpha() and 1 <= len(suffix) <= 3
 
 
 def _security_identity_issue(declared: Any, ticker: Any) -> Optional[str]:
@@ -199,12 +225,15 @@ class ProvenanceAttestation:
 
     This object is a *verifier*, not a mint. It contains only a signature; a
     caller can construct an arbitrary signature, but verification fails unless
-    the signature was produced by a trusted private key. By default the trusted
-    key is the isolated test-support key (production has no signing key). A
-    deployment may provision a production public key via
-    ``UVE_ATTESTATION_PUBLIC_MODULUS``; when ``UVE_REQUIRE_PRODUCTION_SIGNER`` is
-    set the test key is *not* trusted, so a test-only signer can never qualify a
-    production result (T47 RA-4).
+    the signature was produced by a trusted private key. By default **no key is
+    trusted** (fail-closed, T161/T163). A deployment may provision a production
+    public key via ``UVE_ATTESTATION_PUBLIC_MODULUS`` — the *only* key that can
+    ever be trusted. There is no built-in test key and no environment variable
+    that restores one; the permanently compromised test-support key is only ever
+    trusted when tests explicitly provision its public modulus as the anchor.
+    When ``UVE_REQUIRE_PRODUCTION_SIGNER`` is set nothing but a provisioned
+    production key is trusted, so a test-only signer can never qualify a
+    production result (T47 RA-4 / T163).
     """
 
     __slots__ = ("_signature",)
@@ -769,6 +798,48 @@ def _parse_date(value: Any) -> Optional[date]:
         return None
 
 
+# T179: the TTM period is represented by a *label* (``TTM(2026-09-30)``), not an
+# ISO date, so ``_parse_date`` cannot resolve it. This is the single, narrow
+# target-date contract for the valuation balance-sheet period. It accepts only
+# an exact ``TTM(<YYYY-MM-DD>)`` label, an exact ISO ``YYYY-MM-DD`` string, or an
+# already-resolved date. Anything else (None, empty, ``TTM()``, a malformed or
+# impossible date, arbitrary text that merely contains a date) resolves to
+# ``None`` — never a fallback to "today", a filing date, or a fact date.
+_TTM_LABEL_RE = re.compile(r"^TTM\((\d{4}-\d{2}-\d{2})\)$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def resolve_ttm_target_date(value: Any) -> Optional[date]:
+    """Resolve the valuation balance-sheet target date from the TTM representation.
+
+    Returns a ``date`` for a supported representation, else ``None``. This never
+    guesses: an unresolved value must fail closed at the caller (it must not be
+    silently downgraded to a period-less reconciliation).
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    label = _TTM_LABEL_RE.match(text)
+    if label is not None:
+        candidate = label.group(1)
+    elif _ISO_DATE_RE.match(text):
+        candidate = text
+    else:
+        return None
+    try:
+        return date.fromisoformat(candidate)
+    except ValueError:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # T39 A-1: annual historical evidence reconciliation.
 #
@@ -1149,10 +1220,56 @@ def reconcile_balance_sheet_for_context(data: Any, context: Any) -> Any:
     market = getattr(data, "market", None)
     ttm = getattr(data, "ttm", None)
     currency = str(getattr(ttm, "currency", "USD") or "USD") if ttm is not None else "USD"
-    period_end = _parse_date(getattr(ttm, "period_end", None)) if ttm is not None else None
+    period_end = resolve_ttm_target_date(getattr(ttm, "period_end", None)) if ttm is not None else None
     cik = str(getattr(data, "cik", "") or "")
     sec_obs = _balance_sheet_sec_observations(context)
     rows: list[MetricReconciliation] = []
+    if period_end is None:
+        # T179: without a valid target date the period contract cannot be enforced —
+        # debt selection would receive ``period_end=None`` and skip period checks.
+        # Refuse before any cash/debt selection rather than reconcile period-lessly.
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=(
+                        "TTM_TARGET_DATE_UNRESOLVED: ttm.period_end="
+                        f"{getattr(ttm, 'period_end', None)!r} could not be resolved to a "
+                        "balance-sheet date; balance-sheet reconciliation refuses"
+                    ),
+                ),
+            )
+        )
+
+    # T183: strict single-accession balance-sheet snapshot boundary. Every
+    # balance-sheet metric (cash/STI/debt/lease) must come from ONE eligible
+    # accession at the target period; multiple eligible accessions, a missing
+    # accession, an issuer mismatch, or a fact unavailable at the cutoff refuse
+    # the whole snapshot (no mixing, no backfill, no newest heuristic).
+    snapshot = select_balance_sheet_snapshot(
+        sec_obs,
+        target_period=period_end,
+        expected_cik=cik,
+        cutoff=getattr(context, "cutoff", None),
+    )
+    if not snapshot.ok:
+        return reconcile_material_metrics(
+            (
+                MetricReconciliation(
+                    metric=CanonicalMetric.TOTAL_DEBT,
+                    status=snapshot.status or MetricReconciliationStatus.UNAVAILABLE,
+                    provider_value=None,
+                    sec_value=None,
+                    relative_divergence=None,
+                    detail=f"SNAPSHOT_REFUSED: {snapshot.detail}",
+                ),
+            )
+        )
+    sec_obs = snapshot.observations
 
     # ---- Cash and cash equivalents ----
     cash_provider = getattr(market, "cash_and_equivalents", None)
@@ -1391,7 +1508,13 @@ def _validate_context(
     if allowed is None or actual_concept not in allowed:
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_SHARE_CONCEPT_MISMATCH",))
     share_period = _date_text(getattr(getattr(share_obs, "provenance", None), "period_end", None))
-    ttm_period = _date_text(getattr(getattr(data, "ttm", None), "period_end", None))
+    # T180: resolve the TTM target date (a ``TTM(...)`` label, not an ISO string) so
+    # a valid label compares as its date, and an unresolved label falls through to
+    # the explicit CONTEXT_TTM_PERIOD_UNRESOLVED refusal below.
+    _ttm_target = resolve_ttm_target_date(
+        getattr(getattr(data, "ttm", None), "period_end", None)
+    )
+    ttm_period = _ttm_target.isoformat() if _ttm_target is not None else None
     if share_period and ttm_period and share_period != ttm_period:
         return EvidenceBuildResult(status="REJECTED", reasons=("SHARE_PERIOD_MISMATCH",))
     digest = getattr(context, "provenance_digest", None)
@@ -1439,10 +1562,17 @@ def _validate_context(
     target_periods = _statement_periods(data)
     if context_periods and target_periods and not (context_periods & target_periods):
         return EvidenceBuildResult(status="REJECTED", reasons=("CONTEXT_PERIOD_MISMATCH",))
-    ttm_period = getattr(getattr(data, "ttm", None), "period_end", None)
-    if ttm_period is not None and context_periods:
-        ttm_text = ttm_period.isoformat() if hasattr(ttm_period, "isoformat") else str(ttm_period)
-        if ttm_text not in context_periods:
+    ttm = getattr(data, "ttm", None)
+    if ttm is not None:
+        ttm_date = resolve_ttm_target_date(getattr(ttm, "period_end", None))
+        if ttm_date is None:
+            # T179/T180: a present TTM with a missing or unresolvable target date
+            # must refuse, not skip the period check (``period_end is None`` used to
+            # bypass this branch entirely).
+            return EvidenceBuildResult(
+                status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_UNRESOLVED",)
+            )
+        if context_periods and ttm_date.isoformat() not in context_periods:
             return EvidenceBuildResult(
                 status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_MISMATCH",)
             )
@@ -1550,6 +1680,7 @@ def validate_snapshot_values(
     *,
     target_cik: Optional[str] = None,
     cutoff: Any = None,
+    target_ticker: Optional[str] = None,
 ) -> Tuple[str, ...]:
     """Compare a qualified M5 snapshot against the caller's target identity."""
     try:
@@ -1567,8 +1698,21 @@ def validate_snapshot_values(
             return ("SNAPSHOT_ENTITY_MISMATCH",)
         if _utc(getattr(payload, "cutoff", None)) != _utc(cutoff):
             return ("SNAPSHOT_CUTOFF_MISMATCH",)
+        # T76: bind the actual security, not merely the issuer CIK. The current
+        # target ticker is independent of the snapshot; a CIK-only snapshot or a
+        # different ticker (e.g. GOOG vs GOOGL) must fail closed.
+        _current_ticker = str(
+            target_ticker if target_ticker is not None else getattr(data, "ticker", None)
+        ).strip().upper()
+        _snapshot_ticker = str(getattr(payload, "ticker", "") or "").strip().upper()
+        if not _current_ticker:
+            return ("SNAPSHOT_TICKER_MISSING",)
+        if not _snapshot_ticker:
+            return ("SNAPSHOT_SECURITY_MISSING",)
+        if _snapshot_ticker != _current_ticker:
+            return ("SNAPSHOT_SECURITY_MISMATCH",)
         facts = require_qualified(
-            snapshot, cutoff=cutoff, entity_cik=target_cik
+            snapshot, cutoff=cutoff, entity_cik=target_cik, ticker=_current_ticker
         )
         by_name = {fact.name: fact for fact in facts}
         target_periods = _statement_periods(data)
@@ -1686,6 +1830,7 @@ def build_qualification_context(
             data,
             target_cik=target_cik,
             cutoff=cutoff,
+            target_ticker=target_ticker,
         )
         if mismatches:
             return EvidenceBuildResult(status="REJECTED", reasons=mismatches)
@@ -1795,5 +1940,6 @@ __all__ = [
     "evidence_context_digest",
     "evidence_context_payload",
     "reconcile_annual_history_for_context",
+    "resolve_ttm_target_date",
     "validate_snapshot_values",
 ]

@@ -31,10 +31,12 @@ Design principles (from the P0 spec):
 from __future__ import annotations
 
 import re
+import hashlib
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 
 from config import get_logger
 from data.identity_resolver import IdentityResolver
@@ -45,6 +47,35 @@ _DEFAULT_UA = "ValuationEngine/1.0 (research; contact@example.com)"
 _SEC_SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _SEC_FILING_INDEX = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/index.json"
 _SEC_ARCHIVE_FILE = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{name}"
+_SEC_ARCHIVE_HOST = "www.sec.gov"
+
+
+@dataclass(frozen=True)
+class FilingInstanceIdentity:
+    """Deterministic identity binding for one filing-instance payload.
+
+    Binds the SEC issuer CIK, accession, form, filing period and the exact
+    requested filing-instance URL to the SHA256 of the exact response bytes.
+
+    What this establishes: the received bytes are *unchanged* from what was
+    served (digest over the exact bytes) over an HTTPS request to the SEC host,
+    for a filing whose CIK/accession/form/period came from an independently
+    retrieved SEC submissions record and were matched against the URL.
+
+    What it does NOT establish: a SHA256 digest alone does **not** prove SEC
+    origin (it only proves byte integrity; origin rests on the HTTPS endpoint and
+    the validated submissions metadata). It also says nothing about the
+    *companyfacts* payload — a different source payload with its own identity/hash.
+    """
+
+    cik: str
+    accession: str
+    form: str
+    period: str
+    instance_url: str
+    payload_sha256: str
+    source_id: str = ""
+    size: int = 0
 
 # Share-related XBRL concepts (local names — match any taxonomy prefix).
 _SHARE_LOCALS = frozenset({
@@ -92,6 +123,10 @@ class FilingShareFact:
     filing_date: str = ""
     accession_number: str = ""
     instance_filename: str = ""
+    # T102 R-C1: the exact authenticated filing-instance identity that produced
+    # this fact. Additive; ``None`` only for legacy/non-filing callers. Not part
+    # of ``as_dict()`` to preserve serialization compatibility.
+    identity: Optional[FilingInstanceIdentity] = None
 
     @property
     def has_class_dimension(self) -> bool:
@@ -231,6 +266,7 @@ def _get_latest_filings(cik: str, forms: List[str], limit: int = 5) -> List[dict
             filing_date = date_arr[i] if i < len(date_arr) else ""
             period = period_arr[i] if i < len(period_arr) else ""
             result.append({
+                "cik": str(cik),
                 "form": form,
                 "accession": accn_clean,
                 "accession_raw": accn,
@@ -255,6 +291,124 @@ def _pick_instance(names: Sequence[str]) -> Optional[str]:
             continue
         return n
     return None
+
+
+def _normalize_cik(value: Any) -> Optional[str]:
+    text = str(value or "").strip()
+    if not text.isdigit():
+        return None
+    return str(int(text))
+
+
+def _url_identifies(url: str, cik: str, accession: str) -> bool:
+    """True iff ``url`` is an HTTPS SEC archive URL for this CIK + accession."""
+    try:
+        parsed = urlparse(str(url or ""))
+    except Exception:  # noqa: BLE001
+        return False
+    if parsed.scheme != "https" or parsed.hostname != _SEC_ARCHIVE_HOST:
+        return False
+    return f"/edgar/data/{cik}/{accession}/" in parsed.path
+
+
+def build_filing_identity(
+    *,
+    cik: Any,
+    accession: Any,
+    form: Any,
+    period: Any,
+    instance_url: Any,
+    payload_sha256: Any,
+    record: Mapping[str, Any],
+) -> Optional[FilingInstanceIdentity]:
+    """Validate a requested filing identity against the submissions record.
+
+    ``record`` is the independently retrieved SEC submissions filing record; the
+    requested cik/accession/form/period must match it exactly, and the URL must
+    identify the same issuer + accession. The digest binds the exact bytes.
+    """
+    cik_n = _normalize_cik(cik)
+    rec_cik = _normalize_cik(record.get("cik"))
+    rec_acc = str(record.get("accession") or "").strip()
+    rec_form = str(record.get("form") or "").strip()
+    rec_period = str(record.get("period") or "").strip()
+    if cik_n is None or rec_cik is None or cik_n != rec_cik:
+        return None
+    if not (rec_acc and rec_form and rec_period):
+        return None
+    if str(accession or "").strip() != rec_acc:
+        return None
+    if str(form or "").strip() != rec_form:
+        return None
+    if str(period or "").strip() != rec_period:
+        return None
+    if not _url_identifies(instance_url, rec_cik, rec_acc):
+        return None
+    digest = str(payload_sha256 or "").strip()
+    if not digest:
+        return None
+    return FilingInstanceIdentity(
+        cik=cik_n, accession=rec_acc, form=rec_form, period=rec_period,
+        instance_url=str(instance_url), payload_sha256=digest,
+    )
+
+
+def _default_sec_client() -> Optional[Any]:
+    try:
+        from data.sec_edgar_client import SecEdgarClient
+        return SecEdgarClient()
+    except Exception:  # noqa: BLE001 - missing fair-access contact → fail closed
+        return None
+
+
+def fetch_filing_instance_authenticated(
+    *,
+    record: Mapping[str, Any],
+    instance_name: Any,
+    client: Optional[Any] = None,
+) -> Optional[Tuple[bytes, FilingInstanceIdentity]]:
+    """Fetch one filing-instance XBRL payload over raw bytes; bind its identity.
+
+    Uses the trusted :class:`SecEdgarClient.fetch_raw` (verbatim bytes + sha256,
+    no JSON requirement). Fails closed — returns ``None`` — on any identity, URL,
+    fetch, empty-body or hash failure. The caller may not supply the bytes or the
+    hash. Companyfacts and filing-instance payloads keep separate identities.
+    """
+    cik_n = _normalize_cik(record.get("cik"))
+    acc = str(record.get("accession") or "").strip()
+    name = str(instance_name or "").strip()
+    if not (cik_n and acc and name):
+        return None
+    if "/" in name or "\\" in name or ".." in name:
+        return None
+    url = _SEC_ARCHIVE_FILE.format(cik=cik_n, accession=acc, name=name)
+    if not _url_identifies(url, cik_n, acc):
+        return None
+    sec = client if client is not None else _default_sec_client()
+    if sec is None:
+        return None
+    outcome = sec.fetch_raw(url, source_id=f"sec:filing-instance:{cik_n}:{acc}")
+    if outcome is None or not getattr(outcome, "ok", False):
+        return None
+    body = getattr(outcome, "body", None)
+    digest = getattr(outcome, "sha256", None)
+    if not body or not digest:
+        return None
+    if hashlib.sha256(body).hexdigest() != digest:
+        return None
+    identity = build_filing_identity(
+        cik=cik_n, accession=acc, form=record.get("form"),
+        period=record.get("period"), instance_url=url,
+        payload_sha256=digest, record=record,
+    )
+    if identity is None:
+        return None
+    return body, FilingInstanceIdentity(
+        cik=identity.cik, accession=identity.accession, form=identity.form,
+        period=identity.period, instance_url=identity.instance_url,
+        payload_sha256=identity.payload_sha256,
+        source_id=str(getattr(outcome, "source_id", "") or ""), size=len(body),
+    )
 
 
 def parse_share_facts_from_xbrl(
@@ -513,9 +667,20 @@ class FilingShareExtractor:
     _DILUTION_MEM: Dict[str, list] = {}
     _DEFAULT_CACHE = Path(__file__).resolve().parent.parent / ".cache" / "filing_share_extractor.json"
 
-    def __init__(self):
+    def __init__(self, client: Optional[Any] = None):
+        #: Optional transport (an object with ``fetch_raw(url, source_id=...)``).
+        #: Only the raw response bytes are taken from it; all hashing, hash
+        #: verification, host/path and identity validation happen in
+        #: ``fetch_filing_instance_authenticated``. Default (None) → production
+        #: ``SecEdgarClient``. This is a byte-transport seam for deterministic
+        #: tests, not a way to inject facts or identities.
+        self._client = client
         self._xml_texts: Dict[str, List[Tuple[str, str, str, str]]] = {}
         """Maps ticker → list of (xml_text, form, filing_date, accession)."""
+        self._identities: Dict[str, List[FilingInstanceIdentity]] = {}
+        """Ticker → authenticated filing-instance identity bindings (audit)."""
+        self._raw_bytes: Dict[str, List[Tuple[FilingInstanceIdentity, bytes]]] = {}
+        """Ticker → (identity, exact raw bytes) for audit (incl. decode-rejected)."""
 
     def extract(self, ticker: str, max_filings: int = 3) -> List[FilingShareFact]:
         """Extract share facts from the latest filings for ``ticker``."""
@@ -535,6 +700,8 @@ class FilingShareExtractor:
 
         all_facts: List[FilingShareFact] = []
         xml_store: List[Tuple[str, str, str, str]] = []
+        identities: List[FilingInstanceIdentity] = []
+        raw_store: List[Tuple[FilingInstanceIdentity, bytes]] = []
         for filing in filings:
             accn = filing["accession"]
             index_url = _SEC_FILING_INDEX.format(cik=cik_int, accession=accn)
@@ -547,11 +714,25 @@ class FilingShareExtractor:
             if not instance_name:
                 continue
 
-            instance_url = _SEC_ARCHIVE_FILE.format(
-                cik=cik_int, accession=accn, name=instance_name
+            # Phase A: raw-byte authenticated fetch + identity binding. No text
+            # fallback — a fetch/identity failure drops this filing (fail closed).
+            fetched = fetch_filing_instance_authenticated(
+                record=filing, instance_name=instance_name, client=self._client,
             )
-            xml_text = _fetch_text(instance_url)
-            if not xml_text:
+            if fetched is None:
+                continue
+            xml_bytes, _identity = fetched
+            if _identity is None:
+                # No structural identity → drop the filing; never guess.
+                continue
+            identities.append(_identity)
+            raw_store.append((_identity, xml_bytes))
+            # R-C2: strict UTF-8 over the exact verified bytes. A decode failure
+            # drops this filing (no replacement/lossy decoding, no text fallback).
+            try:
+                xml_text = xml_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                log.debug("filing %s: non-UTF-8 instance bytes rejected", accn)
                 continue
 
             # Store XML text for dilution extraction (Phase 1.4)
@@ -564,9 +745,12 @@ class FilingShareExtractor:
                 accession_number=filing["accession_raw"],
                 instance_filename=instance_name,
             )
-            all_facts.extend(facts)
+            # R-C1: structurally bind each fact to this filing's identity.
+            all_facts.extend(replace(f, identity=_identity) for f in facts)
 
         self._xml_texts[ticker] = xml_store
+        self._identities[ticker] = identities
+        self._raw_bytes[ticker] = raw_store
         self._MEM[ticker] = all_facts
         return all_facts
 

@@ -9,11 +9,15 @@ refuses when it is absent, inconsistent or unverifiable — never QUALIFIED.
 
 from __future__ import annotations
 
+import pytest
+
 from analysis.evidence_context_builder import (
+    build_qualification_context,
     context_provenance_digest,
     evidence_context_payload,
 )
 from analysis.valuation_qualification import ValuationEvidenceContext
+from data.models import FinancialData, FinancialStatement, MarketData
 from tests.test_t61_sec_provenance_boundary import _CUTOFF
 from tests.test_t70_builder_contract import _build, _data
 
@@ -85,10 +89,12 @@ class TestMissingAndUnverifiableIdentity:
             monkeypatch, _data(ticker="AAPL", security_identifier="BBG000B9XRY4")
         ) == ("SECURITY_IDENTITY_UNVERIFIABLE",)
 
-    def test_adr_vs_ordinary_unverifiable(self, monkeypatch):
+    def test_adr_vs_ordinary_refused(self, monkeypatch):
+        # 9988.HK is a ticker-shaped international symbol; a distinct ADR (BABA)
+        # is a different security -> mismatch (still a refusal, never QUALIFIED).
         assert _reasons(
             monkeypatch, _data(ticker="BABA", security_identifier="9988.HK"), ticker="BABA"
-        ) == ("SECURITY_IDENTITY_UNVERIFIABLE",)
+        ) == ("SECURITY_IDENTIFIER_MISMATCH",)
 
     def test_distinct_share_classes_refused(self, monkeypatch):
         assert _reasons(
@@ -122,3 +128,125 @@ class TestIdentityFingerprint:
         assert context_provenance_digest(self._ctx("AAPL")) == context_provenance_digest(
             self._ctx("AAPL")
         )
+
+
+# ===========================================================================
+# T74 R1 — international (exchange-suffixed, numeric-leading) ticker formats
+# ===========================================================================
+class TestInternationalTickers:
+    @pytest.mark.parametrize(
+        "tkr", ["AAPL", "BRK.B", "9988.HK", "0700.HK", "600519.SS", "7203.T"]
+    )
+    def test_consistent_identifier_passes_identity(self, monkeypatch, tkr):
+        built, _, _ = _build(
+            monkeypatch, _data(ticker=tkr, security_identifier=tkr), ticker=tkr
+        )
+        assert built.status == "REJECTED"
+        assert tuple(built.reasons) == ("CONTEXT_SHARE_CONCEPT_MISSING",)
+
+    def test_7203T_suffix_intact_and_distinct(self, monkeypatch):
+        # Different exchange suffix, same numeric root -> mismatch (suffix kept).
+        assert _reasons(
+            monkeypatch,
+            _data(ticker="7203.T", security_identifier="7203.SZ"),
+            ticker="7203.T",
+        ) == ("SECURITY_IDENTIFIER_MISMATCH",)
+        # Bare numeric root (no suffix) is not a supported ticker -> unverifiable
+        # (never int-coerced into a match).
+        assert _reasons(
+            monkeypatch,
+            _data(ticker="7203.T", security_identifier="7203"),
+            ticker="7203.T",
+        ) == ("SECURITY_IDENTITY_UNVERIFIABLE",)
+
+    def test_numeric_leading_distinct_refused(self, monkeypatch):
+        assert _reasons(
+            monkeypatch,
+            _data(ticker="9988.HK", security_identifier="0700.HK"),
+            ticker="9988.HK",
+        ) == ("SECURITY_IDENTIFIER_MISMATCH",)
+
+    def test_leading_zero_not_stripped(self, monkeypatch):
+        # 0700.HK must not collapse to 700.HK (no int conversion / zero stripping).
+        assert _reasons(
+            monkeypatch,
+            _data(ticker="0700.HK", security_identifier="700.HK"),
+            ticker="0700.HK",
+        ) == ("SECURITY_IDENTIFIER_MISMATCH",)
+
+    def test_exchange_qualified_colon_unverifiable(self, monkeypatch):
+        assert _reasons(
+            monkeypatch, _data(ticker="AAPL", security_identifier="AAPL:NASDAQ")
+        ) == ("SECURITY_IDENTITY_UNVERIFIABLE",)
+
+    def test_figi_like_unverifiable(self, monkeypatch):
+        assert _reasons(
+            monkeypatch, _data(ticker="AAPL", security_identifier="BBG000B9XRY4")
+        ) == ("SECURITY_IDENTITY_UNVERIFIABLE",)
+
+
+# ===========================================================================
+# T74 R3 — data-side identity mismatch via the qualification_context branch
+# ===========================================================================
+def _minimal_data(*, market_security: str) -> FinancialData:
+    data = FinancialData(
+        ticker="AAPL",
+        market=MarketData(currency="USD", current_price=180.0),
+        ttm=FinancialStatement(period_end="2023-09-30", currency="USD", revenue=100e9),
+        annual_income=[
+            FinancialStatement(period_end="2023-09-30", currency="USD", revenue=100e9)
+        ],
+    )
+    data.market.security_identifier = market_security
+    return data
+
+
+def _minimal_context(*, sec_id: str) -> ValuationEvidenceContext:
+    return ValuationEvidenceContext(
+        cutoff=_CUTOFF,
+        ticker="AAPL",
+        currency="USD",
+        security_identifier=sec_id,
+        share_basis="ttm",
+        source_records={
+            "0000320193-23-000106": {
+                "cik": "320193",
+                "period_end": "2023-09-30",
+                "filed": "2023-11-03",
+                "source_sha256": "x",
+                "unit": "USD",
+            }
+        },
+    )
+
+
+class TestDataSideIdentityMismatch:
+    def test_data_side_mismatch_refused(self):
+        # Context consistent (AAPL), data inconsistent (MSFT) -> the data-side
+        # identity check must independently refuse. Reaches the identity gate
+        # (currency/cutoff/CIK/ticker pass) — not an unrelated missing-data gate.
+        built = build_qualification_context(
+            _minimal_data(market_security="MSFT"),
+            ticker="AAPL",
+            cutoff=_CUTOFF,
+            qualification_context=_minimal_context(sec_id="AAPL"),
+            target_cik="320193",
+        )
+        assert tuple(built.reasons) == ("SECURITY_IDENTIFIER_MISMATCH",)
+        assert built.status == "REJECTED"
+        assert built.status != "QUALIFIED"
+        assert built.context is None
+
+    def test_context_side_mismatch_refused(self):
+        # Context inconsistent (MSFT), data consistent (AAPL) -> the context-side
+        # identity check must independently refuse.
+        built = build_qualification_context(
+            _minimal_data(market_security="AAPL"),
+            ticker="AAPL",
+            cutoff=_CUTOFF,
+            qualification_context=_minimal_context(sec_id="MSFT"),
+            target_cik="320193",
+        )
+        assert tuple(built.reasons) == ("SECURITY_IDENTIFIER_MISMATCH",)
+        assert built.status == "REJECTED"
+        assert built.context is None

@@ -29,7 +29,7 @@ provider values. It performs no I/O and never invents a fact.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
@@ -273,6 +273,22 @@ class MetricReconciliationStatus(str, Enum):
     CONCEPT_OVERLAP = "CONCEPT_OVERLAP"
     # T43 RA-1a: duplicate facts, or no unique mutually-exclusive representation.
     AMBIGUOUS_SELECTION = "AMBIGUOUS_SELECTION"
+    # T183: more than one eligible accession remained for a balance-sheet
+    # snapshot. Combining them (or picking the newest) would mix filings.
+    CROSS_ACCESSION_AMBIGUOUS = "CROSS_ACCESSION_AMBIGUOUS"
+    # T185: one eligible accession carried more than one actual period_end within
+    # the ±5-day window. A snapshot must be one exact period (no nearest pick).
+    MIXED_PERIOD = "MIXED_PERIOD"
+    # T188: the filing role is not positively established as ORIGINAL (an
+    # amendment, unknown form, missing role metadata, or contradictory
+    # form-vs-role). Amendment supersession is not implemented; refuse.
+    FILING_ROLE_NOT_ORIGINAL = "FILING_ROLE_NOT_ORIGINAL"
+    # T191: the (ORIGINAL) filing is not a financial-statement filing that
+    # reports a balance sheet (e.g. 8-K/6-K/S-1/S-3/proxy/prospectus). Refuse.
+    FILING_NOT_FINANCIAL_STATEMENT = "FILING_NOT_FINANCIAL_STATEMENT"
+    # T193: one accession carries more than one distinct normalized filing form.
+    # A single accession is one filing identity and must have one form. Refuse.
+    FILING_FORM_INCONSISTENT = "FILING_FORM_INCONSISTENT"
     # T45 RA-6: a selected debt amount (provider total or SEC component) is
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
@@ -319,6 +335,14 @@ class MetricObservation:
     filed: Optional[date] = None
     dimensional: bool = False
     amended: bool = False
+    #: T183: conservative public-availability instant (UTC), copied from the
+    #: source ``FilingFactObservation`` so the snapshot boundary can enforce the
+    #: valuation cutoff without reconstructing the observation.
+    availability: Optional[datetime] = None
+    #: T188: canonical filing role ("ORIGINAL"/"AMENDMENT"/"UNKNOWN"), copied
+    #: from ``SecProvenance.amendment_role`` (``classify_form``). ``None`` means
+    #: the metadata was not propagated (never treated as ORIGINAL).
+    amendment_role: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -697,6 +721,18 @@ def detect_operating_income_substitution(
     )
 
 
+def _amendment_role_value(prov: Any) -> Optional[str]:
+    """Canonical filing role from the SEC provenance (never inferred from a bool)."""
+    if prov is None:
+        return None
+    role = getattr(prov, "amendment_role", None)
+    if role is None:
+        return None
+    value = getattr(role, "value", role)
+    text = str(value).strip().upper()
+    return text or None
+
+
 def observation_from_fact(fact: Any, metric: CanonicalMetric, *, period_type: str = "ttm") -> MetricObservation:
     """Adapt a :class:`data.filing_facts.FilingFactObservation` to a metric obs."""
     prov = getattr(fact, "provenance", None)
@@ -716,6 +752,8 @@ def observation_from_fact(fact: Any, metric: CanonicalMetric, *, period_type: st
         filed=_as_date(getattr(prov, "filed", None)),
         dimensional=bool(getattr(prov, "frame", None) and "Q" not in str(getattr(prov, "frame", ""))),
         amended=("amend" in str(getattr(prov, "form", "")).lower()),
+        availability=getattr(fact, "availability", None),
+        amendment_role=_amendment_role_value(prov),
     )
 
 
@@ -1037,6 +1075,279 @@ def select_balance_sheet_observations(
     return tuple(candidates)
 
 
+@dataclass(frozen=True)
+class BalanceSheetSnapshot:
+    """T183 strict single-accession balance-sheet snapshot outcome.
+
+    ``status is None`` and ``accession`` set ⇒ exactly one eligible accession;
+    ``observations`` is the target-period subset from that accession.
+    ``status`` set ⇒ refused; ``candidates`` carries every observation considered
+    (nothing is silently dropped) and ``detail`` is a deterministic diagnostic.
+    """
+
+    observations: Tuple[MetricObservation, ...] = ()
+    accession: Optional[str] = None
+    status: Optional[MetricReconciliationStatus] = None
+    detail: str = ""
+    candidates: Tuple[MetricObservation, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.status is None and self.accession is not None and bool(self.observations)
+
+
+def _norm_snapshot_cik(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return text.lstrip("0") or "0"
+
+
+#: T191: filings that report a periodic balance sheet. Only these may supply
+#: balance-sheet snapshot observations. 8-K/6-K (event-driven current reports),
+#: S-1/S-3/S-4/S-11 (registration), DEF 14A (proxy) and 424B* (prospectus) are
+#: ineligible pending resolution; unknown/blank/malformed forms are ineligible.
+BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS = frozenset({
+    "10-K", "10-Q", "10-KT", "10-QT", "20-F", "40-F",
+})
+
+
+def _financial_statement_eligible(form: Any) -> bool:
+    """T191: True only for a periodic financial-statement filing form."""
+    if not isinstance(form, str):
+        return False
+    return form.strip().upper() in BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS
+
+
+def _original_filing_role(o: MetricObservation) -> Tuple[bool, str]:
+    """T188: require a positively-established ORIGINAL filing role.
+
+    Reuses the canonical ``classify_form``; refuses AMENDMENT/UNKNOWN/missing and
+    contradictory form-vs-role metadata. Never infers ORIGINAL from a default
+    boolean, a missing field, or accession chronology.
+    """
+    from data.filing_facts import classify_form  # lazy import: no cycle
+
+    canonical = classify_form(o.form).value.upper()  # ORIGINAL / AMENDMENT / UNKNOWN
+    role = o.amendment_role
+    if role is not None and str(role).strip():
+        role_norm = str(role).strip().upper()
+        if role_norm != canonical:
+            return (
+                False,
+                "FILING_ROLE_NOT_ORIGINAL: contradictory "
+                f"form={o.form!r} role={role_norm} canonical={canonical}",
+            )
+        effective = role_norm
+    else:
+        effective = canonical
+    if effective != "ORIGINAL":
+        return (False, f"FILING_ROLE_NOT_ORIGINAL: role={effective} form={o.form!r}")
+    return (True, "")
+
+
+def select_balance_sheet_snapshot(
+    observations: Sequence[MetricObservation],
+    *,
+    target_period: Optional[date],
+    expected_cik: Optional[str] = None,
+    cutoff: Optional[datetime] = None,
+    slack_days: int = 5,
+) -> BalanceSheetSnapshot:
+    """Strict, fail-closed single-accession balance-sheet snapshot selector.
+
+    Retains only the target-period observations from **exactly one** accession.
+    It refuses (never mixes, never backfills, never picks the newest, never
+    orders by accession string) when the accession is missing, when more than one
+    accession is eligible, when the issuer is missing/mismatched, when the target
+    period is absent, or when a fact is unavailable at the valuation cutoff.
+    """
+    obs = tuple(observations)
+    if target_period is None:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.PERIOD_MISMATCH,
+            detail="TARGET_PERIOD_REQUIRED: a balance-sheet target period is mandatory",
+            candidates=obs,
+        )
+    # 0. Missing period identity fails closed (never silently excluded).
+    missing_period = tuple(o for o in obs if o.period_end is None)
+    if missing_period:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.PERIOD_MISMATCH,
+            detail=(
+                f"PERIOD_IDENTITY_MISSING: {len(missing_period)} balance-sheet "
+                "observation(s) have no period_end; the snapshot fails closed "
+                "rather than excluding them"
+            ),
+            candidates=obs,
+        )
+    # 1. Target-period filter (5-day slack); never infer/substitute a period.
+    period_matched = tuple(
+        o for o in obs
+        if o.period_end is not None
+        and abs((o.period_end - target_period).days) <= slack_days
+    )
+    if not period_matched:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.UNAVAILABLE,
+            detail=(
+                "NO_ELIGIBLE_OBSERVATIONS: no balance-sheet fact at target "
+                f"period {target_period.isoformat()}"
+            ),
+            candidates=obs,
+        )
+    # 2. Issuer consistency (expected identity when provided; never combine issuers).
+    expected = _norm_snapshot_cik(expected_cik)
+    seen_ciks: set = set()
+    for o in period_matched:
+        cik = _norm_snapshot_cik(o.cik)
+        if not cik:
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.ISSUER_MISMATCH,
+                detail="ISSUER_MISSING: a balance-sheet fact has no CIK",
+                candidates=period_matched,
+            )
+        if expected and cik != expected:
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.ISSUER_MISMATCH,
+                detail=f"ISSUER_MISMATCH: fact CIK {cik} != expected {expected}",
+                candidates=period_matched,
+            )
+        seen_ciks.add(cik)
+    if len(seen_ciks) > 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.ISSUER_MISMATCH,
+            detail=f"ISSUER_MISMATCH: observations span issuers {sorted(seen_ciks)}",
+            candidates=period_matched,
+        )
+    issuer_matched = period_matched
+    # 3. Filing availability at the valuation cutoff (never period_end as availability).
+    if cutoff is not None:
+        if not isinstance(cutoff, datetime) or cutoff.tzinfo is None:
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.UNAVAILABLE,
+                detail="CUTOFF_INVALID: a tz-aware cutoff is required for the snapshot",
+                candidates=issuer_matched,
+            )
+        cutoff_utc = cutoff.astimezone(timezone.utc)
+        available = []
+        for o in issuer_matched:
+            avail = getattr(o, "availability", None)
+            if not isinstance(avail, datetime) or avail.tzinfo is None:
+                return BalanceSheetSnapshot(
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    detail=(
+                        "AVAILABILITY_MISSING: a balance-sheet fact has no "
+                        "timezone-aware availability at the valuation cutoff"
+                    ),
+                    candidates=issuer_matched,
+                )
+            if avail.astimezone(timezone.utc) > cutoff_utc:
+                return BalanceSheetSnapshot(
+                    status=MetricReconciliationStatus.UNAVAILABLE,
+                    detail=(
+                        "NOT_AVAILABLE_AT_CUTOFF: a balance-sheet fact becomes "
+                        f"available {avail.astimezone(timezone.utc).isoformat()} "
+                        f"after cutoff {cutoff_utc.isoformat()}"
+                    ),
+                    candidates=issuer_matched,
+                )
+            available.append(o)
+        issuer_matched = tuple(available)
+    # 4. Strict accession consistency.
+    for o in issuer_matched:
+        if not str(o.accession or "").strip():
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.ACCESSION_MISMATCH,
+                detail="ACCESSION_MISSING: a balance-sheet fact has no accession identity",
+                candidates=issuer_matched,
+            )
+    accessions = sorted({str(o.accession).strip() for o in issuer_matched})
+    if len(accessions) > 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.CROSS_ACCESSION_AMBIGUOUS,
+            detail=(
+                "CROSS_ACCESSION_AMBIGUOUS: multiple eligible accessions at the "
+                f"target period {sorted(accessions)}; a single-accession snapshot "
+                "is required (no supersession/newest heuristic)"
+            ),
+            candidates=issuer_matched,
+        )
+    accession = accessions[0]
+    retained = tuple(o for o in issuer_matched if str(o.accession).strip() == accession)
+    # 5. Exact period identity: the retained accession must carry exactly one
+    # actual period_end. Multiple distinct periods (T184) refuse — never pick the
+    # nearest period and never drop facts from the other period.
+    periods = sorted({o.period_end for o in retained})
+    if len(periods) != 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.MIXED_PERIOD,
+            detail=(
+                "MIXED_PERIOD: a single accession carries "
+                f"{len(periods)} distinct balance-sheet period_end values "
+                f"{[p.isoformat() for p in periods]}; exactly one exact period is "
+                "required (no nearest-period selection, no fact dropping)"
+            ),
+            candidates=issuer_matched,
+        )
+    # 6. Original-filing-only: every retained observation must be positively
+    # ORIGINAL. Amendment supersession is not implemented; an amendment, unknown
+    # form, missing role or contradictory metadata refuses the snapshot.
+    for o in retained:
+        _role_ok, _role_detail = _original_filing_role(o)
+        if not _role_ok:
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.FILING_ROLE_NOT_ORIGINAL,
+                detail=_role_detail,
+                candidates=issuer_matched,
+            )
+    # 7. Financial-statement filing eligibility: only a periodic balance-sheet
+    # filing may supply snapshot observations, even if ORIGINAL. One ineligible
+    # or unknown form refuses the whole snapshot (no per-metric fallback).
+    for o in retained:
+        if not _financial_statement_eligible(o.form):
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.FILING_NOT_FINANCIAL_STATEMENT,
+                detail=(
+                    "FILING_NOT_FINANCIAL_STATEMENT: "
+                    f"form={o.form!r} is not an eligible balance-sheet "
+                    "financial-statement filing"
+                ),
+                candidates=issuer_matched,
+            )
+    # 8. Same-accession form consistency: one accession is one filing identity
+    # and must carry exactly one normalized form. Multiple distinct eligible
+    # forms (e.g. 10-K + 10-Q under one accession) refuse the whole snapshot;
+    # case/whitespace-equivalent forms are the same form. No preferred-form pick.
+    _forms = {str(o.form).strip().upper() for o in retained}
+    if len(_forms) != 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.FILING_FORM_INCONSISTENT,
+            detail=(
+                "FILING_FORM_INCONSISTENT: one accession carries "
+                f"{len(_forms)} distinct forms {sorted(_forms)}; a single filing "
+                "identity must have one form"
+            ),
+            candidates=issuer_matched,
+        )
+    selected = tuple(
+        sorted(
+            retained,
+            key=lambda o: (
+                o.metric.value,
+                o.concept,
+                o.period_end or date.min,
+                o.value if o.value is not None else 0.0,
+            ),
+        )
+    )
+    return BalanceSheetSnapshot(
+        observations=selected,
+        accession=accession,
+        candidates=issuer_matched,
+    )
+
+
 def reconcile_provider_against_observations(
     data: Any,
     observations: Sequence[MetricObservation],
@@ -1111,5 +1422,8 @@ __all__ = [
     "reconcile_provider_against_observations",
     "select_annual_observation",
     "select_balance_sheet_observations",
+    "select_balance_sheet_snapshot",
+    "BalanceSheetSnapshot",
+    "BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS",
     "select_mutually_exclusive_debt",
 ]

@@ -357,6 +357,7 @@ class HistoricalEvidenceSnapshot:
     schema_version: str
     canonicalization_version: str
     entity_cik: str
+    ticker: str
     cutoff: datetime
     status: SnapshotStatus
     required: Tuple[str, ...]
@@ -384,6 +385,7 @@ class HistoricalEvidenceSnapshot:
         cls,
         *,
         entity_cik: str,
+        ticker: str = "",
         cutoff: datetime,
         status: SnapshotStatus,
         required: Sequence[str],
@@ -407,6 +409,7 @@ class HistoricalEvidenceSnapshot:
         object.__setattr__(obj, "schema_version", PAYLOAD_SCHEMA_VERSION)
         object.__setattr__(obj, "canonicalization_version", CANONICALIZATION_VERSION)
         object.__setattr__(obj, "entity_cik", entity_cik)
+        object.__setattr__(obj, "ticker", ticker)
         object.__setattr__(obj, "cutoff", cutoff)
         object.__setattr__(obj, "status", status)
         object.__setattr__(obj, "required", tuple(sorted(set(required))))
@@ -440,6 +443,7 @@ class HistoricalEvidenceSnapshot:
             "schema_version": self.schema_version,
             "canonicalization_version": self.canonicalization_version,
             "entity_cik": self.entity_cik,
+            "ticker": self.ticker,
             "cutoff": self.cutoff,
             "status": self.status,
             "required": self.required,
@@ -532,6 +536,11 @@ class QualifiedSnapshot:
         raise TypeError("QualifiedSnapshot cannot be subclassed")
 
 
+def _normalize_security_identity(value: Any) -> str:
+    """Exact normalized ticker identity (upper/strip; no equivalence mapping)."""
+    return str(value or "").strip().upper()
+
+
 def _compute_mac(payload: HistoricalEvidenceSnapshot) -> str:
     return hmac.new(
         _CAPABILITY_KEY,
@@ -540,6 +549,7 @@ def _compute_mac(payload: HistoricalEvidenceSnapshot) -> str:
                 "fingerprint": payload.fingerprint(),
                 "cutoff": payload.cutoff,
                 "entity_cik": payload.entity_cik,
+                "ticker": payload.ticker,
                 "schema_version": payload.schema_version,
                 "canonicalization_version": payload.canonicalization_version,
             }
@@ -549,11 +559,14 @@ def _compute_mac(payload: HistoricalEvidenceSnapshot) -> str:
 
 
 def require_qualified(
-    qs: Any, *, cutoff: datetime, entity_cik: str
+    qs: Any, *, cutoff: datetime, entity_cik: str, ticker: Any = None
 ) -> Tuple[FactRecord, ...]:
     """Gate: validate the capability and return only QUALIFIED facts.
 
     Fails closed on any deviation. Uses exact-type validation (not ``isinstance``).
+    When ``ticker`` (the independently supplied current target) is given, the
+    capability must also bind that exact security identity; a CIK-only snapshot
+    or a different ticker is rejected.
     """
     if type(qs) is not QualifiedSnapshot:
         raise QualificationError(
@@ -577,6 +590,15 @@ def require_qualified(
         raise QualificationError("capability fingerprint mismatch")
     if payload.cutoff != cutoff or payload.entity_cik != entity_cik:
         raise QualificationError("capability cutoff/entity binding mismatch")
+    if ticker is not None:
+        expected_ticker = _normalize_security_identity(ticker)
+        snapshot_ticker = _normalize_security_identity(payload.ticker)
+        if not expected_ticker:
+            raise QualificationError("no target security identity supplied")
+        if not snapshot_ticker:
+            raise QualificationError("snapshot has no bound security identity")
+        if snapshot_ticker != expected_ticker:
+            raise QualificationError("capability security identity mismatch")
     return payload.qualified_facts()
 
 
@@ -827,6 +849,7 @@ def _result(
     *,
     status: SnapshotStatus,
     entity_cik: str,
+    ticker: str = "",
     cutoff: datetime,
     required: Sequence[str],
     optional: Sequence[str],
@@ -844,6 +867,7 @@ def _result(
 ) -> CompositionResult:
     snapshot = HistoricalEvidenceSnapshot._build(
         entity_cik=entity_cik,
+        ticker=_normalize_security_identity(ticker),
         cutoff=cutoff,
         status=status,
         required=required,
@@ -918,6 +942,7 @@ def compose_snapshot(
     *,
     cutoff: Any,
     entity_cik: Any,
+    ticker: Any = None,
     observations: Mapping[str, Any],
     mappings: Optional[Mapping[str, Any]] = None,
     required: Sequence[str] = DEFAULT_REQUIRED,
@@ -984,6 +1009,7 @@ def compose_snapshot(
     cutoff_utc = _canonical_cutoff(cutoff)
     if cutoff_utc is None:
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik="",
             cutoff=datetime(1970, 1, 1, tzinfo=timezone.utc),
@@ -1005,6 +1031,7 @@ def compose_snapshot(
     entity = _normalize_cik(entity_cik)
     if entity is None:
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik="",
             cutoff=cutoff_utc,
@@ -1025,6 +1052,7 @@ def compose_snapshot(
 
     if period_policy is PeriodPolicy.TTM:
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1045,6 +1073,7 @@ def compose_snapshot(
 
     if not observations or all(observations.get(n) is None for n in all_names):
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1110,6 +1139,7 @@ def compose_snapshot(
                     conflict_names.add(name)
     except Exception as exc:  # fail closed
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1294,6 +1324,7 @@ def compose_snapshot(
                         snapshot_codes.add(mapped)
     except Exception as exc:  # fail closed, never partially qualified
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1324,6 +1355,7 @@ def compose_snapshot(
         and len(accessions) > 1
     ):
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1438,6 +1470,7 @@ def compose_snapshot(
 
     try:
         return _result(
+            ticker=ticker,
             status=status,
             entity_cik=entity,
             cutoff=cutoff_utc,
@@ -1457,6 +1490,7 @@ def compose_snapshot(
         )
     except Exception as exc:  # fail closed at the issuance boundary
         return _result(
+            ticker=ticker,
             status=SnapshotStatus.REFUSED,
             entity_cik=entity,
             cutoff=cutoff_utc,

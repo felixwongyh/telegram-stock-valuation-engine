@@ -158,7 +158,7 @@ def _copy(dst: Path) -> None:
         dst,
         ignore=shutil.ignore_patterns(
             ".git", ".agent_tmp", "__pycache__", "*.pyc", ".pytest_cache",
-            "node_modules",
+            "node_modules", ".cache",
         ),
     )
 
@@ -174,6 +174,9 @@ def _apply(m: Mut, root: Path) -> None:
 def _run(root: Path, files: tuple[str, ...]) -> tuple[int, str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(root)
+    # The copied repo has no ``.cache``; let it seed from the committed fixtures
+    # rather than inherit the developer's (possibly contaminated) skip flag.
+    env.pop("UVE_SKIP_FIXTURE_SEED", None)
     env.setdefault("UVE_SNAPSHOT_ID", "20261123")
     env.setdefault("UVE_FREEZE_CACHE", "1")
     p = subprocess.run(

@@ -23,7 +23,7 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from config import get_logger
 
@@ -61,6 +61,106 @@ _CONCEPT_CALIBER: Dict[str, str] = {
     "us-gaap:PreferredStockSharesOutstanding": "preferred",
 }
 
+_DIMENSIONS_INVALID = object()
+
+_STRUCTURED_PREFIX = "xbrl-dims/v1:"
+_LEGACY_PREFIX = "xbrl-dims/legacy:"
+
+
+class DimensionKind(str, Enum):
+    """Trust classification of a serialized dimensions value."""
+
+    MISSING = "missing"                    # None — no dimensions recorded
+    EMPTY_STRUCTURED = "empty_structured"  # structured, zero pairs (issuer-wide)
+    STRUCTURED = "structured"              # structured, validated axis/member pairs
+    LEGACY_OPAQUE = "legacy_opaque"        # an opaque legacy string (UNTRUSTED)
+    INVALID = "invalid"                    # malformed type/structure (reject)
+
+
+@dataclass(frozen=True)
+class DimensionInfo:
+    kind: DimensionKind
+    pairs: Tuple[Tuple[str, str], ...] = ()
+    raw: Optional[str] = None
+
+    @property
+    def is_trusted(self) -> bool:
+        """True only for validated structured dimensions (incl. explicit empty)."""
+        return self.kind in (DimensionKind.STRUCTURED, DimensionKind.EMPTY_STRUCTURED)
+
+
+def _structured_body(pairs: Any) -> str:
+    return json.dumps([[a, m] for a, m in pairs], separators=(",", ":"), ensure_ascii=False)
+
+
+def canonical_dimensions(dimensions: Any) -> Any:
+    """Tagged, deterministic canonical dimensions.
+
+    - ``None`` → ``None`` (missing).
+    - mapping / iterable of ``(axis, member)`` pairs → ``"xbrl-dims/v1:" + json``
+      (pairs sorted by (axis, member); STRUCTURED, or EMPTY_STRUCTURED for none).
+    - a legacy ``str`` → ``"xbrl-dims/legacy:" + raw`` (LEGACY_OPAQUE — never
+      mistaken for structured; exact, no strip/lower/casefold).
+    - already-tagged strings are returned unchanged (idempotent).
+    - non-string axis/member, or any malformed structure → :data:`_DIMENSIONS_INVALID`.
+
+    Structured canonical output can never collide with a legacy string: the two
+    carry distinct, mandatory prefixes, and stripping a prefix yields an untagged
+    string that :func:`parse_dimensions` classifies as LEGACY_OPAQUE (fail closed).
+    """
+    if dimensions is None:
+        return None
+    if isinstance(dimensions, str):
+        if dimensions.startswith(_STRUCTURED_PREFIX) or dimensions.startswith(_LEGACY_PREFIX):
+            return dimensions
+        return _LEGACY_PREFIX + dimensions
+    try:
+        items = dimensions.items() if hasattr(dimensions, "items") else list(dimensions)
+        pairs = []
+        for axis, member in items:
+            if not isinstance(axis, str) or not isinstance(member, str):
+                return _DIMENSIONS_INVALID
+            pairs.append((axis, member))
+        pairs.sort()
+        return _STRUCTURED_PREFIX + _structured_body(pairs)
+    except Exception:  # noqa: BLE001 - any malformed structure fails closed
+        return _DIMENSIONS_INVALID
+
+
+def parse_dimensions(value: Any) -> DimensionInfo:
+    """Classify a serialized dimensions value into a trust kind (fail closed).
+
+    Only an exact ``"xbrl-dims/v1:"`` + canonical-JSON body is trusted structured;
+    anything else (a legacy prefix, an untagged string, a non-canonical or malformed
+    v1 body) is LEGACY_OPAQUE or INVALID and must not qualify a ShareFact.
+    """
+    if value is None:
+        return DimensionInfo(DimensionKind.MISSING)
+    if not isinstance(value, str):
+        return DimensionInfo(DimensionKind.INVALID)
+    if value.startswith(_LEGACY_PREFIX):
+        return DimensionInfo(DimensionKind.LEGACY_OPAQUE, raw=value[len(_LEGACY_PREFIX):])
+    if value.startswith(_STRUCTURED_PREFIX):
+        body = value[len(_STRUCTURED_PREFIX):]
+        try:
+            parsed = json.loads(body)
+        except Exception:  # noqa: BLE001
+            return DimensionInfo(DimensionKind.INVALID)
+        if not isinstance(parsed, list):
+            return DimensionInfo(DimensionKind.INVALID)
+        pairs = []
+        for item in parsed:
+            if (not isinstance(item, list) or len(item) != 2
+                    or not isinstance(item[0], str) or not isinstance(item[1], str)):
+                return DimensionInfo(DimensionKind.INVALID)
+            pairs.append((item[0], item[1]))
+        if pairs != sorted(pairs) or _structured_body(pairs) != body:
+            return DimensionInfo(DimensionKind.INVALID)  # not canonical
+        if not pairs:
+            return DimensionInfo(DimensionKind.EMPTY_STRUCTURED)
+        return DimensionInfo(DimensionKind.STRUCTURED, pairs=tuple(pairs))
+    return DimensionInfo(DimensionKind.LEGACY_OPAQUE, raw=value)
+
 
 class ReconciliationStatus(str, Enum):
     """Outcome of comparing two share counts."""
@@ -92,6 +192,11 @@ class ShareFact:
     accession_number: str = ""
     source: str = ""                   # "edgartools", "sec_api", "filing_xbrl"
     dimensions: str = ""               # XBRL dimensions (for Class A/B etc.)
+    # T84: opaque trusted-provenance capability. Set ONLY by the validated SEC
+    # ingestion path; a plain ``source`` string is never trusted. ``compare=False``
+    # so equality/identity stays about the data, and it is deliberately excluded
+    # from ``as_dict`` so serialising/copying a fact drops the authority.
+    provenance: Optional[Any] = field(default=None, compare=False, repr=False)
 
     @property
     def is_instant(self) -> bool:
@@ -666,7 +771,7 @@ class ShareCountEngine:
                     form_type=ff.filing_form,
                     accession_number=ff.accession_number,
                     source="filing_xbrl",
-                    dimensions=str(ff.dimensions) if ff.dimensions else "",
+                    dimensions=canonical_dimensions(ff.dimensions),
                 )
 
                 # Check if this fact is already in all_facts (avoid duplicates

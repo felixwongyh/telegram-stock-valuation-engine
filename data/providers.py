@@ -2921,6 +2921,34 @@ class YahooFinanceProvider:
                 implied_cost_of_debt=kd_snapshot,
             )
 
+            # T82: record the identity the provider can actually establish. Yahoo
+            # exposes only ticker/issuer-level fields (no CIK, no share class), so
+            # this is TICKER_ONLY — not a verified security identity. The canonical
+            # ``security_identifier`` therefore stays None (fail closed) until a
+            # provider can bind ticker + issuer CIK + share class.
+            from analysis.security_identity import (
+                build_security_identity,
+                verified_identifier,
+            )
+            _ident = build_security_identity(
+                original_ticker=ticker,
+                source="yahoo",
+                provenance={
+                    "provider": "yahoo",
+                    "ticker": ticker,
+                    "currency": currency,
+                    "instrument_type": (
+                        str(meta.get("instrumentType")).upper()
+                        if meta.get("instrumentType") else None
+                    ),
+                    "exchange": meta.get("exchange"),
+                },
+            )
+            mkt.security_identity = _ident
+            # Only a fully VERIFIED identity yields a non-None identifier (Yahoo is
+            # TICKER_ONLY → None → fail closed).
+            mkt.security_identifier = verified_identifier(_ident)
+
             quality = DataQualityFlags()
             if not annual_stmts:
                 quality.missing_fields.append("Annual Financial Statements")

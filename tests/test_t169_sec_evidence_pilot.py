@@ -1,0 +1,257 @@
+"""T169 — controlled annual SEC evidence wiring (one-ticker pilot).
+
+Proves the annual SEC ingestion is reachable from the production wiring and that
+the result remains UNQUALIFIED (no production signer). Synthetic transport-level
+fixtures exercise the *plumbing*; they are NOT claimed to be genuine SEC evidence.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from types import SimpleNamespace
+
+
+from analysis.production_signer import production_signer_available
+from analysis.sec_evidence_bridge import BridgeStatus, bridge_sec_evidence
+from analysis.sec_evidence_ingestion import (
+    SecIngestionResult,
+    SecIngestionStatus,
+    ingest_sec_evidence,
+)
+from analysis.sec_evidence_pilot import (
+    SecPilotOutcome,
+    pilot_enabled,
+    pilot_ticker,
+    run_sec_evidence_pilot,
+    status_line,
+)
+from tests.test_t61_sec_provenance_boundary import (
+    CIK,
+    _CUTOFF,
+    _FakeHTTP,
+    _payload,
+)
+
+TICKER = "AAPL"
+
+
+def _pilot_data(*, cik=None):
+    """t61-shaped valuation data extended with ticker/market for the pilot."""
+    from tests.test_t61_sec_provenance_boundary import _data
+
+    data = _data()
+    data.cik = cik
+    data.ticker = TICKER
+    data.market = SimpleNamespace(security_identifier=None, currency="USD", ticker=TICKER)
+    data.ttm = SimpleNamespace(period_end="2023-09-30", currency="USD")
+    return data
+
+
+def _genuine_transport(monkeypatch, body=None):
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
+    from data import sec_edgar_client as mod
+
+    monkeypatch.setattr(
+        mod.SecEdgarClient,
+        "_build_http_client",
+        lambda self: _FakeHTTP(body if body is not None else _payload()),
+    )
+
+
+def _run(monkeypatch, *, data=None, cutoff=_CUTOFF, body=None, pilot=True,
+         cik_resolver=None):
+    _genuine_transport(monkeypatch, body)
+    return run_sec_evidence_pilot(
+        data if data is not None else _pilot_data(),
+        ticker=TICKER,
+        cutoff=cutoff,
+        pilot=pilot,
+        cik_resolver=cik_resolver if cik_resolver is not None else (lambda _t: CIK),
+        _test_seam=True,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Positive controls
+# --------------------------------------------------------------------------- #
+def test_pilot_reaches_ingestion_and_bridge_but_stays_unqualified(monkeypatch):
+    out = _run(monkeypatch)
+    assert isinstance(out, SecPilotOutcome)
+    assert out.ingestion_status == SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED.value
+    assert out.bridge_status == BridgeStatus.EVIDENCE_BRIDGED_UNQUALIFIED.value
+    # Complete annual bridge remains explicitly unqualified.
+    assert out.build_status != "QUALIFIED"
+    assert out.qualified is False
+    assert out.evidence.context is None
+    assert out.evidence.ok is False
+
+
+def test_bindings_preserved(monkeypatch):
+    out = _run(monkeypatch)
+    assert out.cik is not None and out.cik.lstrip("0") == CIK.lstrip("0")
+    assert out.ticker == TICKER
+    assert out.bridge.ticker == TICKER
+    assert out.bridge.cik is not None and out.bridge.cik.lstrip("0") == CIK.lstrip("0")
+    assert out.bridge.currency == "USD"
+    assert out.bridge.cutoff == _CUTOFF
+
+
+def test_ingestion_and_bridge_never_qualify(monkeypatch):
+    out = _run(monkeypatch)
+    assert out.ingestion.qualified is False
+    assert out.bridge.qualified is False
+
+
+def test_no_production_signer_available():
+    assert production_signer_available() is False
+
+
+def test_missing_quarterly_share_evidence_blocks_qualification(monkeypatch):
+    # Annual-only evidence lacks the TTM/share-count evidence the builder needs.
+    out = _run(monkeypatch)
+    assert out.build_status == "REJECTED"
+    assert any(r.startswith("CONTEXT_") for r in out.reasons)
+
+
+# --------------------------------------------------------------------------- #
+# Non-pilot / disabled behaviour is unchanged
+# --------------------------------------------------------------------------- #
+def test_non_pilot_ticker_is_unavailable(monkeypatch):
+    data = _pilot_data()
+    data.ticker = "MSFT"
+    data.market.ticker = "MSFT"
+    out = run_sec_evidence_pilot(
+        data, ticker="MSFT", cutoff=_CUTOFF, pilot=True,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
+    )
+    assert out.is_pilot_ticker is False
+    assert out.ingestion_status is None
+    assert out.build_status == "UNAVAILABLE_NO_EVIDENCE"
+
+
+def test_pilot_disabled_is_unavailable(monkeypatch):
+    out = run_sec_evidence_pilot(
+        _pilot_data(), ticker=TICKER, cutoff=_CUTOFF, pilot=False,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
+    )
+    assert out.build_status == "UNAVAILABLE_NO_EVIDENCE"
+    assert "PILOT_DISABLED" in out.reasons
+
+
+# --------------------------------------------------------------------------- #
+# Negative controls — every case stays fail-closed
+# --------------------------------------------------------------------------- #
+def test_missing_cik_refused(monkeypatch):
+    out = _run(monkeypatch, data=_pilot_data(cik=None), cik_resolver=lambda _t: None)
+    assert out.ingestion_status == SecIngestionStatus.CIK_UNRESOLVED.value
+    assert out.build_status != "QUALIFIED"
+
+
+def test_cik_mismatch_refused(monkeypatch):
+    _genuine_transport(monkeypatch)
+    # data CIK conflicts with an explicitly supplied CIK -> CIK_MISMATCH.
+    r = ingest_sec_evidence(
+        _pilot_data(cik="0000000001"), cutoff=_CUTOFF, cik=CIK, client=None
+    )
+    assert r.status is SecIngestionStatus.CIK_MISMATCH
+    assert r.reconciled is False
+
+
+def test_sec_fetch_failure_refused(monkeypatch):
+    out = _run(monkeypatch, body=_payload(), pilot=True)
+    # Re-run with a 500 transport.
+    from data import sec_edgar_client as mod
+
+    monkeypatch.setattr(
+        mod.SecEdgarClient, "_build_http_client",
+        lambda self: _FakeHTTP(_payload(), status_code=500),
+    )
+    out = run_sec_evidence_pilot(
+        _pilot_data(), ticker=TICKER, cutoff=_CUTOFF, pilot=True,
+        cik_resolver=lambda _t: CIK, _test_seam=True,
+    )
+    assert out.ingestion_status == SecIngestionStatus.SEC_FETCH_FAILED.value
+    assert out.build_status != "QUALIFIED"
+
+
+def _incomplete_payload() -> bytes:
+    tree = {"cik": int(CIK), "facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+        {"accn": f"{CIK}-23-000001", "fy": "2023", "fp": "FY", "form": "10-K",
+         "filed": "2023-11-29", "start": "2022-10-01", "end": "2023-09-30", "val": 100e9},
+        {"accn": f"{CIK}-22-000001", "fy": "2022", "fp": "FY", "form": "10-K",
+         "filed": "2022-11-29", "start": "2021-10-01", "end": "2022-09-30", "val": 90e9},
+    ]}}}}}
+    return json.dumps(tree).encode()
+
+
+def test_incomplete_annual_facts_refused(monkeypatch):
+    out = _run(monkeypatch, body=_incomplete_payload())
+    assert out.ingestion_status in {
+        SecIngestionStatus.INCOMPLETE_ANNUAL_FACTS.value,
+        SecIngestionStatus.NO_ANNUAL_FACTS.value,
+        SecIngestionStatus.RECONCILIATION_REFUSED.value,
+    }
+    assert out.build_status != "QUALIFIED"
+
+
+def test_cutoff_invalid_refused(monkeypatch):
+    out = _run(monkeypatch, cutoff=datetime(2023, 12, 31))  # naive
+    assert out.ingestion_status == SecIngestionStatus.CUTOFF_INVALID.value
+    assert out.build_status != "QUALIFIED"
+
+
+def test_caller_fake_client_is_not_independent(monkeypatch):
+    class _NotSecClient:
+        def fetch_companyfacts(self, cik):  # pragma: no cover - never reached
+            raise AssertionError
+
+    r = ingest_sec_evidence(_pilot_data(), cutoff=_CUTOFF, client=_NotSecClient())
+    assert r.status is SecIngestionStatus.SOURCE_NOT_INDEPENDENT
+    assert r.independent is False
+
+
+def test_reconstructed_result_has_no_provenance():
+    fabricated = SecIngestionResult(
+        status=SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED,
+        cik=CIK,
+        independent=True,
+        composition=SimpleNamespace(accepted=(), refusals=()),
+        provenance=None,
+    )
+    b = bridge_sec_evidence(fabricated, cutoff=_CUTOFF, expected_cik=CIK, ticker=TICKER)
+    assert b.status is BridgeStatus.PROVENANCE_INVALID
+    assert b.qualified is False
+
+
+def test_malformed_production_signer_stays_unqualified(monkeypatch):
+    monkeypatch.setenv("UVE_ATTESTATION_PUBLIC_MODULUS", "not-hex")
+    out = _run(monkeypatch)
+    assert out.build_status != "QUALIFIED"
+    assert out.qualified is False
+
+
+# --------------------------------------------------------------------------- #
+# Anti-false-SOLVED acceptance
+# --------------------------------------------------------------------------- #
+def test_zero_solved_and_status_line_never_claims_qualified(monkeypatch):
+    out = _run(monkeypatch)
+    assert out.build_status != "QUALIFIED"
+    line = status_line(out)
+    assert line is not None
+    assert "UNQUALIFIED" in line
+    assert "QUALIFIED" not in line.replace("UNQUALIFIED", "")
+
+
+def test_status_line_none_for_non_pilot():
+    out = SecPilotOutcome(pilot=True, ticker="MSFT", is_pilot_ticker=False, build_status="UNAVAILABLE_NO_EVIDENCE")
+    assert status_line(out) is None
+
+
+def test_pilot_env_gate(monkeypatch):
+    monkeypatch.delenv("UVE_SEC_EVIDENCE_PILOT", raising=False)
+    assert pilot_enabled() is False
+    monkeypatch.setenv("UVE_SEC_EVIDENCE_PILOT", "1")
+    assert pilot_enabled() is True
+    monkeypatch.setenv("UVE_SEC_EVIDENCE_PILOT_TICKER", "msft")
+    assert pilot_ticker() == "MSFT"

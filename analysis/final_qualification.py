@@ -1316,17 +1316,32 @@ def evidence_qualification_from_context(context: Any) -> Dict[str, Any]:
 def evidence_qualification_from_snapshot(
     snapshot: Any,
     *,
+    ticker: Any,
     required: Sequence[str] = ("revenue", "shares_outstanding", "free_cash_flow"),
 ) -> Dict[str, Any]:
-    """Convert an M5 ``QualifiedSnapshot`` capability into a gate payload."""
+    """Convert an M5 ``QualifiedSnapshot`` capability into a gate payload.
+
+    ``ticker`` is the independently supplied current valuation target (never
+    derived from the snapshot). It is forwarded to ``require_qualified`` so this
+    function enforces the security-identity boundary even when called directly,
+    without the builder running first.
+    """
     try:
         from analysis.historical_evidence_snapshot import require_qualified
 
         payload = getattr(snapshot, "payload", None)
         if payload is None:
             raise TypeError("not a QualifiedSnapshot")
+        _target_ticker = str(ticker or "").strip().upper()
+        if not _target_ticker:
+            # Never silently skip identity: a missing/invalid current target
+            # ticker fails closed for ticker-specific qualification.
+            raise ValueError("target ticker required")
         facts = require_qualified(
-            snapshot, cutoff=payload.cutoff, entity_cik=payload.entity_cik
+            snapshot,
+            cutoff=payload.cutoff,
+            entity_cik=payload.entity_cik,
+            ticker=_target_ticker,
         )
         by_name = {fact.name: fact for fact in facts}
         missing = [name for name in required if name not in by_name]
@@ -1457,7 +1472,13 @@ def _attach_result_final_qualification(
         if built.context is not None:
             evidence = evidence_qualification_from_context(built.context)
         elif built.snapshot is not None:
-            evidence = evidence_qualification_from_snapshot(built.snapshot)
+            evidence = evidence_qualification_from_snapshot(
+                built.snapshot,
+                ticker=(
+                    getattr(data, "ticker", None)
+                    or getattr(getattr(data, "market", None), "ticker", None)
+                ),
+            )
         elif built.status == "QUALIFIED":
             evidence = {"status": "QUALIFIED", "ok": True, "source": "builder"}
         else:

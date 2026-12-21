@@ -595,6 +595,7 @@ class ReverseDCFModel(ValuationModel):
                     data,
                     target_cik=getattr(data, "cik", None),
                     cutoff=_snapshot_cutoff,
+                    target_ticker=getattr(data, "ticker", None),
                 )
             except Exception:  # noqa: BLE001 - a capability failure is a refusal
                 mismatches = ("SNAPSHOT_VALIDATION_ERROR",)

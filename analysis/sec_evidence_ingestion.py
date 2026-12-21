@@ -48,6 +48,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from config import get_logger
 from analysis.metric_reconciliation import (
     CanonicalMetric,
+    DEBT_FAMILY_METRIC,
     concept_metric,
 )
 from data.filing_facts import FilingFactObservation, extract_facts
@@ -184,6 +185,18 @@ def _composition_digest(composition: Any) -> Optional[str]:
                 "decision_fingerprint": (
                     o.decision.fingerprint() if getattr(o, "decision", None) is not None else None
                 ),
+                # Share-observation fields (None for financial metrics). Dimensions
+                # and period_start are already covered via ``provenance.as_dict()``;
+                # these are the observation-level fields not carried by provenance.
+                "availability": (
+                    o.availability.isoformat()
+                    if getattr(o, "availability", None) is not None
+                    else None
+                ),
+                "caliber": getattr(o, "caliber", None),
+                "scope": getattr(o, "scope", None),
+                "target_ticker": getattr(o, "target_ticker", None),
+                "target_share_class": getattr(o, "target_share_class", None),
             }
             for o in composition.accepted
         ],
@@ -346,6 +359,83 @@ def _reconciliation_context(
             period = obs.provenance.period_end.isoformat()
             facts[f"annual:{metric_value}:{period}"] = obs
     return SimpleNamespace(facts=facts, derived={}, source_records={})
+
+
+#: T195: the balance-sheet (instant) canonical metrics the EV→equity bridge
+#: consumes via ``reconcile_balance_sheet_for_context``. Only these are emitted
+#: as ``balance_sheet:`` context facts; no new concepts/semantics are added.
+BALANCE_SHEET_CONTEXT_METRICS: Tuple[CanonicalMetric, ...] = (
+    CanonicalMetric.CASH_AND_EQUIVALENTS,
+    CanonicalMetric.SHORT_TERM_INVESTMENTS,
+    CanonicalMetric.FINANCE_LEASE_LIABILITY,
+    *tuple(DEBT_FAMILY_METRIC.values()),
+)
+
+
+def _fact_identity(prov: Any, fact: Any) -> Any:
+    """T197: the complete observation identity (complete value equality).
+
+    Returns the whole ``FilingFactObservation`` so the dedup check compares two
+    observations with full dataclass value equality. ``SecProvenance`` and
+    ``FilingFactObservation`` are frozen dataclasses with default ``eq=True`` and
+    no ``compare=False`` fields, so equality covers every ``SecProvenance`` field
+    (cik, accession_number, form, filed, period_end, concept, unit,
+    source_evidence_id, source_sha256, taxonomy, fiscal_year, fiscal_period,
+    period_start, frame, dimensions) plus ``value`` / ``availability`` /
+    ``availability_policy``. Independently constructed but exactly equal immutable
+    observations compare equal; any single-field difference compares unequal.
+    """
+    return fact
+
+
+def _balance_sheet_context_facts(composition: Any) -> Tuple[Dict[str, Any], bool]:
+    """T195/T196: emit ``balance_sheet:<metric>:<period>`` keys from the M3 composition.
+
+    Narrow, fail-closed producer. Only *accepted* :class:`ComposedObservation`s
+    whose metric is a supported balance-sheet metric are emitted, each carrying
+    its original :class:`FilingFactObservation` provenance (cik / accession /
+    form / period_end / availability / unit / source hash) **unmodified**. The
+    values are never reconstructed from caller inputs, zero-filled, summed across
+    accessions, or period-substituted. The T183/T185/T188/T191/T193 selector runs
+    downstream on these facts; this producer grants no SOLVED/QUALIFIED authority.
+
+    T196: the output key omits accession identity, so two distinct observations
+    that share ``(metric, period_end)`` would silently overwrite one another
+    before the single-accession selector sees them. Instead, on any such key
+    collision (two *distinct* source observations), emit **no** balance-sheet
+    facts and return ``collision=True`` so the caller refuses fail-closed. An
+    exact duplicate (identical provenance + value) is deduplicated, not a
+    collision. Returns ``(facts, collision)``.
+    """
+    facts: Dict[str, Any] = {}
+    identities: Dict[str, Any] = {}
+    if composition is None:
+        return facts, False
+    from data.filing_facts import AmendmentRole, classify_form  # lazy: no cycle
+
+    supported = frozenset(BALANCE_SHEET_CONTEXT_METRICS)
+    for composed in getattr(composition, "accepted", ()) or ():
+        metric = getattr(composed, "metric", None)
+        fact = getattr(composed, "fact", None)
+        if metric not in supported or fact is None:
+            continue
+        prov = getattr(fact, "provenance", None)
+        period = getattr(prov, "period_end", None)
+        if period is None:
+            continue
+        # Never select an amendment/unknown role: only a positively-ORIGINAL form
+        # is emitted (T188 also re-checks downstream — defence in depth).
+        if classify_form(getattr(prov, "form", None)) is not AmendmentRole.ORIGINAL:
+            continue
+        key = f"balance_sheet:{metric.value}:{period.isoformat()}"
+        identity = _fact_identity(prov, fact)
+        if key in facts:
+            if identities[key] == identity:
+                continue  # exact same observation -> dedupe (not a collision)
+            return {}, True  # distinct observations collide -> refuse all
+        facts[key] = fact
+        identities[key] = identity
+    return facts, False
 
 
 def _report_ok(report: Any) -> bool:
@@ -554,12 +644,15 @@ def ingest_sec_evidence(
     debt_selection_ok = composition.debt_selection_ok
     missing = [m.value for m in MATERIAL_INPUTS if not annual.get(m.value)]
     if not annual:
+        _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
         return SecIngestionResult(
             status=SecIngestionStatus.NO_ANNUAL_FACTS,
             cik=target_cik,
             payload_sha256=getattr(outcome, "sha256", None),
             source_id=getattr(outcome, "source_id", None),
-            reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals),
+            reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals)
+            + (("BALANCE_SHEET_FACT_KEY_COLLISION",) if _bs_collision else ()),
+            observations=_bs_facts,
             signer_status=signer_status,
             independent=independent,
             debt_selection_ok=debt_selection_ok,
@@ -567,15 +660,20 @@ def ingest_sec_evidence(
             composition=composition,
         )
     if missing:
+        _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
         return SecIngestionResult(
             status=SecIngestionStatus.INCOMPLETE_ANNUAL_FACTS,
             cik=target_cik,
             payload_sha256=getattr(outcome, "sha256", None),
             source_id=getattr(outcome, "source_id", None),
-            observations={k: v[0] for k, v in annual.items() if v},
+            observations={
+                **{k: v[0] for k, v in annual.items() if v},
+                **_bs_facts,
+            },
             annual_observations=annual,
             reasons=tuple(f"MISSING_MATERIAL:{name}" for name in missing)
-            + tuple(composition_refusals),
+            + tuple(composition_refusals)
+            + (("BALANCE_SHEET_FACT_KEY_COLLISION",) if _bs_collision else ()),
             signer_status=signer_status,
             independent=independent,
             debt_selection_ok=debt_selection_ok,
@@ -610,7 +708,16 @@ def ingest_sec_evidence(
     if debt_selection_ok is False:
         refusal_reasons.append("DEBT_SELECTION_REFUSED")
 
-    latest = {k: v[0] for k, v in annual.items() if v}
+    _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
+    if _bs_collision:
+        # T196: a producer key collision is fail-closed — no balance-sheet facts
+        # are emitted and the ingestion refuses (RECONCILIATION_REFUSED). Annual
+        # observations remain in ``base``/``annual_observations`` for inspection.
+        refusal_reasons.append("BALANCE_SHEET_FACT_KEY_COLLISION")
+    latest = {
+        **{k: v[0] for k, v in annual.items() if v},
+        **_bs_facts,
+    }
     accession = next(
         (getattr(o.provenance, "accession_number", None) for o in latest.values()),
         None,
