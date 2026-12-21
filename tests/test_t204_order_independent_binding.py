@@ -247,3 +247,33 @@ class TestExistingBehaviorIntact:
         client = _FakeSec(_submissions([_record()]))
         res = bind_observations(client, CIK, [_obs(cik="999999")])
         assert "OBSERVATION_CIK_MISMATCH" in res.reasons
+
+
+class TestFullPermutationMap:
+    def test_complete_status_map_identical_across_permutations(self):
+        # Mixed bundle: A in recent; B, C only in shard S; S also duplicates A.
+        # Every permutation must yield the SAME complete {accession: status} map.
+        acc_b = ACC_B
+        acc_c = ACC_C
+        shard = {"s1.json": _block([
+            _record(),  # duplicate A (also in recent)
+            _record(acc=acc_b, filed="2023-06-15", report="2023-03-31"),
+            _record(acc=acc_c, filed="2023-04-15", report="2023-01-31"),
+        ])}
+        a = _obs()
+        b = _obs(acc=acc_b, filed=date(2023, 6, 15), period_end=date(2023, 3, 31))
+        c = _obs(acc=acc_c, filed=date(2023, 4, 15), period_end=date(2023, 1, 31))
+        maps = []
+        reason_sets = []
+        for order in permutations([a, b, c]):
+            client = _FakeSec(_submissions([_record()], files=[_shard_file("s1.json")]), shards=shard)
+            res = bind_observations(client, CIK, list(order))
+            assert res.ok is False
+            maps.append({bd.accession: bd.status for bd in res.bindings})
+            reason_sets.append(res.reasons)
+        assert all(m == maps[0] for m in maps)
+        assert maps[0][ACC] is BindingStatus.REFUSED  # duplicated across recent + shard
+        assert maps[0][acc_b] is BindingStatus.BOUND
+        assert maps[0][acc_c] is BindingStatus.BOUND
+        assert all(rs == reason_sets[0] for rs in reason_sets)
+        assert "AMBIGUOUS_ACCESSION" in reason_sets[0]

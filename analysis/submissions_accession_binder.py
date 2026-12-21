@@ -76,23 +76,33 @@ def _as_date(value: Any) -> Optional[date]:
     return None
 
 
-def _parallel_records(block: Any) -> List[Dict[str, str]]:
+def _parallel_records(block: Any, *, require_keys: bool = False) -> List[Dict[str, str]]:
     """Convert one SEC ``filings`` block (parallel arrays) into records.
 
     SEC serialises filings as parallel arrays (``accessionNumber``, ``form``,
     ``filingDate``, ``reportDate``, ``primaryDocument``). We never sort and never
     guess filenames; we only zip equal-length arrays and validate structure.
+
+    When ``require_keys`` is set (used for the mandatory ``filings.recent``
+    block), every parallel array key must be present and be a list: a missing or
+    non-list key is a structural failure, never an implicit empty array. A valid,
+    explicitly empty recent block (all five arrays present and empty) is accepted.
     """
     if not isinstance(block, dict):
         raise ValueError("filings block is not an object")
     keys = ("accessionNumber", "form", "filingDate", "reportDate", "primaryDocument")
     arrays: Dict[str, list] = {}
     for k in keys:
-        v = block.get(k)
-        if v is None:
+        if k not in block:
+            if require_keys:
+                raise ValueError(f"filings.{k} is missing")
             arrays[k] = []
-        elif isinstance(v, list):
+            continue
+        v = block[k]
+        if isinstance(v, list):
             arrays[k] = v
+        elif v is None and not require_keys:
+            arrays[k] = []
         else:
             raise ValueError(f"filings.{k} is not an array")
     lengths = {len(arrays[k]) for k in keys}
@@ -178,7 +188,22 @@ class SubmissionsAccessionBinder:
             if not isinstance(filings, dict):
                 self._load_error = "SUBMISSIONS_MALFORMED"
                 return
-            for rec in _parallel_records(filings.get("recent") or {}):
+            # T207: the recent block is mandatory. A missing key is not an empty
+            # recent set (that would let a historical-shard match become BOUND
+            # without the recent portion ever being checked for duplicates).
+            if "recent" not in filings:
+                self._load_error = "SUBMISSIONS_RECENT_MISSING"
+                return
+            recent_block = filings["recent"]
+            if not isinstance(recent_block, dict):
+                self._load_error = "SUBMISSIONS_RECENT_MALFORMED"
+                return
+            try:
+                recent_records = _parallel_records(recent_block, require_keys=True)
+            except Exception:  # noqa: BLE001 - malformed recent is a refusal
+                self._load_error = "SUBMISSIONS_RECENT_MALFORMED"
+                return
+            for rec in recent_records:
                 records.append(_SubmissionsRecord(
                     accession=rec["accessionNumber"], form=rec["form"],
                     filing_date=rec["filingDate"], report_date=rec["reportDate"],

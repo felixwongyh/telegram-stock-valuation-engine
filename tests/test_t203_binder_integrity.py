@@ -297,3 +297,96 @@ class TestEmptyAndTransport:
         joined = " ".join(res.reasons)
         assert "RuntimeError" in joined
         assert "SECRET-TOKEN" not in joined and "Bearer" not in joined
+
+
+# ---------------------------------------------------------------------------
+# T206 amendment B — no fabricated Submissions source metadata on refusal
+# ---------------------------------------------------------------------------
+class TestNoFabricatedSourceOnRefusal:
+    def test_cik_mismatch_refusal_has_no_source_metadata(self):
+        client = _FakeSec(_submissions([_record()]))
+        res = bind_observations(client, CIK, [_obs(cik=OTHER_CIK)])
+        assert res.ok is False
+        b = res.bindings[0]
+        assert b.status is BindingStatus.REFUSED
+        assert b.submissions_source_id is None and b.submissions_sha256 is None
+
+    def test_form_mismatch_refusal_has_no_source_metadata(self):
+        client = _FakeSec(_submissions([_record(form="10-Q")]))
+        res = bind_observations(client, CIK, [_obs()])
+        assert res.ok is False
+        b = res.bindings[0]
+        assert b.status is BindingStatus.REFUSED
+        assert b.submissions_source_id is None and b.submissions_sha256 is None
+
+    def test_whole_bundle_shard_failure_refusal_has_no_source_metadata(self):
+        # A would match recent, but B needs a failing shard -> whole bundle refused.
+        acc_b = "0000320193-23-0000B1"
+        client = _FakeSec(_submissions([_record()], files=[_shard_file("s1.json")]),
+                          shards={}, shard_ok=False)
+        b_obs = _obs(acc=acc_b, filed=date(2023, 6, 15), period_end=date(2023, 3, 31))
+        res = bind_observations(client, CIK, [_obs(), b_obs])
+        assert res.ok is False
+        assert all(b.status is BindingStatus.REFUSED for b in res.bindings)
+        assert all(
+            b.submissions_source_id is None and b.submissions_sha256 is None
+            for b in res.bindings
+        )
+
+
+# ---------------------------------------------------------------------------
+# T206 amendment C — unparseable historical shard JSON
+# ---------------------------------------------------------------------------
+class TestUnparseableShard:
+    def test_unparseable_shard_json_refuses_whole_bundle_both_orders(self):
+        acc_b = "0000320193-23-0000B1"
+        for order in (0, 1):
+            # shard payload None -> .json() raises -> SUBMISSIONS_SHARD_UNPARSABLE
+            client = _FakeSec(_submissions([_record()], files=[_shard_file("s1.json")]),
+                              shards={"s1.json": None})
+            a = _obs()
+            b = _obs(acc=acc_b, filed=date(2023, 6, 15), period_end=date(2023, 3, 31))
+            obs = [a, b] if order == 0 else [b, a]
+            res = bind_observations(client, CIK, obs)
+            assert res.ok is False
+            assert any("SUBMISSIONS_SHARD_UNPARSABLE" in r for r in res.reasons)
+            assert all(bd.status is BindingStatus.REFUSED for bd in res.bindings)
+
+
+# ---------------------------------------------------------------------------
+# T206 amendment D / T207 — recent payload integrity (fail closed)
+# ---------------------------------------------------------------------------
+class TestRecentPayloadIntegrity:
+    def test_missing_recent_key_refused(self):
+        # No "recent" key; a historical shard contains an exact match. Must refuse
+        # and never fetch the shard to manufacture a BOUND.
+        payload = {"cik": int(CIK), "filings": {"files": [_shard_file("s1.json")]}}
+        client = _FakeSec(payload, shards={"s1.json": _block([_record()])})
+        res = bind_observations(client, CIK, [_obs()])
+        assert res.ok is False
+        assert "SUBMISSIONS_RECENT_MISSING" in res.reasons
+        assert not any(b.status is BindingStatus.BOUND for b in res.bindings)
+        assert client.raw_calls() == []
+
+    def test_malformed_recent_missing_arrays_refused(self):
+        payload = {"cik": int(CIK), "filings": {"recent": {"accessionNumber": []}, "files": []}}
+        client = _FakeSec(payload)
+        res = bind_observations(client, CIK, [_obs()])
+        assert res.ok is False
+        assert "SUBMISSIONS_RECENT_MALFORMED" in res.reasons
+        assert not any(b.status is BindingStatus.BOUND for b in res.bindings)
+
+    def test_recent_wrong_type_refused(self):
+        payload = {"cik": int(CIK), "filings": {"recent": "not-a-block", "files": []}}
+        client = _FakeSec(payload)
+        res = bind_observations(client, CIK, [_obs()])
+        assert res.ok is False
+        assert "SUBMISSIONS_RECENT_MALFORMED" in res.reasons
+
+    def test_empty_but_valid_recent_accepted(self):
+        # recent present with all five empty arrays; historical shard has the match.
+        client = _FakeSec(_submissions([], files=[_shard_file("s1.json")]),
+                          shards={"s1.json": _block([_record()])})
+        res = bind_observations(client, CIK, [_obs()])
+        assert res.ok is True
+        assert res.bindings[0].status is BindingStatus.BOUND
