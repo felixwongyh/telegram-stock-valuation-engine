@@ -26,3 +26,8 @@ Branch `agent/t18-a03-m5-phase1a-fix2`; HEAD `d850c3a0f16495cf4d8cc92f841c09fcda
 ## Non-goals / limitations
 No SEC-origin authentication, no filing-identity proof, no primary-document (iXBRL) verification, no Tier-2 provenance,
 no concept→metric mapping, no valuation/SOLVED. Tier-2 is not implemented.
+
+## T216 amendment
+Strict XSD `date` lexical validation (`YYYY-MM-DD`; timezone-bearing dates refused with `DATE_TIMEZONE_UNSUPPORTED`) and
+strict QName lexical validation (`MALFORMED_QNAME` for `p:`/`:M`/`a:b:c`/invalid NCName; `UNRESOLVED_QNAME_PREFIX`
+preserved). See `T216_LEXICAL_VALIDATION.md` / `T216_PROGRESS.md`. Tests: 106 total.

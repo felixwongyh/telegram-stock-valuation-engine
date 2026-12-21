@@ -53,6 +53,11 @@ _DECIMAL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 _TRUE_LEXICALS = frozenset({"true", "1"})
 _FALSE_LEXICALS = frozenset({"false", "0"})
 
+#: XML Schema ``date`` lexical space (YYYY-MM-DD). Timezone-bearing dates are
+#: explicitly unsupported by the immutable Period model (see ``_to_date``).
+_XSD_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_XSD_DATE_TZ_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:Z|[+-]\d{2}:\d{2})$")
+
 
 # ---------------------------------------------------------------------------
 # Immutable result model
@@ -241,24 +246,47 @@ def _qname_from_tag(tag: str) -> QName:
     return QName("", tag)
 
 
-def _resolve_qname(text: Optional[str], scope: Dict[str, str]) -> Optional[QName]:
-    """Resolve a QName-typed value using the in-scope prefix map.
+def _is_ncname(value: str) -> bool:
+    """Return True if ``value`` is a valid (ASCII/Unicode-letter) XML NCName."""
+    if not value:
+        return False
+    first = value[0]
+    if not (first == "_" or first.isalpha()):
+        return False
+    for ch in value[1:]:
+        if not (ch.isalnum() or ch in "._-"):
+            return False
+    return True
 
-    Prefixed values resolve through their prefix (unresolved -> None). An
-    unprefixed QName value uses the default namespace (XML Schema QName rules).
+
+def _resolve_qname(text: Optional[str], scope: Dict[str, str]) -> Tuple[Optional[QName], Optional[str]]:
+    """Validate and resolve a QName-typed value using the in-scope prefix map.
+
+    Returns ``(QName, None)`` on success, else ``(None, code)`` where ``code`` is
+    ``"MALFORMED_QNAME"`` (invalid lexical form / NCName) or
+    ``"UNRESOLVED_QNAME_PREFIX"`` (well-formed but the prefix is not in scope).
+    An unprefixed QName value uses the default namespace (XML Schema QName rules).
     """
     if text is None:
-        return None
+        return None, "MALFORMED_QNAME"
     text = text.strip()
     if not text:
-        return None
-    if ":" in text:
-        prefix, local = text.split(":", 1)
+        return None, "MALFORMED_QNAME"
+    parts = text.split(":")
+    if len(parts) > 2:
+        return None, "MALFORMED_QNAME"
+    if len(parts) == 2:
+        prefix, local = parts
+        if not _is_ncname(prefix) or not _is_ncname(local):
+            return None, "MALFORMED_QNAME"
         uri = scope.get(prefix)
         if uri is None:
-            return None
-        return QName(uri, local)
-    return QName(scope.get("", ""), text)
+            return None, "UNRESOLVED_QNAME_PREFIX"
+        return QName(uri, local), None
+    local = parts[0]
+    if not _is_ncname(local):
+        return None, "MALFORMED_QNAME"
+    return QName(scope.get("", ""), local), None
 
 
 # ---------------------------------------------------------------------------
@@ -323,12 +351,12 @@ def _build_context(cid, el, scope_by_id, issues) -> Tuple[Context, bool]:
         ln = _local(sub.tag)
         if _ns(sub.tag) == _XBRLDI_NS and ln == "explicitMember":
             scope = scope_by_id.get(id(sub), {})
-            axis = _resolve_qname(sub.get("dimension"), scope)
-            member = _resolve_qname(sub.text, scope)
+            axis, axis_err = _resolve_qname(sub.get("dimension"), scope)
+            member, member_err = _resolve_qname(sub.text, scope)
             if axis is None or member is None:
                 issues.append(ParseIssue(
-                    "UNRESOLVED_QNAME_PREFIX",
-                    f"explicitMember prefix unresolved ({sub.get('dimension')!r} -> {sub.text!r})",
+                    axis_err or member_err or "MALFORMED_QNAME",
+                    f"explicitMember QName invalid ({sub.get('dimension')!r} -> {sub.text!r})",
                     context_id=cid,
                 ))
                 valid = False
@@ -336,11 +364,11 @@ def _build_context(cid, el, scope_by_id, issues) -> Tuple[Context, bool]:
             dims.append(Dimension("explicit", axis, member=member))
         elif _ns(sub.tag) == _XBRLDI_NS and ln == "typedMember":
             scope = scope_by_id.get(id(sub), {})
-            axis = _resolve_qname(sub.get("dimension"), scope)
+            axis, axis_err = _resolve_qname(sub.get("dimension"), scope)
             if axis is None:
                 issues.append(ParseIssue(
-                    "UNRESOLVED_QNAME_PREFIX",
-                    f"typedMember dimension prefix unresolved ({sub.get('dimension')!r})",
+                    axis_err or "MALFORMED_QNAME",
+                    f"typedMember dimension QName invalid ({sub.get('dimension')!r})",
                     context_id=cid,
                 ))
                 valid = False
@@ -406,10 +434,33 @@ def _parse_period(el, issues, cid) -> Tuple[Period, bool]:
 
 
 def _to_date(text: str, issues, cid) -> Optional[date]:
+    """Validate an XML Schema ``date`` lexical value and convert it.
+
+    Only ``YYYY-MM-DD`` is supported. Basic ISO (``YYYYMMDD``), week dates,
+    malformed separators and other non-XSD variants are rejected even where
+    Python's ``date.fromisoformat`` would accept them. Timezone-bearing dates
+    (``Z`` / ``+HH:MM`` / ``-HH:MM``) cannot be represented by the immutable
+    ``Period`` model, so they are explicitly refused (never silently reinterpreted).
+    """
+    text = text.strip()
+    if _XSD_DATE_TZ_RE.match(text):
+        issues.append(ParseIssue(
+            "DATE_TIMEZONE_UNSUPPORTED",
+            f"timezone-bearing XSD date is not supported: {text!r}",
+            context_id=cid,
+        ))
+        return None
+    if not _XSD_DATE_RE.match(text):
+        issues.append(ParseIssue(
+            "MALFORMED_PERIOD",
+            f"not a valid XSD date lexical value (YYYY-MM-DD): {text!r}",
+            context_id=cid,
+        ))
+        return None
     try:
         return date.fromisoformat(text)
     except (ValueError, TypeError):
-        issues.append(ParseIssue("MALFORMED_PERIOD", f"invalid period date {text!r}", context_id=cid))
+        issues.append(ParseIssue("MALFORMED_PERIOD", f"invalid calendar date {text!r}", context_id=cid))
         return None
 
 
@@ -457,9 +508,9 @@ def _collect_measures(container, scope_by_id, issues) -> List[QName]:
     for m in container.iter():
         if _ns(m.tag) == _XBRLI_NS and _local(m.tag) == "measure":
             text = (m.text or "").strip()
-            q = _resolve_qname(text, scope_by_id.get(id(m), {}))
+            q, err = _resolve_qname(text, scope_by_id.get(id(m), {}))
             if q is None:
-                issues.append(ParseIssue("UNRESOLVED_QNAME_PREFIX", f"measure prefix unresolved: {text!r}"))
+                issues.append(ParseIssue(err or "MALFORMED_QNAME", f"measure QName invalid: {text!r}"))
                 continue
             out.append(q)
     return out

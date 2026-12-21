@@ -82,3 +82,6 @@ underscores / NaN / Infinity), strict duplicate-fact equivalence (lexical/value/
 context/entity/period structural validation (malformed contexts reject their facts), and strict `xsi:nil` boolean lexical
 validation (`true/false/1/0` only; invalid lexicals refused, never treated as `false`). Tests: 75 in
 `tests/test_filing_instance_facts.py`. Still parser-only; the non-goals above are unchanged.
+
+## T216 lexical validation amendment
+Strict XML Schema **date** lexical validation (only `YYYY-MM-DD`; basic ISO `YYYYMMDD`, week dates, malformed separators and impossible calendar dates rejected even where `date.fromisoformat` would accept them; timezone-bearing dates `Z`/`+HH:MM`/`-HH:MM` explicitly refused with `DATE_TIMEZONE_UNSUPPORTED` rather than silently reinterpreted). Strict **QName** lexical validation (at most one colon; non-empty prefix/local; NCName validation; `p:`/`:M`/`a:b:c`/`p:1a`/`p:a b`/`p:a/b` rejected as `MALFORMED_QNAME`; unresolved prefixes still `UNRESOLVED_QNAME_PREFIX`). Applied to `explicitMember` dimension/text, `typedMember` dimension, and unit `measure` values. Invalid values invalidate the context/unit and their facts. See `T216_LEXICAL_VALIDATION.md`. Tests: 106 in `tests/test_filing_instance_facts.py`. Parser-only; non-goals unchanged.

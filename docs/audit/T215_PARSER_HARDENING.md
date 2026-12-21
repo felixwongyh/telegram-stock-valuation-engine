@@ -69,3 +69,9 @@ tests in `tests/test_filing_instance_facts.py`.
 Parser-only. No SEC-origin authentication, no filing-identity proof, no primary-document (Inline XBRL) verification, no
 Tier-2 provenance, no concept→metric mapping, no PIT assembly, no valuation/SOLVED. Inline `scale`/`sign` is intentionally
 not interpreted here.
+
+## T216 lexical validation amendment
+Further hardened by T216 (see `T216_LEXICAL_VALIDATION.md`): strict XML Schema `date` lexical validation (`YYYY-MM-DD`
+only; basic ISO / week dates / malformed separators / impossible calendar dates rejected; timezone-bearing dates refused
+with `DATE_TIMEZONE_UNSUPPORTED`) and strict QName lexical validation (at most one colon, NCName-checked prefix/local;
+malformed forms → `MALFORMED_QNAME`; unresolved prefixes remain `UNRESOLVED_QNAME_PREFIX`). Tests: 106 total.

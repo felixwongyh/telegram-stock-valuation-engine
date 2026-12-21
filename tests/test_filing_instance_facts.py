@@ -555,3 +555,190 @@ def test_invalid_nil_lexicals_are_refused(lex):
     assert "INVALID_XSI_NIL" in _codes(r)
     assert r.facts == ()
     assert r.ok is False
+
+
+# ===========================================================================
+# T216 lexical validation (date + QName)
+# ===========================================================================
+def _ctx_instant(value):
+    return _ctx(_ENTITY_OK + f"<xbrli:period><xbrli:instant>{value}</xbrli:instant></xbrli:period>")
+
+
+def _ctx_duration(start, end):
+    return _ctx(
+        _ENTITY_OK
+        + f"<xbrli:period><xbrli:startDate>{start}</xbrli:startDate>"
+        f"<xbrli:endDate>{end}</xbrli:endDate></xbrli:period>"
+    )
+
+
+# --- Fix 1: strict XML Schema date lexical validation ----------------------
+def test_valid_xsd_date_preserved_exactly():
+    body = _ctx_instant("2023-09-30") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (f,) = r.facts
+    assert f.context.period.period_type == "instant"
+    assert f.context.period.instant == date(2023, 9, 30)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "20230930",       # basic ISO (Python accepts it; XSD instance date does not)
+        "2023-W01-1",     # week date
+        "2023-02-30",     # impossible calendar date
+        "2023-13-01",     # impossible month
+        "2023/09/30",     # wrong separators
+        "2023-9-30",      # single-digit month
+        "2023-09",        # missing day
+        "23-09-30",       # 2-digit year
+        "2023-09-30T00:00:00",  # datetime, not date
+        "abc",
+        "",
+    ],
+)
+def test_invalid_xsd_date_lexicals_rejected(bad):
+    _ctx_case("MALFORMED_PERIOD", _ENTITY_OK + f"<xbrli:period><xbrli:instant>{bad}</xbrli:instant></xbrli:period>")
+
+
+def test_invalid_duration_date_rejected():
+    body = _ctx_duration("2022-10-01", "20230930") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_PERIOD" in _codes(r)
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+
+
+@pytest.mark.parametrize("tz", ["2023-09-30Z", "2023-09-30+05:00", "2023-09-30-08:00"])
+def test_timezone_bearing_date_explicitly_refused(tz):
+    body = _ctx_instant(tz) + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "DATE_TIMEZONE_UNSUPPORTED" in _codes(r)
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+# --- Fix 2: QName lexical validation ---------------------------------------
+def test_valid_prefixed_qname():
+    ctx = _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + '<xbrli:segment><xbrldi:explicitMember dimension="us-gaap:Axis">custom:Member</xbrldi:explicitMember></xbrli:segment>'
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (dim,) = r.facts[0].context.dimensions
+    assert dim.axis == QName(US_GAAP, "Axis")
+    assert dim.member == QName(CUSTOM, "Member")
+
+
+def test_valid_unprefixed_qname_uses_default_namespace():
+    ctx = (
+        '<xbrli:context id="c1" xmlns="urn:def">'
+        + _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + '<xbrli:segment><xbrldi:explicitMember dimension="AxisLocal">MemberLocal</xbrldi:explicitMember></xbrli:segment>'
+        + "</xbrli:context>"
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (dim,) = r.facts[0].context.dimensions
+    assert dim.axis == QName("urn:def", "AxisLocal")
+    assert dim.member == QName("urn:def", "MemberLocal")
+
+
+def test_valid_qname_with_hyphen_dot_underscore():
+    ctx = _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + '<xbrli:segment><xbrldi:explicitMember dimension="us-gaap:Statement-Business.Segments_Axis">custom:Member_1</xbrldi:explicitMember></xbrli:segment>'
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (dim,) = r.facts[0].context.dimensions
+    assert dim.axis == QName(US_GAAP, "Statement-Business.Segments_Axis")
+    assert dim.member == QName(CUSTOM, "Member_1")
+
+
+def test_rebinding_compatible_with_strict_qname_validation():
+    body = (
+        '<xbrli:context id="cA"><xbrli:entity>'
+        '<xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+        "</xbrli:entity><xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        '<xbrli:segment><xbrldi:explicitMember dimension="p:Axis-A">p:Member-A</xbrldi:explicitMember></xbrli:segment>'
+        "</xbrli:context>"
+        '<xbrli:context id="cB"><xbrli:entity>'
+        '<xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+        "</xbrli:entity><xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        '<xbrli:segment xmlns:p="urn:B"><xbrldi:explicitMember dimension="p:Axis-B">p:Member-B</xbrldi:explicitMember></xbrli:segment>'
+        "</xbrli:context>"
+        + UNIT_USD
+        + _rev("1", ctx="cA")
+        + _rev("2", ctx="cB")
+    )
+    r = parse_consolidated_facts(_wrap(body, extra_ns='xmlns:p="urn:A"'))
+    assert r.ok, r.issues
+    by_ctx = {f.context_id: f for f in r.facts}
+    (dimA,) = by_ctx["cA"].context.dimensions
+    (dimB,) = by_ctx["cB"].context.dimensions
+    assert dimA.axis == QName("urn:A", "Axis-A") and dimA.member == QName("urn:A", "Member-A")
+    assert dimB.axis == QName("urn:B", "Axis-B") and dimB.member == QName("urn:B", "Member-B")
+
+
+@pytest.mark.parametrize(
+    "bad", ["p:", ":Member", "a:b:c", "p:1a", "p:a b", "p:a/b", "1p:x", "p:a:b"]
+)
+def test_malformed_qname_dimension_rejected(bad):
+    ctx = _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + f'<xbrli:segment><xbrldi:explicitMember dimension="{bad}">custom:Member</xbrldi:explicitMember></xbrli:segment>'
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+    assert r.ok is False
+
+
+def test_malformed_qname_member_text_rejected():
+    ctx = _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + '<xbrli:segment><xbrldi:explicitMember dimension="us-gaap:Axis">p:</xbrldi:explicitMember></xbrli:segment>'
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
+    assert r.facts == ()
+
+
+def test_malformed_measure_qname_rejected():
+    unit = '<xbrli:unit id="usd"><xbrli:measure>iso4217:</xbrli:measure></xbrli:unit>'
+    body = CTX_INSTANT + unit + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
+    assert "EMPTY_UNIT" in _codes(r)
+    assert "MISSING_UNIT" in _codes(r)
+    assert r.facts == ()
+
+
+def test_unresolved_prefix_still_distinct_from_malformed():
+    # Well-formed but unknown prefix -> UNRESOLVED_QNAME_PREFIX (not MALFORMED_QNAME).
+    ctx = _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + '<xbrli:segment><xbrldi:explicitMember dimension="nosuch:Axis">custom:Member</xbrldi:explicitMember></xbrli:segment>'
+    )
+    body = ctx + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    codes = _codes(r)
+    assert "UNRESOLVED_QNAME_PREFIX" in codes
+    assert "MALFORMED_QNAME" not in codes
+    assert r.facts == ()
