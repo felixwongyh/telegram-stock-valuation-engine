@@ -460,7 +460,13 @@ class _FilingRef:
 
 
 def _filing_ref(source: Any) -> Optional[_FilingRef]:
-    """Extract (cik, accession, form, instance identity) from a bundle or bound instance."""
+    """Extract (cik, accession, form, instance identity) from a bundle or bound instance.
+
+    Callers must pass an already-validated source: an ``ArtifactBoundInstance`` or a
+    filing bundle. An invalid ``bound=`` argument is rejected at the public matcher
+    boundaries (``bound_instance_type_invalid``) before reaching here, so a
+    duck-typed object is never treated as an ordinary filing bundle.
+    """
     if source is None:
         return None
     if isinstance(source, ArtifactBoundInstance):
@@ -662,6 +668,10 @@ def select_eligible_facts(
 def match_observation_to_fact(
     observation: Any, fact: Any, *, filing_bundle: Any = None, bound: Any = None
 ) -> MatchResult:
+    if bound is not None and not isinstance(bound, ArtifactBoundInstance):
+        return _refusal(MatchStatus.UNSUPPORTED, "bound_instance_type_invalid",
+                        f"bound must be an ArtifactBoundInstance, got {type(bound).__name__}",
+                        observation)
     source = bound if bound is not None else filing_bundle
     ctx = _validate_context(observation, source)
     if ctx is not None:
@@ -781,8 +791,13 @@ def verify_observation(
     ``MATCHED`` requires a verified artifact-bound parse: pass an
     ``ArtifactBoundInstance`` as ``instance_result`` (or via ``bound=``). A raw
     ``FilingInstanceResult`` is never accepted as artifact-bound evidence and
-    cannot yield ``MATCHED``.
+    cannot yield ``MATCHED``. A ``bound`` argument must be an
+    ``ArtifactBoundInstance``; any other object is refused.
     """
+    if bound is not None and not isinstance(bound, ArtifactBoundInstance):
+        return _refusal(MatchStatus.UNSUPPORTED, "bound_instance_type_invalid",
+                        f"bound must be an ArtifactBoundInstance, got {type(bound).__name__}",
+                        observation)
     if isinstance(instance_result, ArtifactBoundInstance):
         bound = instance_result
         instance_result = bound.instance_result

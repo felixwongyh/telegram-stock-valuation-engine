@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import types
 from datetime import date
 
 import pytest
 
 from analysis.tier2_fact_matcher import (
     ArtifactBoundInstance,
+    MatchResult,
     MatchStatus,
     bind_artifact_instance,
     match_observation_to_fact,
@@ -261,3 +263,109 @@ def test_malformed_bytes_bind_then_no_match():
     assert res.ok  # bytes + digest are valid; parsing records issues
     assert res.bound.facts == ()
     assert verify_observation(_obs(), res.bound).status is MatchStatus.NO_MATCH
+
+
+# ---------------------------------------------------------------------------
+# T226 — runtime type enforcement at both public matcher boundaries
+# ---------------------------------------------------------------------------
+def _matching_bound():
+    bound = bind_artifact_instance(make_bundle(_duration_body())).bound
+    return bound, bound.facts[0]
+
+
+def _duck_bound_like(bound):
+    """A fully plausible duck-typed imitation of ArtifactBoundInstance (bypass attempt).
+
+    It carries every attribute the matcher reads (identity/instance_result/facts/
+    sha256/cik/accession/form) *and* a bundle-like ``xbrl_instance`` surface so
+    ``_filing_ref`` would otherwise accept it as an ordinary bundle. Only the
+    runtime type differs.
+    """
+    return types.SimpleNamespace(
+        cik=bound.cik,
+        accession=bound.accession,
+        form=bound.form,
+        identity=bound.identity,
+        instance_result=bound.instance_result,
+        facts=bound.facts,
+        sha256=bound.sha256,
+        byte_length=bound.byte_length,
+        xbrl_instance=types.SimpleNamespace(identity=bound.identity),
+    )
+
+
+def test_duck_typed_bound_cannot_match_via_match_observation_to_fact():
+    bound, fact = _matching_bound()
+    duck = _duck_bound_like(bound)
+    res = match_observation_to_fact(_obs(), fact, bound=duck)
+    assert isinstance(res, MatchResult)
+    assert res.status is MatchStatus.UNSUPPORTED
+    assert res.reason == "bound_instance_type_invalid"
+
+
+def test_duck_typed_bound_cannot_match_via_verify_observation():
+    bound, _fact = _matching_bound()
+    duck = _duck_bound_like(bound)
+    res = verify_observation(_obs(), bound.instance_result, bound=duck)
+    assert isinstance(res, MatchResult)
+    assert res.status is MatchStatus.UNSUPPORTED
+    assert res.reason == "bound_instance_type_invalid"
+
+
+def test_duck_typed_bound_ignored_even_with_matching_facts():
+    # Otherwise-matching fact; only the wrapper is fake -> never MATCHED.
+    bound, fact = _matching_bound()
+    duck = _duck_bound_like(bound)
+    assert match_observation_to_fact(_obs(), fact, bound=duck).status is not MatchStatus.MATCHED
+
+
+def test_raw_instance_result_as_bound_refused():
+    body = _duration_body()
+    raw = parse_consolidated_facts(body)
+    r1 = match_observation_to_fact(_obs(), raw.facts[0], bound=raw)
+    r2 = verify_observation(_obs(), raw, bound=raw)
+    for r in (r1, r2):
+        assert isinstance(r, MatchResult)
+        assert r.status is MatchStatus.UNSUPPORTED
+        assert r.reason == "bound_instance_type_invalid"
+
+
+def test_ordinary_bundle_as_bound_refused():
+    body = _duration_body()
+    bundle = make_bundle(body)
+    fact = parse_consolidated_facts(body).facts[0]
+    r1 = match_observation_to_fact(_obs(), fact, bound=bundle)
+    r2 = verify_observation(_obs(), parse_consolidated_facts(body), bound=bundle)
+    for r in (r1, r2):
+        assert isinstance(r, MatchResult)
+        assert r.status is MatchStatus.UNSUPPORTED
+        assert r.reason == "bound_instance_type_invalid"
+
+
+@pytest.mark.parametrize("bad", [object(), 123, "bound", [], {}])
+def test_invalid_bound_types_refused_without_raising(bad):
+    fact = parse_consolidated_facts(_duration_body()).facts[0]
+    r1 = match_observation_to_fact(_obs(), fact, bound=bad)
+    r2 = verify_observation(_obs(), parse_consolidated_facts(_duration_body()), bound=bad)
+    for r in (r1, r2):
+        assert isinstance(r, MatchResult)
+        assert r.status is MatchStatus.UNSUPPORTED
+        assert r.reason == "bound_instance_type_invalid"
+
+
+def test_partial_duck_bound_refused_without_attribute_error():
+    fact = parse_consolidated_facts(_duration_body()).facts[0]
+    partial = types.SimpleNamespace(cik=CIK, accession=ACC, form="10-K")
+    res = match_observation_to_fact(_obs(), fact, bound=partial)
+    assert isinstance(res, MatchResult)
+    assert res.status is MatchStatus.UNSUPPORTED
+    assert res.reason == "bound_instance_type_invalid"
+
+
+def test_valid_bound_instance_still_matches_both_paths():
+    bound, fact = _matching_bound()
+    assert match_observation_to_fact(_obs(), fact, bound=bound).status is MatchStatus.MATCHED
+    assert verify_observation(_obs(), bound).status is MatchStatus.MATCHED
+    # both instance_result and bound= supplied, instance_result is the bound parse
+    assert verify_observation(_obs(), bound.instance_result, bound=bound).status is MatchStatus.MATCHED
+
