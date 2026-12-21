@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import Enum
@@ -132,9 +132,14 @@ class MatchResult:
     matched_artifact: Optional[Any] = None
     candidate_count: int = 0
     diagnostics: Tuple[str, ...] = ()
-    _authority: Any = field(default=None, repr=False, compare=False)
+    # T228: ``init=False`` — never a caller-supplied constructor argument and never
+    # carried by ``dataclasses.replace()`` (which only passes ``init=True`` fields).
+    # A reconstructed result therefore has ``_authority=None`` and fails closed.
+    _authority: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if type(self) is not MatchResult:
+            raise ValueError("MatchResult must not be subclassed")
         if self.status is MatchStatus.MATCHED:
             if self._authority is not _MATCH_AUTHORITY:
                 raise ValueError("MATCHED results may only be constructed by the matcher")
@@ -148,7 +153,11 @@ class MatchResult:
 
     @property
     def ok(self) -> bool:
-        return self.status is MatchStatus.MATCHED
+        return (
+            type(self) is MatchResult
+            and self.status is MatchStatus.MATCHED
+            and self._authority is _MATCH_AUTHORITY
+        )
 
 
 @dataclass(frozen=True)
@@ -190,9 +199,14 @@ class ArtifactBoundInstance:
     form: str
     sha256: str
     byte_length: int
-    _authority: Any = field(default=None, repr=False, compare=False)
+    # T228: ``init=False`` — not a caller-supplied constructor argument and never
+    # carried by ``dataclasses.replace()``. Only the module-private factory
+    # (:func:`_construct_bound`) sets it, after bind verification.
+    _authority: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if type(self) is not ArtifactBoundInstance:
+            raise ValueError("ArtifactBoundInstance must not be subclassed")
         if self._authority is not _BIND_AUTHORITY:
             raise ValueError(
                 "ArtifactBoundInstance may only be produced by bind_artifact_instance()"
@@ -216,6 +230,58 @@ class BindResult:
     @property
     def ok(self) -> bool:
         return self.bound is not None and not self.refusal_code
+
+
+# ---------------------------------------------------------------------------
+# Private construction factories (T228)
+# ---------------------------------------------------------------------------
+# These build the exact runtime type via ``object.__new__`` + ``object.__setattr__``
+# and set the private capability. They are module-private (leading underscore), take
+# no caller-supplied ``_authority`` parameter, and are invoked only on the verified
+# paths (``bind_artifact_instance`` / ``match_observation_to_fact`` / the
+# duplicate-equivalent branch of ``verify_observation``). Under the stated
+# same-process threat model (ordinary public Python constructs — ``dataclasses``,
+# subclassing — not arbitrary ``object.__new__``/``__setattr__`` misuse) this is the
+# only way an authoritative instance/result is produced.
+def _construct_bound(
+    *, identity: Any, instance_result: FilingInstanceResult, cik: str,
+    accession: str, form: str, sha256: str, byte_length: int,
+) -> ArtifactBoundInstance:
+    obj = object.__new__(ArtifactBoundInstance)
+    object.__setattr__(obj, "identity", identity)
+    object.__setattr__(obj, "instance_result", instance_result)
+    object.__setattr__(obj, "cik", cik)
+    object.__setattr__(obj, "accession", accession)
+    object.__setattr__(obj, "form", form)
+    object.__setattr__(obj, "sha256", sha256)
+    object.__setattr__(obj, "byte_length", byte_length)
+    object.__setattr__(obj, "_authority", _BIND_AUTHORITY)
+    return obj
+
+
+def _construct_match(
+    *, status: MatchStatus, reason: str, detail: str = "",
+    observation_concept: Optional[str] = None,
+    observation_accession: Optional[str] = None,
+    observation_period_end: Optional[date] = None,
+    matched_fact: Optional[Fact] = None, matched_artifact: Optional[Any] = None,
+    candidate_count: int = 0, diagnostics: Tuple[str, ...] = (),
+) -> MatchResult:
+    if status is MatchStatus.MATCHED and (matched_fact is None or matched_artifact is None):
+        raise ValueError("MATCHED requires both matched_fact and matched_artifact")
+    obj = object.__new__(MatchResult)
+    object.__setattr__(obj, "status", status)
+    object.__setattr__(obj, "reason", reason)
+    object.__setattr__(obj, "detail", detail)
+    object.__setattr__(obj, "observation_concept", observation_concept)
+    object.__setattr__(obj, "observation_accession", observation_accession)
+    object.__setattr__(obj, "observation_period_end", observation_period_end)
+    object.__setattr__(obj, "matched_fact", matched_fact)
+    object.__setattr__(obj, "matched_artifact", matched_artifact)
+    object.__setattr__(obj, "candidate_count", candidate_count)
+    object.__setattr__(obj, "diagnostics", diagnostics)
+    object.__setattr__(obj, "_authority", _MATCH_AUTHORITY)
+    return obj
 
 
 # ---------------------------------------------------------------------------
@@ -603,7 +669,7 @@ def bind_artifact_instance(filing_bundle: Any) -> BindResult:
 
     parsed = parse_consolidated_facts(bytes(body))
     form = str(getattr(filing_bundle, "form", "") or "").strip()
-    bound = ArtifactBoundInstance(
+    bound = _construct_bound(
         identity=identity,
         instance_result=parsed,
         cik=b_cik,
@@ -611,7 +677,6 @@ def bind_artifact_instance(filing_bundle: Any) -> BindResult:
         form=form,
         sha256=actual,
         byte_length=len(body),
-        _authority=_BIND_AUTHORITY,
     )
     return BindResult(bound=bound)
 
@@ -668,7 +733,7 @@ def select_eligible_facts(
 def match_observation_to_fact(
     observation: Any, fact: Any, *, filing_bundle: Any = None, bound: Any = None
 ) -> MatchResult:
-    if bound is not None and not isinstance(bound, ArtifactBoundInstance):
+    if bound is not None and type(bound) is not ArtifactBoundInstance:
         return _refusal(MatchStatus.UNSUPPORTED, "bound_instance_type_invalid",
                         f"bound must be an ArtifactBoundInstance, got {type(bound).__name__}",
                         observation)
@@ -739,7 +804,7 @@ def match_observation_to_fact(
         f"context_id={fact.context_id!r}",
         f"artifact_sha256={bound.sha256}",
     )
-    return MatchResult(
+    return _construct_match(
         status=MatchStatus.MATCHED,
         reason="exact_correspondence",
         detail="observation corresponds to a fact parsed from the verified artifact",
@@ -750,7 +815,6 @@ def match_observation_to_fact(
         matched_artifact=bound.identity,
         candidate_count=1,
         diagnostics=diagnostics,
-        _authority=_MATCH_AUTHORITY,
     )
 
 
@@ -794,11 +858,11 @@ def verify_observation(
     cannot yield ``MATCHED``. A ``bound`` argument must be an
     ``ArtifactBoundInstance``; any other object is refused.
     """
-    if bound is not None and not isinstance(bound, ArtifactBoundInstance):
+    if bound is not None and type(bound) is not ArtifactBoundInstance:
         return _refusal(MatchStatus.UNSUPPORTED, "bound_instance_type_invalid",
                         f"bound must be an ArtifactBoundInstance, got {type(bound).__name__}",
                         observation)
-    if isinstance(instance_result, ArtifactBoundInstance):
+    if type(instance_result) is ArtifactBoundInstance:
         bound = instance_result
         instance_result = bound.instance_result
     if bound is not None and instance_result is not bound.instance_result:
@@ -843,8 +907,20 @@ def verify_observation(
     result = match_observation_to_fact(observation, representative,
                                        filing_bundle=source, bound=bound)
     if result.status is MatchStatus.MATCHED:
-        return replace(
-            result,
+        # The matcher has already established a legitimate MATCHED result and the
+        # candidates are all equivalent; re-issue it with the duplicate diagnostics
+        # via the private factory (the only way to produce an authoritative result
+        # with added fields). ``dataclasses.replace`` is deliberately not used: it
+        # cannot carry ``_authority`` (``init=False``) and would fail closed.
+        return _construct_match(
+            status=result.status,
+            reason=result.reason,
+            detail=result.detail,
+            observation_concept=result.observation_concept,
+            observation_accession=result.observation_accession,
+            observation_period_end=result.observation_period_end,
+            matched_fact=result.matched_fact,
+            matched_artifact=result.matched_artifact,
             candidate_count=len(facts),
             diagnostics=result.diagnostics + ("duplicate_equivalent_facts",),
         )

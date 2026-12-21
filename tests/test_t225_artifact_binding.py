@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import types
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -21,7 +22,11 @@ from data.filing_instance_facts import parse_consolidated_facts
 from tests._t225_artifact_fixtures import (
     ACC,
     CIK,
+    CIK_SCHEME,
+    ISO4217,
     US_GAAP,
+    XBRLI,
+    XSI,
     build_instance_xml,
     make_bundle,
 )
@@ -368,4 +373,111 @@ def test_valid_bound_instance_still_matches_both_paths():
     assert verify_observation(_obs(), bound).status is MatchStatus.MATCHED
     # both instance_result and bound= supplied, instance_result is the bound parse
     assert verify_observation(_obs(), bound.instance_result, bound=bound).status is MatchStatus.MATCHED
+
+
+# ---------------------------------------------------------------------------
+# T228 — dataclass authority replay + subclass forgery (both must fail closed)
+# ---------------------------------------------------------------------------
+def _two_context_equivalent_body():
+    """Two structurally-identical contexts + equal facts (parser keeps both)."""
+    ctx = (
+        f'<xbrli:context id="{{cid}}"><xbrli:entity>'
+        f'<xbrli:identifier scheme="{CIK_SCHEME}">{CIK}</xbrli:identifier></xbrli:entity>'
+        f'<xbrli:period><xbrli:startDate>{PERIOD_START.isoformat()}</xbrli:startDate>'
+        f'<xbrli:endDate>{PERIOD_END.isoformat()}</xbrli:endDate></xbrli:period></xbrli:context>'
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<xbrli:xbrl xmlns:xbrli="{XBRLI}" xmlns:xsi="{XSI}" '
+        f'xmlns:iso4217="{ISO4217}" xmlns:us-gaap="{US_GAAP}">'
+        + ctx.format(cid="c1") + ctx.format(cid="c2")
+        + '<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+        + '<us-gaap:Revenues contextRef="c1" unitRef="u" decimals="-6">1000</us-gaap:Revenues>'
+        + '<us-gaap:Revenues contextRef="c2" unitRef="u" decimals="-6">1000</us-gaap:Revenues>'
+        + '</xbrli:xbrl>'
+    ).encode()
+
+
+def test_t228_replace_cannot_replay_artifact_bound_authority():
+    bound_a = bind_artifact_instance(make_bundle(_duration_body(value="1000"))).bound
+    bound_b = bind_artifact_instance(make_bundle(_duration_body(value="2000"))).bound
+    with pytest.raises(ValueError):
+        replace(bound_a, instance_result=bound_b.instance_result)
+    # both originals remain valid for their own facts
+    assert match_observation_to_fact(_obs(value=1000.0), bound_a.facts[0], bound=bound_a).status is MatchStatus.MATCHED
+    assert match_observation_to_fact(_obs(value=2000.0), bound_b.facts[0], bound=bound_b).status is MatchStatus.MATCHED
+
+
+def test_t228_reconstructed_bound_like_object_rejected_by_both_matchers():
+    bound = bind_artifact_instance(make_bundle(_duration_body())).bound
+    forged = types.SimpleNamespace(
+        cik=bound.cik, accession=bound.accession, form=bound.form,
+        identity=bound.identity, instance_result=bound.instance_result,
+        facts=bound.facts, sha256=bound.sha256, byte_length=bound.byte_length,
+        _authority=object(),
+    )
+    assert match_observation_to_fact(_obs(), bound.facts[0], bound=forged).status is not MatchStatus.MATCHED
+    assert verify_observation(_obs(), forged).status is not MatchStatus.MATCHED
+
+
+def test_t228_artifact_bound_subclass_cannot_be_accepted():
+    bound = bind_artifact_instance(make_bundle(_duration_body())).bound
+
+    class _Sub(ArtifactBoundInstance):
+        def __post_init__(self):  # noqa: D401 - deliberately bypasses the guard
+            pass
+
+    forged = _Sub(
+        identity=bound.identity, instance_result=bound.instance_result,
+        cik=bound.cik, accession=bound.accession, form=bound.form,
+        sha256=bound.sha256, byte_length=bound.byte_length,
+    )
+    assert match_observation_to_fact(_obs(), bound.facts[0], bound=forged).status is not MatchStatus.MATCHED
+    assert verify_observation(_obs(), forged).status is not MatchStatus.MATCHED
+
+
+def _matched_result():
+    bound = bind_artifact_instance(make_bundle(_duration_body())).bound
+    res = verify_observation(_obs(), bound)
+    assert res.status is MatchStatus.MATCHED and res.ok
+    return bound, res
+
+
+def test_t228_replace_cannot_substitute_matched_fact():
+    bound_a, matched = _matched_result()
+    bound_b = bind_artifact_instance(make_bundle(_duration_body(value="2000"))).bound
+    with pytest.raises(ValueError):
+        replace(matched, matched_fact=bound_b.facts[0])
+    with pytest.raises(ValueError):
+        replace(matched, matched_artifact=bound_b.identity)
+    with pytest.raises(ValueError):
+        replace(matched, status=MatchStatus.NO_MATCH)
+    assert matched.ok  # original remains authoritative
+
+
+def test_t228_match_result_subclass_cannot_be_authoritative():
+    bound, matched = _matched_result()
+
+    class _MSub(MatchResult):
+        def __post_init__(self):  # noqa: D401 - deliberately bypasses the guard
+            pass
+
+    forged = _MSub(
+        status=MatchStatus.MATCHED, reason="exact_correspondence",
+        matched_fact=matched.matched_fact, matched_artifact=bound.identity,
+    )
+    assert forged.ok is False
+    # ordinary non-MATCHED base results behave normally
+    plain = MatchResult(status=MatchStatus.NO_MATCH, reason="x")
+    assert plain.ok is False
+
+
+def test_t228_duplicate_equivalent_path_keeps_authority_but_not_replayable():
+    bound = bind_artifact_instance(make_bundle(_two_context_equivalent_body())).bound
+    res = verify_observation(_obs(), bound)
+    assert res.status is MatchStatus.MATCHED and res.ok
+    assert res.candidate_count == 2
+    assert "duplicate_equivalent_facts" in res.diagnostics
+    with pytest.raises(ValueError):
+        replace(res, candidate_count=99)
 
