@@ -545,11 +545,19 @@ def ingest_sec_evidence(
         # independent SEC provenance.
         independent = False
 
-    # T210: Submissions verification requires the controlled acquisition type. A
-    # fake/duck-typed client cannot verify Submissions, so this fails closed even
-    # when ``require_real_client`` was relaxed. This does NOT set ``independent``
-    # to True for a caller-supplied client.
+    # T210/T211: Submissions verification requires the controlled production-
+    # independent client. ``independent`` is True ONLY for the internally
+    # constructed ``client=None`` path. A caller-injected client — even an actual
+    # SecEdgarClient with an injected transport — is NOT production-independent
+    # and must fail closed HERE, before any Company Facts or Submissions network
+    # fetch. The real-client type check remains as an additional guard.
     if verify_submissions:
+        if not independent:
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=("SUBMISSIONS_VERIFICATION_REQUIRES_PRODUCTION_INDEPENDENCE",),
+                signer_status=signer_status,
+            )
         try:
             from data.sec_edgar_client import SecEdgarClient as _SecEdgarClient
 

@@ -222,7 +222,10 @@ def test_fake_object_with_verify_refused():
     assert r.provenance is None
 
 
-def test_caller_client_cannot_mint_production_provenance():
+def test_caller_client_with_verify_is_refused_before_any_fetch():
+    # T211: a caller-injected ACTUAL SecEdgarClient (injected transport) is not
+    # production-independent, so verify_submissions=True must fail closed BEFORE
+    # any Company Facts or Submissions fetch.
     transport = _Transport(
         companyfacts=_as_pair(_payload()),
         submissions=_as_pair(_submissions(_recent())),
@@ -236,11 +239,25 @@ def test_caller_client_cannot_mint_production_provenance():
         sleep_fn=lambda _s: None,
     )
     r = ingest_sec_evidence(_data(), cutoff=_CUTOFF, client=client, verify_submissions=True)
-    assert r.status is SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
+    assert r.status is SecIngestionStatus.SOURCE_NOT_INDEPENDENT
+    assert "SUBMISSIONS_VERIFICATION_REQUIRES_PRODUCTION_INDEPENDENCE" in r.reasons
     assert r.independent is False
-    assert r.submissions_binding is not None and r.submissions_binding.ok is True
-    # A caller-supplied client never yields accepted production provenance.
-    assert verify_production_provenance(r) is False
+    assert r.provenance is None
+    assert r.submissions_binding is None
+    # No Company Facts and no Submissions request occurred.
+    assert transport.calls == []
+
+
+def test_generic_fake_client_with_verify_without_real_client_check_refused():
+    # require_real_client=False must not let verify_submissions accept a fake.
+    r = ingest_sec_evidence(
+        _data(), cutoff=_CUTOFF, client=object(),
+        require_real_client=False, verify_submissions=True,
+    )
+    assert r.status is SecIngestionStatus.SOURCE_NOT_INDEPENDENT
+    assert "SUBMISSIONS_VERIFICATION_REQUIRES_PRODUCTION_INDEPENDENCE" in r.reasons
+    assert r.provenance is None
+    assert r.submissions_binding is None
 
 
 def test_default_off_preserves_legacy_behavior():
