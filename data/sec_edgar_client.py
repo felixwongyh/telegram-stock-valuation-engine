@@ -166,6 +166,10 @@ class SecFetchStatus(str, Enum):
     OVERSIZED = "OVERSIZED"
     #: An HTTP redirect was returned or followed; refused (never accepted).
     REDIRECT = "REDIRECT"
+    #: T221: the bounded path requires a streaming-capable HTTP client. A client
+    #: without a callable ``stream`` is refused (no ``get()`` fallback that would
+    #: materialize the body before the byte bound is enforced).
+    STREAMING_UNAVAILABLE = "STREAMING_UNAVAILABLE"
 
     @property
     def ok(self) -> bool:
@@ -745,7 +749,15 @@ class SecEdgarClient:
         """One bounded attempt. Returns ("return", SecOutcome) or ("retry", status)."""
         headers = {"User-Agent": self._ua}
         stream = getattr(client, "stream", None)
-        if stream is not None:
+        if not callable(stream):
+            # T221: the bounded path REQUIRES a streaming-capable client. There is
+            # deliberately no ``client.get()`` fallback — that would materialize the
+            # whole response before the byte bound is enforced. Fail closed.
+            return ("return", self._finish(
+                SecFetchStatus.STREAMING_UNAVAILABLE, url, source_id, None, None,
+                "bounded fetch requires a streaming-capable HTTP client (no get() fallback)",
+                attempts))
+        if callable(stream):
             # Streaming: never materialize more than max_bytes + one chunk.
             with stream("GET", url, headers=headers, follow_redirects=False) as resp:
                 code = int(getattr(resp, "status_code", 0) or 0)
@@ -766,26 +778,6 @@ class SecEdgarClient:
                     return ("return", self._finish(
                         SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
                 return self._non_200(code, url, source_id, attempts)
-        # Fallback: client exposes only get(); count actual received bytes.
-        resp = client.get(url, headers=headers)
-        code = int(getattr(resp, "status_code", 0) or 0)
-        if self._is_redirect(resp, code):
-            return ("return", self._finish(
-                SecFetchStatus.REDIRECT, url, source_id, code, None,
-                f"redirect not allowed (HTTP {code})", attempts))
-        if code == 200:
-            body = getattr(resp, "content", None) or b""
-            if len(body) > max_bytes:
-                return ("return", self._finish(
-                    SecFetchStatus.OVERSIZED, url, source_id, 200, None,
-                    f"body exceeds {max_bytes} bytes", attempts))
-            if not body:
-                return ("return", self._finish(
-                    SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
-                    "HTTP 200 with empty body", attempts))
-            return ("return", self._finish(
-                SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
-        return self._non_200(code, url, source_id, attempts)
 
     def _non_200(
         self, code: int, url: str, source_id: str, attempts: int

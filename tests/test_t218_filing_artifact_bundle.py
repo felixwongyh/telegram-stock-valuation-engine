@@ -66,16 +66,37 @@ class _Resp:
         self.status_code = status_code
         self.content = content
 
+    def iter_bytes(self):
+        yield self.content
+
+
+class _StreamCtx:
+    def __init__(self, resp):
+        self._resp = resp
+
+    def __enter__(self):
+        return self._resp
+
+    def __exit__(self, *exc):
+        return False
+
 
 class _FakeHTTP:
     def __init__(self, routes):
         self._routes = routes
         self.calls = []
+        self.stream_calls = []
 
     def get(self, url, headers=None):
         self.calls.append(url)
         status, body = self._routes.get(url, (404, b"not found"))
         return _Resp(status, body)
+
+    def stream(self, method, url, headers=None, follow_redirects=None):
+        # T221: the bounded path streams. ``follow_redirects`` must be False.
+        self.stream_calls.append((url, follow_redirects))
+        status, body = self._routes.get(url, (404, b"not found"))
+        return _StreamCtx(_Resp(status, body))
 
 
 def _routes(*, index_body=None, index_status=200, primary_status=200, instance_status=200,
@@ -467,3 +488,33 @@ def test_bounded_client_is_used_and_fetch_raw_never_called():
     assert res.ok, res.refusal
     assert t.raw_calls == []
     assert t.bounded_calls == [INDEX_URL, PRIMARY_URL, INSTANCE_URL]
+
+
+class _GetOnlyHTTP:
+    """T221: a transport with only ``get()`` and no ``stream()``."""
+
+    def __init__(self, routes):
+        self._routes = routes
+        self.calls = []
+
+    def get(self, url, headers=None):
+        self.calls.append(url)
+        status, body = self._routes.get(url, (404, b"not found"))
+        return _Resp(status, body)
+
+
+def test_get_only_http_client_refuses_bundle_and_never_calls_get():
+    http = _GetOnlyHTTP(_routes())
+    client = SecEdgarClient(
+        user_agent=TEST_USER_AGENT,
+        allow_test_user_agent=True,
+        client=http,
+        min_interval_seconds=0,
+        backoff_seconds=0.0,
+        now_fn=lambda: FIXED_AT,
+    )
+    res = fab.fetch_filing_artifact_bundle(client, cik=CIK, accession=ACC, form=FORM)
+    assert not res.ok
+    assert res.refusal.code == fab.RefusalCode.INDEX_FETCH_FAILED
+    assert "STREAMING_UNAVAILABLE" in res.refusal.detail
+    assert http.calls == []

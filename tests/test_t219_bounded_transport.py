@@ -97,8 +97,10 @@ class _GetOnly:
     def __init__(self, status_code=200, body=b""):
         self._status = status_code
         self._body = body
+        self.calls = []
 
     def get(self, url, headers=None):
+        self.calls.append(url)
         return _Resp(self._status, self._body)
 
 
@@ -188,7 +190,7 @@ def test_empty_body_refused():
 # ---------------------------------------------------------------------------
 # Redirect rejection
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("code", [301, 302, 307, 308])
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
 def test_direct_redirects_refused(code):
     http = _StreamHTTP(_StreamResp(code, [b"redirect body"]))
     out = _client(http).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=1000)
@@ -218,16 +220,34 @@ def test_cross_host_redirect_refused():
 
 
 # ---------------------------------------------------------------------------
-# Non-streaming fallback still refuses oversized / redirects
+# T221: the bounded path REQUIRES a streaming client — no get() fallback.
 # ---------------------------------------------------------------------------
-def test_non_streaming_fallback_bounds():
-    out = _client(_GetOnly(200, b"x" * 50)).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
+def test_get_only_client_is_refused():
+    http = _GetOnly(200, b"x" * 50)
+    out = _client(http).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
+    assert out.status is SecFetchStatus.STREAMING_UNAVAILABLE
+    assert out.body is None
+
+
+def test_get_only_client_get_never_called():
+    http = _GetOnly(200, b"x" * 50)
+    _client(http).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
+    assert http.calls == []
+
+
+def test_non_callable_stream_attribute_refused_without_get():
+    http = _GetOnly(200, b"x")
+    http.stream = "not callable"
+    out = _client(http).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
+    assert out.status is SecFetchStatus.STREAMING_UNAVAILABLE
+    assert http.calls == []
+
+
+def test_streaming_response_closed_after_oversized():
+    resp = _StreamResp(200, [b"x" * 50])
+    out = _client(_StreamHTTP(resp)).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
     assert out.status is SecFetchStatus.OVERSIZED
-
-
-def test_non_streaming_redirect_refused():
-    out = _client(_GetOnly(302, b"")).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=10)
-    assert out.status is SecFetchStatus.REDIRECT
+    assert resp.closed is True
 
 
 # ---------------------------------------------------------------------------

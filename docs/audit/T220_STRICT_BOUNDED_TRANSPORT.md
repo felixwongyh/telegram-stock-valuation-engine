@@ -54,8 +54,11 @@ memory cap on the entire HTTP stack.
 - `ruff check --select E4,E7,E9,F` on the two changed modules + two test files → **All checks passed**.
 
 ## Remaining limitations
-- True streaming still requires a streaming-capable HTTP client; the default `httpx.Client` qualifies. T218 now refuses
-  any client without a callable `fetch_raw_bounded`, so an unbounded `get`-only acquisition cannot enter the T218 path.
+- **T221:** `fetch_raw_bounded()` now REQUIRES a streaming-capable HTTP client (a callable `stream`). A `get`-only
+  client is refused with `STREAMING_UNAVAILABLE` — there is no unbounded `get()` fallback in the bounded path. The
+  default `httpx.Client` qualifies. Legacy `fetch_raw()` is unchanged for unrelated callers.
+- The application accumulation buffer is bounded (`_accumulate_within_bound`, `observed_max <= max_bytes`); this is
+  **not** a whole-HTTP-stack memory cap — HTTP-library internal buffers are outside this guarantee.
 - No SEC-origin authentication; a 200 + SHA-256 is not proof SEC served the bytes. Tier-2 is not complete.
 
 ## Scope confirmation
