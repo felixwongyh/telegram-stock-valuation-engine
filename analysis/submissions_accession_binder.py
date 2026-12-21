@@ -147,6 +147,7 @@ class SubmissionsAccessionBinder:
         self._files_meta: List[_ShardMeta] = []
         self._files_meta_error: Optional[str] = None
         self._loaded_shards: set = set()
+        self._recent_accessions: set = set()
 
     # -- loading ----------------------------------------------------------
     def _load(self) -> None:
@@ -211,25 +212,29 @@ class SubmissionsAccessionBinder:
             self._load_error = f"SUBMISSIONS_MALFORMED:{type(exc).__name__}"
             return
         self._records = records
+        self._recent_accessions = {r.accession for r in records}
 
     # -- historical shards (lazy, bounded) --------------------------------
-    def _ensure_shards_for(self, filed: date) -> Optional[str]:
-        """Fetch the single historical shard whose declared range contains ``filed``.
+    def _resolve_shard(self, filed: date) -> Tuple[Optional[_ShardMeta], Optional[str]]:
+        """Resolve a filing date to its unique SEC shard range (no fetch).
 
-        Returns ``None`` on success (or when nothing needs loading) or a stable
-        refusal reason. Never constructs a shard filename (uses the exact SEC
-        ``name``); never fetches an unrelated shard; never guesses a range.
+        Pure w.r.t. loaded records: depends only on the SEC ``filings.files``
+        metadata. Returns ``(meta, None)`` for exactly one range match, or
+        ``(None, reason)`` on malformed/absent/ambiguous metadata. Never guesses.
         """
         if self._files_meta_error is not None:
-            return self._files_meta_error
+            return None, self._files_meta_error
         if not self._files_meta:
-            return "ACCESSION_NOT_IN_SUBMISSIONS"
+            return None, "ACCESSION_NOT_IN_SUBMISSIONS"
         matches = [m for m in self._files_meta if m.from_date <= filed <= m.to_date]
         if not matches:
-            return "SHARD_RANGE_NOT_FOUND"
+            return None, "SHARD_RANGE_NOT_FOUND"
         if len(matches) > 1:
-            return "SHARD_RANGE_AMBIGUOUS"
-        meta = matches[0]
+            return None, "SHARD_RANGE_AMBIGUOUS"
+        return matches[0], None
+
+    def _load_shard(self, meta: "_ShardMeta") -> Optional[str]:
+        """Fetch+parse one shard by its exact SEC ``name``, at most once."""
         if meta.name in self._loaded_shards:
             return None
         url = _SUBMISSIONS_SHARD_URL.format(name=meta.name)
@@ -329,19 +334,34 @@ class SubmissionsAccessionBinder:
             prov = getattr(obs, "provenance", obs)
             entries.append((prov, getattr(prov, "accession_number", None), self._preflight(prov)))
 
+        # Resolve every valid, non-recent observation's OWN filing date against the
+        # SEC shard ranges — independent of any mutable loaded-record state. A
+        # record found in a shard loaded for another observation must NOT suppress
+        # this observation's own range resolution (T205).
+        required_shards: Dict[str, _ShardMeta] = {}
         shard_errors: List[str] = []
         for prov, _accn, pre in entries:
             if pre is not None:
                 continue
-            filed = _as_date(getattr(prov, "filed", None))
             accn = str(getattr(prov, "accession_number", "") or "").strip()
-            if any(r.accession == accn for r in self._records):
-                continue  # already resolvable in recent / an already-loaded shard
-            shard_reason = self._ensure_shards_for(filed)
+            if accn in self._recent_accessions:
+                continue  # already in filings.recent -> no historical fetch
+            filed = _as_date(getattr(prov, "filed", None))
+            meta, reason = self._resolve_shard(filed)
             # ``ACCESSION_NOT_IN_SUBMISSIONS`` here means no historical shards
             # exist at all -> a per-observation absence, not a shard load failure.
-            if shard_reason is not None and shard_reason != "ACCESSION_NOT_IN_SUBMISSIONS":
-                shard_errors.append(shard_reason)
+            if reason == "ACCESSION_NOT_IN_SUBMISSIONS":
+                continue
+            if reason is not None:
+                shard_errors.append(reason)
+                continue
+            required_shards[meta.name] = meta
+        # Fetch each required shard at most once (exact SEC name), regardless of
+        # whether another observation already surfaced this accession.
+        for meta in required_shards.values():
+            load_reason = self._load_shard(meta)
+            if load_reason is not None:
+                shard_errors.append(load_reason)
 
         # A required shard failure refuses the whole bundle: nothing is BOUND.
         if shard_errors:
