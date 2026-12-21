@@ -88,6 +88,8 @@ class RefusalCode:
     INSTANCE_EMPTY_BODY = "INSTANCE_EMPTY_BODY"
 
     ARTIFACT_TOO_LARGE = "ARTIFACT_TOO_LARGE"
+    INVALID_MAX_BYTES = "INVALID_MAX_BYTES"
+    REDIRECT_NOT_ALLOWED = "REDIRECT_NOT_ALLOWED"
     DIGEST_MISMATCH = "DIGEST_MISMATCH"
     SOURCE_IDENTITY_MISSING = "SOURCE_IDENTITY_MISSING"
     SOURCE_IDENTITY_MISMATCH = "SOURCE_IDENTITY_MISMATCH"
@@ -198,8 +200,13 @@ def fetch_filing_artifact_bundle(
     if frm.upper() == _XBRL_INSTANCE_TYPE:
         return _refuse(RefusalCode.INVALID_FORM, f"not a filing form: {frm!r}", cik=norm_cik, accession=acc)
 
-    if getattr(client, "fetch_raw", None) is None:
-        return _refuse(RefusalCode.TRANSPORT_UNAVAILABLE, "client has no fetch_raw()",
+    if isinstance(max_artifact_bytes, bool) or not isinstance(max_artifact_bytes, int) or max_artifact_bytes <= 0:
+        return _refuse(RefusalCode.INVALID_MAX_BYTES,
+                       f"invalid max_artifact_bytes: {max_artifact_bytes!r}", cik=norm_cik, accession=acc)
+
+    if getattr(client, "fetch_raw_bounded", None) is None and getattr(client, "fetch_raw", None) is None:
+        return _refuse(RefusalCode.TRANSPORT_UNAVAILABLE,
+                       "client has neither fetch_raw_bounded() nor fetch_raw()",
                        cik=norm_cik, accession=acc)
 
     cik_int = str(int(norm_cik))
@@ -334,8 +341,12 @@ def _acquire(
     index_last_modified: Optional[str] = None,
 ) -> Tuple[Optional[RetrievedFilingArtifact], Optional[ArtifactBundleRefusal]]:
     expected_source_id = f"sec:artifact:{cik}:{accession}:{role.value}"
+    bounded = getattr(client, "fetch_raw_bounded", None)
     try:
-        outcome = client.fetch_raw(url, source_id=expected_source_id)
+        if bounded is not None:
+            outcome = bounded(url, source_id=expected_source_id, max_bytes=max_bytes)
+        else:
+            outcome = client.fetch_raw(url, source_id=expected_source_id)
     except Exception as exc:  # the transport must never raise; contain it if it does
         return None, _refusal(RefusalCode.TRANSPORT_ERROR, f"fetch raised {type(exc).__name__}: {exc}",
                              cik=cik, accession=accession, role=role)
@@ -347,7 +358,11 @@ def _acquire(
     ok = bool(getattr(outcome, "ok", status is not None and getattr(status, "value", None) == "OK"))
     if not ok:
         sval = getattr(status, "value", str(status))
-        if sval == "EMPTY_BODY":
+        if sval == "OVERSIZED":
+            code = RefusalCode.ARTIFACT_TOO_LARGE
+        elif sval == "REDIRECT":
+            code = RefusalCode.REDIRECT_NOT_ALLOWED
+        elif sval == "EMPTY_BODY":
             code = _empty_code(role)
         else:
             code = _fetch_failed_code(role)

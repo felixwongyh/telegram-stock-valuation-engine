@@ -31,3 +31,9 @@ Branch `agent/t18-a03-m5-phase1a-fix2`; HEAD `1f9642e7c852841581bb851acd0c74069b
 No production caller added. No change to provenance minting, bridge, signer, qualification, valuation or SOLVED.
 Tier-2 is **not** implemented; only byte acquisition (1) and artifact identity association (2) are established — not
 primary/instance correspondence (3), semantic fact correspondence (4), or SEC-origin authentication (5).
+
+## T219 amendment
+`data/sec_edgar_client.py` gains `fetch_raw_bounded` (streaming byte cap + explicit redirect rejection); `_acquire` now
+prefers it and maps `OVERSIZED`→`ARTIFACT_TOO_LARGE`, `REDIRECT`→`REDIRECT_NOT_ALLOWED`, invalid `max_artifact_bytes`→
+`INVALID_MAX_BYTES`. See `T219_BOUNDED_TRANSPORT.md` / `T219_PROGRESS.md`. T218 tests: 34; T219 tests: 31; full suite
+6314 passed / 25 skipped.

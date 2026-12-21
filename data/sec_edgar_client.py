@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import get_logger
 
@@ -68,6 +68,9 @@ _CONTACT_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 #: SEC fair-access guidance: stay under 10 requests/second. 0.11s between
 #: requests keeps us safely below that. Configurable for tests.
 DEFAULT_MIN_INTERVAL_SECONDS = 0.11
+
+#: Hard byte cap for a single bounded raw fetch when the caller passes none.
+DEFAULT_MAX_RAW_BYTES = 32 * 1024 * 1024
 
 #: HTTP statuses worth retrying. 429 (rate limit) and the transient gateway
 #: statuses are retried with backoff. Every other non-200 is terminal, including
@@ -94,6 +97,15 @@ _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,127}$")
 DEFAULT_EVIDENCE_ROOT = Path(
     os.environ.get("SEC_EVIDENCE_ROOT", "data/sec_raw_evidence")
 )
+
+
+def _validate_max_bytes(value: Any) -> Optional[str]:
+    """Return an error string if ``value`` is not a positive non-bool int."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return f"max_bytes must be a positive int, got {type(value).__name__}"
+    if value <= 0:
+        return f"max_bytes must be > 0, got {value}"
+    return None
 
 
 class SecFetchStatus(str, Enum):
@@ -125,6 +137,10 @@ class SecFetchStatus(str, Enum):
     #: The HTTP client could not be constructed (missing dependency, bad TLS
     #: config, etc.). Distinct from TIMEOUT/NETWORK_ERROR, which are per-request.
     CLIENT_INIT_ERROR = "CLIENT_INIT_ERROR"
+    #: The response body exceeded the caller's byte bound; reading was stopped.
+    OVERSIZED = "OVERSIZED"
+    #: An HTTP redirect was returned or followed; refused (never accepted).
+    REDIRECT = "REDIRECT"
 
     @property
     def ok(self) -> bool:
@@ -514,6 +530,35 @@ class SecEdgarClient:
             return self._invalid(url, "raw", "url")
         return self._fetch(url, source_id=source_id or f"sec:raw:{url}", raw=True)
 
+    def fetch_raw_bounded(
+        self,
+        url: str,
+        *,
+        source_id: Optional[str] = None,
+        max_bytes: int = DEFAULT_MAX_RAW_BYTES,
+    ) -> SecOutcome:
+        """Fetch a raw payload with a hard byte bound and redirect rejection.
+
+        The response is read incrementally (streaming where the HTTP client
+        supports ``stream``); reading stops as soon as ``max_bytes`` is exceeded,
+        so an oversized or adversarial body is never fully materialized. HTTP
+        redirects (3xx) — and any redirect a client followed internally — are
+        refused explicitly, never accepted. Bytes within the bound are preserved
+        verbatim with their ``sha256``. ``max_bytes`` must be a positive,
+        non-boolean int; otherwise an ``INVALID_REQUEST`` outcome is returned.
+        """
+        if not isinstance(url, str) or not url:
+            return self._invalid(url, "raw", "url")
+        err = _validate_max_bytes(max_bytes)
+        if err is not None:
+            return self._finish(
+                SecFetchStatus.INVALID_REQUEST, url,
+                source_id or "sec:raw:invalid", None, None, err, 0,
+            )
+        return self._fetch_bounded(
+            url, source_id=source_id or f"sec:raw:{url}", max_bytes=int(max_bytes)
+        )
+
     # -- internals -------------------------------------------------------
     def _invalid(self, value: Any, kind: str, field_name: str) -> SecOutcome:
         return SecOutcome(
@@ -619,6 +664,139 @@ class SecEdgarClient:
                     client.close()
                 except Exception:
                     pass
+
+    def _fetch_bounded(
+        self, url: str, *, source_id: str, max_bytes: int
+    ) -> SecOutcome:
+        attempts = 0
+        close = False
+        try:
+            if self._client is not None:
+                client = self._client
+            else:
+                client, close = self._build_http_client(), True
+        except Exception as exc:
+            return self._finish(
+                SecFetchStatus.CLIENT_INIT_ERROR, url, source_id, None, None,
+                f"HTTP client init failed: {type(exc).__name__}: {exc}", attempts,
+            )
+        try:
+            for attempt in range(self._max_retries):
+                attempts = attempt + 1
+                self._throttle()
+                try:
+                    action, payload = self._bounded_once(
+                        client, url, source_id, max_bytes, attempts
+                    )
+                except Exception as exc:  # timeout / connection / TLS / read error
+                    status = (
+                        SecFetchStatus.TIMEOUT if self._is_timeout(exc)
+                        else SecFetchStatus.NETWORK_ERROR
+                    )
+                    if attempt == self._max_retries - 1:
+                        return self._finish(status, url, source_id, None, None,
+                                            f"{type(exc).__name__}: {exc}", attempts)
+                    self._sleep(self._backoff * (2 ** attempt))
+                    continue
+                if action == "retry":
+                    if attempt == self._max_retries - 1:
+                        return self._finish(payload, url, source_id, None, None,
+                                            payload.value, attempts)
+                    self._sleep(self._backoff * (2 ** attempt))
+                    continue
+                return payload
+            return self._finish(SecFetchStatus.NETWORK_ERROR, url, source_id, None,
+                                None, "retries exhausted", attempts)
+        finally:
+            if close:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+    def _bounded_once(
+        self, client: Any, url: str, source_id: str, max_bytes: int, attempts: int
+    ) -> Tuple[str, Any]:
+        """One bounded attempt. Returns ("return", SecOutcome) or ("retry", status)."""
+        headers = {"User-Agent": self._ua}
+        stream = getattr(client, "stream", None)
+        if stream is not None:
+            # Streaming: never materialize more than max_bytes + one chunk.
+            with stream("GET", url, headers=headers, follow_redirects=False) as resp:
+                code = int(getattr(resp, "status_code", 0) or 0)
+                if self._is_redirect(resp, code):
+                    return ("return", self._finish(
+                        SecFetchStatus.REDIRECT, url, source_id, code, None,
+                        f"redirect not allowed (HTTP {code})", attempts))
+                if code == 200:
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes():
+                        if not chunk:
+                            continue
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            return ("return", self._finish(
+                                SecFetchStatus.OVERSIZED, url, source_id, code, None,
+                                f"body exceeds {max_bytes} bytes", attempts))
+                    body = bytes(buf)
+                    if not body:
+                        return ("return", self._finish(
+                            SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
+                            "HTTP 200 with empty body", attempts))
+                    return ("return", self._finish(
+                        SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
+                return self._non_200(code, url, source_id, attempts)
+        # Fallback: client exposes only get(); count actual received bytes.
+        resp = client.get(url, headers=headers)
+        code = int(getattr(resp, "status_code", 0) or 0)
+        if self._is_redirect(resp, code):
+            return ("return", self._finish(
+                SecFetchStatus.REDIRECT, url, source_id, code, None,
+                f"redirect not allowed (HTTP {code})", attempts))
+        if code == 200:
+            body = getattr(resp, "content", None) or b""
+            if len(body) > max_bytes:
+                return ("return", self._finish(
+                    SecFetchStatus.OVERSIZED, url, source_id, 200, None,
+                    f"body exceeds {max_bytes} bytes", attempts))
+            if not body:
+                return ("return", self._finish(
+                    SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
+                    "HTTP 200 with empty body", attempts))
+            return ("return", self._finish(
+                SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
+        return self._non_200(code, url, source_id, attempts)
+
+    def _non_200(
+        self, code: int, url: str, source_id: str, attempts: int
+    ) -> Tuple[str, Any]:
+        if 500 <= code <= 599:
+            if code in RETRYABLE_STATUSES and attempts < self._max_retries:
+                return ("retry", SecFetchStatus.SERVER_ERROR)
+            return ("return", self._finish(SecFetchStatus.SERVER_ERROR, url,
+                                           source_id, code, None, f"HTTP {code}", attempts))
+        if code == 429:
+            if attempts < self._max_retries:
+                return ("retry", SecFetchStatus.RATE_LIMITED)
+            return ("return", self._finish(SecFetchStatus.RATE_LIMITED, url,
+                                           source_id, code, None, "HTTP 429", attempts))
+        if code == 404:
+            return ("return", self._finish(SecFetchStatus.NOT_FOUND, url,
+                                           source_id, code, None, "HTTP 404", attempts))
+        if code == 403:
+            return ("return", self._finish(SecFetchStatus.FORBIDDEN, url,
+                                           source_id, code, None, "HTTP 403", attempts))
+        return ("return", self._finish(SecFetchStatus.HTTP_ERROR, url,
+                                       source_id, code, None, f"HTTP {code}", attempts))
+
+    @staticmethod
+    def _is_redirect(resp: Any, code: int) -> bool:
+        """True for a 3xx response, an ``is_redirect`` flag, or a followed redirect."""
+        if 300 <= code < 400:
+            return True
+        if bool(getattr(resp, "is_redirect", False)):
+            return True
+        return bool(getattr(resp, "history", None))
 
     @staticmethod
     def _is_timeout(exc: Exception) -> bool:

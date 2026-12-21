@@ -108,3 +108,12 @@ T218 preserves the original artifact bytes and binds them to CIK/accession/role 
 not sufficient. It does not authenticate SEC origin, does not prove the primary document and instance describe the same
 period/facts, and does not verify any parsed value. Tier-2 requires the semantic correspondence and origin controls that
 are explicitly out of scope here.
+
+## T219 transport-boundary hardening amendment
+Two gaps are closed in `data/sec_edgar_client.py` (new `fetch_raw_bounded`) and consumed here by `_acquire`:
+(1) **bounded reading** — the byte cap is enforced *while streaming* (`client.stream(...).iter_bytes()`), stopping as soon
+as `max_artifact_bytes` is exceeded, so an oversized body is never fully materialized; (2) **explicit redirect rejection**
+— 3xx responses, an `is_redirect` flag, or any followed redirect (`history`) are refused (`REDIRECT` → `REDIRECT_NOT_ALLOWED`)
+regardless of the HTTP client's `follow_redirects` default. Invalid `max_artifact_bytes` (bool/≤0/non-int) is refused
+(`INVALID_MAX_BYTES`). See `T219_BOUNDED_TRANSPORT.md`. T218 tests: 34 (one redirect assertion updated to
+`REDIRECT_NOT_ALLOWED`).

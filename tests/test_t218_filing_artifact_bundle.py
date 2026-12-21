@@ -249,9 +249,9 @@ def test_index_missing_directory():
 
 
 def test_index_redirect_is_refused():
-    # 302 (httpx default: no redirect following) -> transport HTTP_ERROR -> refusal.
+    # T219: redirects are refused explicitly (never followed), not just via HTTP_ERROR.
     res = _fetch(_routes(index_status=302))
-    assert res.refusal.code == fab.RefusalCode.INDEX_FETCH_FAILED
+    assert res.refusal.code == fab.RefusalCode.REDIRECT_NOT_ALLOWED
 
 
 # ---------------------------------------------------------------------------
