@@ -262,31 +262,33 @@ class SubmissionsAccessionBinder:
         return None
 
     # -- binding ----------------------------------------------------------
-    def _find(self, prov: Any) -> Tuple[Optional[_SubmissionsRecord], str]:
-        """Return the single matching record or a refusal reason."""
-        # Phase 1: an observation must belong to the binder's expected issuer.
+    def _preflight(self, prov: Any) -> Optional[str]:
+        """Phase A validation: issuer CIK + required observation metadata."""
         obs_cik = _norm_cik(getattr(prov, "cik", None))
         if obs_cik is None:
-            return None, "OBSERVATION_CIK_MISSING"
+            return "OBSERVATION_CIK_MISSING"
         if obs_cik != self._cik:
-            return None, "OBSERVATION_CIK_MISMATCH"
-        records = self._records if self._records is not None else []
+            return "OBSERVATION_CIK_MISMATCH"
         accn = str(getattr(prov, "accession_number", "") or "").strip()
         form = str(getattr(prov, "form", "") or "").strip()
         filed = _as_date(getattr(prov, "filed", None))
         period_end = _as_date(getattr(prov, "period_end", None))
         if not accn or not form or filed is None or period_end is None:
-            return None, "OBSERVATION_METADATA_MISSING"
-        # Phase 3: an accession absent from ``recent`` may live in a historical
-        # shard. Fetch only the single shard whose declared range contains the
-        # filing date; never fetch unrelated shards, never guess a filename.
-        if not any(r.accession == accn for r in records):
-            shard_reason = self._ensure_shards_for(filed)
-            if shard_reason is not None:
-                return None, shard_reason
-            records = self._records or []
-        # Phase 2: require exactly one record for this accession across all loaded
-        # data. Two or more records (even identical, even one exact) are ambiguous.
+            return "OBSERVATION_METADATA_MISSING"
+        return None
+
+    def _find(self, prov: Any) -> Tuple[Optional[_SubmissionsRecord], str]:
+        """Phase B: evaluate against the complete loaded record set (no fetching)."""
+        preflight = self._preflight(prov)
+        if preflight is not None:
+            return None, preflight
+        records = self._records if self._records is not None else []
+        accn = str(getattr(prov, "accession_number", "") or "").strip()
+        form = str(getattr(prov, "form", "") or "").strip()
+        filed = _as_date(getattr(prov, "filed", None))
+        period_end = _as_date(getattr(prov, "period_end", None))
+        # Require exactly one record for this accession across all loaded data.
+        # Two or more records (even identical, even one exact) are ambiguous.
         candidates = [r for r in records if r.accession == accn]
         if not candidates:
             return None, "ACCESSION_NOT_IN_SUBMISSIONS"
@@ -302,7 +304,7 @@ class SubmissionsAccessionBinder:
         return record, ""
 
     def bind(self, observations: Any) -> BindingResult:
-        # Phase 4: an empty/absent observation collection is a refusal, never BOUND.
+        # Materialize the input exactly once; reject empty/invalid (never BOUND).
         if observations is None:
             obs_list: List[Any] = []
         else:
@@ -318,11 +320,48 @@ class SubmissionsAccessionBinder:
         if self._load_error is not None:
             return BindingResult(cik=self._cik, status=BindingStatus.REFUSED,
                                  reasons=(self._load_error,))
-        bindings: List[ObservationBinding] = []
-        reasons: List[str] = []
+
+        # Phase A — preflight + load every required shard BEFORE any BOUND. The set
+        # of shards fetched is the union of those required by the bundle, so the
+        # final loaded record set is independent of input ordering.
+        entries: List[Tuple[Any, Optional[str], Optional[str]]] = []  # (prov, accn, preflight)
         for obs in obs_list:
             prov = getattr(obs, "provenance", obs)
-            accn = getattr(prov, "accession_number", None)
+            entries.append((prov, getattr(prov, "accession_number", None), self._preflight(prov)))
+
+        shard_errors: List[str] = []
+        for prov, _accn, pre in entries:
+            if pre is not None:
+                continue
+            filed = _as_date(getattr(prov, "filed", None))
+            accn = str(getattr(prov, "accession_number", "") or "").strip()
+            if any(r.accession == accn for r in self._records):
+                continue  # already resolvable in recent / an already-loaded shard
+            shard_reason = self._ensure_shards_for(filed)
+            # ``ACCESSION_NOT_IN_SUBMISSIONS`` here means no historical shards
+            # exist at all -> a per-observation absence, not a shard load failure.
+            if shard_reason is not None and shard_reason != "ACCESSION_NOT_IN_SUBMISSIONS":
+                shard_errors.append(shard_reason)
+
+        # A required shard failure refuses the whole bundle: nothing is BOUND.
+        if shard_errors:
+            bundle_reasons = tuple(sorted(set(shard_errors)))
+            refused = tuple(
+                ObservationBinding(accession=accn, status=BindingStatus.REFUSED,
+                                   reason=(pre or bundle_reasons[0]))
+                for (_prov, accn, pre) in entries
+            )
+            return BindingResult(cik=self._cik, status=BindingStatus.REFUSED,
+                                 bindings=refused, reasons=bundle_reasons)
+
+        # Phase B — evaluate every observation against the complete loaded set.
+        bindings: List[ObservationBinding] = []
+        reasons: List[str] = []
+        for prov, accn, pre in entries:
+            if pre is not None:
+                bindings.append(ObservationBinding(accession=accn, status=BindingStatus.REFUSED, reason=pre))
+                reasons.append(pre)
+                continue
             record, reason = self._find(prov)
             if record is None:
                 bindings.append(ObservationBinding(accession=accn, status=BindingStatus.REFUSED, reason=reason))
