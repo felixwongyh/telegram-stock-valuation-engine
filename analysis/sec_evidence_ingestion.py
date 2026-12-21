@@ -372,8 +372,22 @@ BALANCE_SHEET_CONTEXT_METRICS: Tuple[CanonicalMetric, ...] = (
 )
 
 
-def _balance_sheet_context_facts(composition: Any) -> Dict[str, Any]:
-    """T195: emit ``balance_sheet:<metric>:<period>`` keys from the M3 composition.
+def _fact_identity(prov: Any, fact: Any) -> Tuple[Any, ...]:
+    """T196: identity of a source observation, used to tell a duplicate from a
+    genuine key collision (two *distinct* observations mapping to one key)."""
+    return (
+        getattr(prov, "cik", None),
+        getattr(prov, "accession_number", None),
+        getattr(prov, "concept", None),
+        getattr(prov, "unit", None),
+        getattr(prov, "period_end", None),
+        getattr(prov, "source_sha256", None),
+        getattr(fact, "value", None),
+    )
+
+
+def _balance_sheet_context_facts(composition: Any) -> Tuple[Dict[str, Any], bool]:
+    """T195/T196: emit ``balance_sheet:<metric>:<period>`` keys from the M3 composition.
 
     Narrow, fail-closed producer. Only *accepted* :class:`ComposedObservation`s
     whose metric is a supported balance-sheet metric are emitted, each carrying
@@ -382,10 +396,19 @@ def _balance_sheet_context_facts(composition: Any) -> Dict[str, Any]:
     values are never reconstructed from caller inputs, zero-filled, summed across
     accessions, or period-substituted. The T183/T185/T188/T191/T193 selector runs
     downstream on these facts; this producer grants no SOLVED/QUALIFIED authority.
+
+    T196: the output key omits accession identity, so two distinct observations
+    that share ``(metric, period_end)`` would silently overwrite one another
+    before the single-accession selector sees them. Instead, on any such key
+    collision (two *distinct* source observations), emit **no** balance-sheet
+    facts and return ``collision=True`` so the caller refuses fail-closed. An
+    exact duplicate (identical provenance + value) is deduplicated, not a
+    collision. Returns ``(facts, collision)``.
     """
     facts: Dict[str, Any] = {}
+    identities: Dict[str, Tuple[Any, ...]] = {}
     if composition is None:
-        return facts
+        return facts, False
     from data.filing_facts import AmendmentRole, classify_form  # lazy: no cycle
 
     supported = frozenset(BALANCE_SHEET_CONTEXT_METRICS)
@@ -402,8 +425,15 @@ def _balance_sheet_context_facts(composition: Any) -> Dict[str, Any]:
         # is emitted (T188 also re-checks downstream — defence in depth).
         if classify_form(getattr(prov, "form", None)) is not AmendmentRole.ORIGINAL:
             continue
-        facts[f"balance_sheet:{metric.value}:{period.isoformat()}"] = fact
-    return facts
+        key = f"balance_sheet:{metric.value}:{period.isoformat()}"
+        identity = _fact_identity(prov, fact)
+        if key in facts:
+            if identities[key] == identity:
+                continue  # exact same observation -> dedupe (not a collision)
+            return {}, True  # distinct observations collide -> refuse all
+        facts[key] = fact
+        identities[key] = identity
+    return facts, False
 
 
 def _report_ok(report: Any) -> bool:
@@ -612,13 +642,15 @@ def ingest_sec_evidence(
     debt_selection_ok = composition.debt_selection_ok
     missing = [m.value for m in MATERIAL_INPUTS if not annual.get(m.value)]
     if not annual:
+        _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
         return SecIngestionResult(
             status=SecIngestionStatus.NO_ANNUAL_FACTS,
             cik=target_cik,
             payload_sha256=getattr(outcome, "sha256", None),
             source_id=getattr(outcome, "source_id", None),
-            reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals),
-            observations=_balance_sheet_context_facts(composition),
+            reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals)
+            + (("BALANCE_SHEET_FACT_KEY_COLLISION",) if _bs_collision else ()),
+            observations=_bs_facts,
             signer_status=signer_status,
             independent=independent,
             debt_selection_ok=debt_selection_ok,
@@ -626,6 +658,7 @@ def ingest_sec_evidence(
             composition=composition,
         )
     if missing:
+        _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
         return SecIngestionResult(
             status=SecIngestionStatus.INCOMPLETE_ANNUAL_FACTS,
             cik=target_cik,
@@ -633,11 +666,12 @@ def ingest_sec_evidence(
             source_id=getattr(outcome, "source_id", None),
             observations={
                 **{k: v[0] for k, v in annual.items() if v},
-                **_balance_sheet_context_facts(composition),
+                **_bs_facts,
             },
             annual_observations=annual,
             reasons=tuple(f"MISSING_MATERIAL:{name}" for name in missing)
-            + tuple(composition_refusals),
+            + tuple(composition_refusals)
+            + (("BALANCE_SHEET_FACT_KEY_COLLISION",) if _bs_collision else ()),
             signer_status=signer_status,
             independent=independent,
             debt_selection_ok=debt_selection_ok,
@@ -672,9 +706,15 @@ def ingest_sec_evidence(
     if debt_selection_ok is False:
         refusal_reasons.append("DEBT_SELECTION_REFUSED")
 
+    _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
+    if _bs_collision:
+        # T196: a producer key collision is fail-closed — no balance-sheet facts
+        # are emitted and the ingestion refuses (RECONCILIATION_REFUSED). Annual
+        # observations remain in ``base``/``annual_observations`` for inspection.
+        refusal_reasons.append("BALANCE_SHEET_FACT_KEY_COLLISION")
     latest = {
         **{k: v[0] for k, v in annual.items() if v},
-        **_balance_sheet_context_facts(composition),
+        **_bs_facts,
     }
     accession = next(
         (getattr(o.provenance, "accession_number", None) for o in latest.values()),

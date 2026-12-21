@@ -81,8 +81,8 @@ class TestBalanceSheetProducer:
         assert _bs_keys(res) == []
 
     def test_helper_is_pure_over_composition(self):
-        # The producer helper is a pure function of the composition; None → {}.
-        assert _balance_sheet_context_facts(None) == {}
+        # The producer helper is a pure function of the composition; None → ({}, False).
+        assert _balance_sheet_context_facts(None) == ({}, False)
 
 
 class TestBalanceSheetProducerFailClosed:
@@ -96,19 +96,15 @@ class TestBalanceSheetProducerFailClosed:
         for key in _bs_keys(res):
             assert res.observations[key].provenance.amendment_role.value != "amendment"
 
-    def test_cross_accession_not_silently_merged(self):
-        # Two cash facts from different accessions produce two distinct keys
-        # (no silent merge); the downstream selector refuses cross-accession.
+    def test_cross_accession_collision_refuses_all(self):
+        # T196: two cash facts from different accessions map to the SAME producer
+        # key (balance_sheet:cash_and_equivalents:<period>) and would silently
+        # overwrite one another. The producer now refuses ALL balance-sheet facts
+        # and reports an explicit collision reason; nothing is silently lost.
         a = _fact("CashAndCashEquivalentsAtCarryingValue", 1, date(2023, 9, 30),
                   accn="0000320193-23-000001")
         b = _fact("CashAndCashEquivalentsAtCarryingValue", 2, date(2023, 9, 30),
                   accn="0000320193-23-000002")
         res = _run([a, b])
-        cash_keys = [k for k in _bs_keys(res) if "cash_and_equivalents" in k]
-        accs = {res.observations[k].provenance.accession_number for k in cash_keys}
-        # No combined value is fabricated; each key carries its own accession.
-        for k in cash_keys:
-            assert res.observations[k].provenance.accession_number in {
-                "0000320193-23-000001", "0000320193-23-000002"
-            }
-        assert len(accs) <= 2
+        assert _bs_keys(res) == []  # no observation overwritten / retained
+        assert "BALANCE_SHEET_FACT_KEY_COLLISION" in res.reasons
