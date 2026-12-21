@@ -123,7 +123,7 @@ class TestRecentMatch:
 class TestHistoricalShard:
     def test_match_in_historical_shard(self):
         shard = {"CIK0000320193-submissions-001.json": _block([_record()])}
-        client = _FakeSec(_submissions([], files=[{"name": "CIK0000320193-submissions-001.json"}]), shards=shard)
+        client = _FakeSec(_submissions([], files=[{"name": "CIK0000320193-submissions-001.json", "filingFrom": "2023-01-01", "filingTo": "2023-12-31"}]), shards=shard)
         res = bind_observations(client, CIK, [_obs()])
         assert res.ok is True
         assert res.bindings[0].submissions_source_id == "sec:raw:CIK0000320193-submissions-001.json"
@@ -132,7 +132,7 @@ class TestHistoricalShard:
 
     def test_recent_miss_then_shard_hit(self):
         shard = {"s1.json": _block([_record()])}
-        client = _FakeSec(_submissions([_record(acc="0000320193-24-000009")], files=[{"name": "s1.json"}]), shards=shard)
+        client = _FakeSec(_submissions([_record(acc="0000320193-24-000009")], files=[{"name": "s1.json", "filingFrom": "2023-01-01", "filingTo": "2023-12-31"}]), shards=shard)
         res = bind_observations(client, CIK, [_obs()])
         assert res.ok is True
 
@@ -142,20 +142,20 @@ class TestHistoricalShard:
         assert res.ok is False and "ACCESSION_NOT_IN_SUBMISSIONS" in res.reasons
 
     def test_shard_fetch_failure_fails_closed(self):
-        client = _FakeSec(_submissions([], files=[{"name": "s1.json"}]), shards={}, shard_ok=False)
+        client = _FakeSec(_submissions([], files=[{"name": "s1.json", "filingFrom": "2023-01-01", "filingTo": "2023-12-31"}]), shards={}, shard_ok=False)
         res = bind_observations(client, CIK, [_obs()])
         assert res.ok is False and any(r.startswith("SUBMISSIONS_SHARD_FETCH_FAILED") for r in res.reasons)
 
     def test_malformed_shard_fails_closed(self):
         # A non-list parallel array is a genuine structural defect -> SHARD_MALFORMED.
-        client = _FakeSec(_submissions([], files=[{"name": "s1.json"}]),
+        client = _FakeSec(_submissions([], files=[{"name": "s1.json", "filingFrom": "2023-01-01", "filingTo": "2023-12-31"}]),
                           shards={"s1.json": {"accessionNumber": "not-a-list"}})
         res = bind_observations(client, CIK, [_obs()])
         assert res.ok is False and any("SHARD_MALFORMED" in r for r in res.reasons)
 
     def test_empty_shard_shape_refused(self):
         # A shard with no expected keys yields zero records -> still fail-closed.
-        client = _FakeSec(_submissions([], files=[{"name": "s1.json"}]), shards={"s1.json": {"bad": "shape"}})
+        client = _FakeSec(_submissions([], files=[{"name": "s1.json", "filingFrom": "2023-01-01", "filingTo": "2023-12-31"}]), shards={"s1.json": {"bad": "shape"}})
         res = bind_observations(client, CIK, [_obs()])
         assert res.ok is False and "ACCESSION_NOT_IN_SUBMISSIONS" in res.reasons
 

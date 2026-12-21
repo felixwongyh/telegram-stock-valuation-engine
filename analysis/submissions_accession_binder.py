@@ -122,6 +122,15 @@ class _SubmissionsRecord:
     sha256: Optional[str]
 
 
+@dataclass(frozen=True)
+class _ShardMeta:
+    """Validated SEC ``filings.files`` shard descriptor (exact name + date range)."""
+
+    name: str
+    from_date: date
+    to_date: date
+
+
 class SubmissionsAccessionBinder:
     """Tier-1 accession binder over an existing ``SecEdgarClient``.
 
@@ -135,6 +144,9 @@ class SubmissionsAccessionBinder:
         self._cik = _norm_cik(cik)
         self._records: Optional[List[_SubmissionsRecord]] = None
         self._load_error: Optional[str] = None
+        self._files_meta: List[_ShardMeta] = []
+        self._files_meta_error: Optional[str] = None
+        self._loaded_shards: set = set()
 
     # -- loading ----------------------------------------------------------
     def _load(self) -> None:
@@ -143,7 +155,11 @@ class SubmissionsAccessionBinder:
         if self._cik is None:
             self._load_error = "CIK_INVALID"
             return
-        outcome = self._client.fetch_submissions(self._cik)
+        try:
+            outcome = self._client.fetch_submissions(self._cik)
+        except Exception as exc:  # noqa: BLE001 - transport failure is a refusal
+            self._load_error = f"SUBMISSIONS_FETCH_FAILED:{type(exc).__name__}"
+            return
         if not getattr(outcome, "ok", False):
             self._load_error = f"SUBMISSIONS_FETCH_FAILED:{getattr(getattr(outcome, 'status', None), 'value', '?')}"
             return
@@ -169,85 +185,142 @@ class SubmissionsAccessionBinder:
                     source_id=getattr(outcome, "source_id", None) or "",
                     sha256=getattr(outcome, "sha256", None),
                 ))
-            # Phase 2: older filings live in ``filings.files`` shards. Fetch each
-            # shard by its *exact* supplied filename; never construct a filename.
+            # T203 Phase 3: parse ``filings.files`` shard metadata only (exact name
+            # + declared filingFrom/filingTo range). Shards are fetched lazily, and
+            # only the single shard whose range contains a target filing date.
+            # Malformed metadata is recorded but only refuses when a historical
+            # lookup is actually required (a recent match never touches shards).
             files = filings.get("files") or []
             if not isinstance(files, list):
-                self._load_error = "SUBMISSIONS_FILES_MALFORMED"
-                return
-            for entry in files:
-                name = str((entry or {}).get("name") or "").strip() if isinstance(entry, dict) else ""
-                if not name:
-                    self._load_error = "SUBMISSIONS_FILES_MALFORMED"
-                    return
-                shard = self._client.fetch_raw(_SUBMISSIONS_SHARD_URL.format(name=name))
-                if not getattr(shard, "ok", False):
-                    self._load_error = (
-                        "SUBMISSIONS_SHARD_FETCH_FAILED:"
-                        f"{getattr(getattr(shard, 'status', None), 'value', '?')}"
+                self._files_meta_error = "SUBMISSIONS_FILES_MALFORMED"
+            else:
+                for entry in files:
+                    if not isinstance(entry, dict):
+                        self._files_meta_error = "SUBMISSIONS_FILES_MALFORMED"
+                        break
+                    name = str(entry.get("name") or "").strip()
+                    from_date = _as_date(entry.get("filingFrom"))
+                    to_date = _as_date(entry.get("filingTo"))
+                    if not name or from_date is None or to_date is None or from_date > to_date:
+                        self._files_meta_error = "SUBMISSIONS_FILES_MALFORMED"
+                        break
+                    self._files_meta.append(
+                        _ShardMeta(name=name, from_date=from_date, to_date=to_date)
                     )
-                    return
-                try:
-                    shard_payload = shard.json()
-                except Exception as exc:  # noqa: BLE001 - unparsable shard is a refusal
-                    self._load_error = f"SUBMISSIONS_SHARD_UNPARSABLE:{type(exc).__name__}"
-                    return
-                try:
-                    shard_records = _parallel_records(shard_payload)
-                except Exception as exc:  # noqa: BLE001 - malformed shard arrays
-                    self._load_error = f"SUBMISSIONS_SHARD_MALFORMED:{type(exc).__name__}"
-                    return
-                for rec in shard_records:
-                    records.append(_SubmissionsRecord(
-                        accession=rec["accessionNumber"], form=rec["form"],
-                        filing_date=rec["filingDate"], report_date=rec["reportDate"],
-                        primary_document=rec["primaryDocument"],
-                        source_id=getattr(shard, "source_id", None) or "",
-                        sha256=getattr(shard, "sha256", None),
-                    ))
         except Exception as exc:  # noqa: BLE001 - malformed arrays are a refusal
             self._load_error = f"SUBMISSIONS_MALFORMED:{type(exc).__name__}"
             return
         self._records = records
 
+    # -- historical shards (lazy, bounded) --------------------------------
+    def _ensure_shards_for(self, filed: date) -> Optional[str]:
+        """Fetch the single historical shard whose declared range contains ``filed``.
+
+        Returns ``None`` on success (or when nothing needs loading) or a stable
+        refusal reason. Never constructs a shard filename (uses the exact SEC
+        ``name``); never fetches an unrelated shard; never guesses a range.
+        """
+        if self._files_meta_error is not None:
+            return self._files_meta_error
+        if not self._files_meta:
+            return "ACCESSION_NOT_IN_SUBMISSIONS"
+        matches = [m for m in self._files_meta if m.from_date <= filed <= m.to_date]
+        if not matches:
+            return "SHARD_RANGE_NOT_FOUND"
+        if len(matches) > 1:
+            return "SHARD_RANGE_AMBIGUOUS"
+        meta = matches[0]
+        if meta.name in self._loaded_shards:
+            return None
+        url = _SUBMISSIONS_SHARD_URL.format(name=meta.name)
+        try:
+            shard = self._client.fetch_raw(url)
+        except Exception as exc:  # noqa: BLE001 - transport failure is a refusal
+            return f"SUBMISSIONS_SHARD_FETCH_FAILED:{type(exc).__name__}"
+        if not getattr(shard, "ok", False):
+            return (
+                "SUBMISSIONS_SHARD_FETCH_FAILED:"
+                f"{getattr(getattr(shard, 'status', None), 'value', '?')}"
+            )
+        try:
+            shard_payload = shard.json()
+        except Exception as exc:  # noqa: BLE001 - unparsable shard is a refusal
+            return f"SUBMISSIONS_SHARD_UNPARSABLE:{type(exc).__name__}"
+        try:
+            shard_records = _parallel_records(shard_payload)
+        except Exception as exc:  # noqa: BLE001 - malformed shard arrays
+            return f"SUBMISSIONS_SHARD_MALFORMED:{type(exc).__name__}"
+        for rec in shard_records:
+            self._records.append(_SubmissionsRecord(
+                accession=rec["accessionNumber"], form=rec["form"],
+                filing_date=rec["filingDate"], report_date=rec["reportDate"],
+                primary_document=rec["primaryDocument"],
+                source_id=getattr(shard, "source_id", None) or "",
+                sha256=getattr(shard, "sha256", None),
+            ))
+        self._loaded_shards.add(meta.name)
+        return None
+
     # -- binding ----------------------------------------------------------
     def _find(self, prov: Any) -> Tuple[Optional[_SubmissionsRecord], str]:
         """Return the single matching record or a refusal reason."""
-        records = self._records or []
+        # Phase 1: an observation must belong to the binder's expected issuer.
+        obs_cik = _norm_cik(getattr(prov, "cik", None))
+        if obs_cik is None:
+            return None, "OBSERVATION_CIK_MISSING"
+        if obs_cik != self._cik:
+            return None, "OBSERVATION_CIK_MISMATCH"
+        records = self._records if self._records is not None else []
         accn = str(getattr(prov, "accession_number", "") or "").strip()
         form = str(getattr(prov, "form", "") or "").strip()
         filed = _as_date(getattr(prov, "filed", None))
         period_end = _as_date(getattr(prov, "period_end", None))
         if not accn or not form or filed is None or period_end is None:
             return None, "OBSERVATION_METADATA_MISSING"
+        # Phase 3: an accession absent from ``recent`` may live in a historical
+        # shard. Fetch only the single shard whose declared range contains the
+        # filing date; never fetch unrelated shards, never guess a filename.
+        if not any(r.accession == accn for r in records):
+            shard_reason = self._ensure_shards_for(filed)
+            if shard_reason is not None:
+                return None, shard_reason
+            records = self._records or []
+        # Phase 2: require exactly one record for this accession across all loaded
+        # data. Two or more records (even identical, even one exact) are ambiguous.
         candidates = [r for r in records if r.accession == accn]
         if not candidates:
             return None, "ACCESSION_NOT_IN_SUBMISSIONS"
-        exact = [
-            r for r in candidates
-            if r.form == form
-            and _as_date(r.filing_date) == filed
-            and _as_date(r.report_date) == period_end
-        ]
-        if len(exact) == 1:
-            return exact[0], ""
-        if not exact:
-            # Distinguish which metadata disagreed (fail-closed, no nearest match).
-            if not any(r.form == form for r in candidates):
-                return None, "FORM_MISMATCH"
-            if not any(_as_date(r.filing_date) == filed for r in candidates):
-                return None, "FILING_DATE_MISMATCH"
+        if len(candidates) > 1:
+            return None, "AMBIGUOUS_ACCESSION"
+        record = candidates[0]
+        if record.form != form:
+            return None, "FORM_MISMATCH"
+        if _as_date(record.filing_date) != filed:
+            return None, "FILING_DATE_MISMATCH"
+        if _as_date(record.report_date) != period_end:
             return None, "REPORT_DATE_MISMATCH"
-        return None, "AMBIGUOUS_ACCESSION"
+        return record, ""
 
     def bind(self, observations: Any) -> BindingResult:
+        # Phase 4: an empty/absent observation collection is a refusal, never BOUND.
+        if observations is None:
+            obs_list: List[Any] = []
+        else:
+            try:
+                obs_list = list(observations)
+            except TypeError:
+                return BindingResult(cik=self._cik, status=BindingStatus.REFUSED,
+                                     reasons=("OBSERVATIONS_INVALID",))
+        if not obs_list:
+            return BindingResult(cik=self._cik, status=BindingStatus.REFUSED,
+                                 reasons=("OBSERVATIONS_EMPTY",))
         self._load()
         if self._load_error is not None:
             return BindingResult(cik=self._cik, status=BindingStatus.REFUSED,
                                  reasons=(self._load_error,))
         bindings: List[ObservationBinding] = []
         reasons: List[str] = []
-        for obs in observations or ():
+        for obs in obs_list:
             prov = getattr(obs, "provenance", obs)
             accn = getattr(prov, "accession_number", None)
             record, reason = self._find(prov)
