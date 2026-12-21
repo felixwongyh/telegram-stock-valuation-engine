@@ -48,6 +48,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from config import get_logger
 from analysis.metric_reconciliation import (
     CanonicalMetric,
+    DEBT_FAMILY_METRIC,
     concept_metric,
 )
 from data.filing_facts import FilingFactObservation, extract_facts
@@ -360,6 +361,51 @@ def _reconciliation_context(
     return SimpleNamespace(facts=facts, derived={}, source_records={})
 
 
+#: T195: the balance-sheet (instant) canonical metrics the EV→equity bridge
+#: consumes via ``reconcile_balance_sheet_for_context``. Only these are emitted
+#: as ``balance_sheet:`` context facts; no new concepts/semantics are added.
+BALANCE_SHEET_CONTEXT_METRICS: Tuple[CanonicalMetric, ...] = (
+    CanonicalMetric.CASH_AND_EQUIVALENTS,
+    CanonicalMetric.SHORT_TERM_INVESTMENTS,
+    CanonicalMetric.FINANCE_LEASE_LIABILITY,
+    *tuple(DEBT_FAMILY_METRIC.values()),
+)
+
+
+def _balance_sheet_context_facts(composition: Any) -> Dict[str, Any]:
+    """T195: emit ``balance_sheet:<metric>:<period>`` keys from the M3 composition.
+
+    Narrow, fail-closed producer. Only *accepted* :class:`ComposedObservation`s
+    whose metric is a supported balance-sheet metric are emitted, each carrying
+    its original :class:`FilingFactObservation` provenance (cik / accession /
+    form / period_end / availability / unit / source hash) **unmodified**. The
+    values are never reconstructed from caller inputs, zero-filled, summed across
+    accessions, or period-substituted. The T183/T185/T188/T191/T193 selector runs
+    downstream on these facts; this producer grants no SOLVED/QUALIFIED authority.
+    """
+    facts: Dict[str, Any] = {}
+    if composition is None:
+        return facts
+    from data.filing_facts import AmendmentRole, classify_form  # lazy: no cycle
+
+    supported = frozenset(BALANCE_SHEET_CONTEXT_METRICS)
+    for composed in getattr(composition, "accepted", ()) or ():
+        metric = getattr(composed, "metric", None)
+        fact = getattr(composed, "fact", None)
+        if metric not in supported or fact is None:
+            continue
+        prov = getattr(fact, "provenance", None)
+        period = getattr(prov, "period_end", None)
+        if period is None:
+            continue
+        # Never select an amendment/unknown role: only a positively-ORIGINAL form
+        # is emitted (T188 also re-checks downstream — defence in depth).
+        if classify_form(getattr(prov, "form", None)) is not AmendmentRole.ORIGINAL:
+            continue
+        facts[f"balance_sheet:{metric.value}:{period.isoformat()}"] = fact
+    return facts
+
+
 def _report_ok(report: Any) -> bool:
     ok = getattr(report, "ok", None)
     if callable(ok):
@@ -572,6 +618,7 @@ def ingest_sec_evidence(
             payload_sha256=getattr(outcome, "sha256", None),
             source_id=getattr(outcome, "source_id", None),
             reasons=("NO_ANNUAL_DURATION_FACTS",) + tuple(composition_refusals),
+            observations=_balance_sheet_context_facts(composition),
             signer_status=signer_status,
             independent=independent,
             debt_selection_ok=debt_selection_ok,
@@ -584,7 +631,10 @@ def ingest_sec_evidence(
             cik=target_cik,
             payload_sha256=getattr(outcome, "sha256", None),
             source_id=getattr(outcome, "source_id", None),
-            observations={k: v[0] for k, v in annual.items() if v},
+            observations={
+                **{k: v[0] for k, v in annual.items() if v},
+                **_balance_sheet_context_facts(composition),
+            },
             annual_observations=annual,
             reasons=tuple(f"MISSING_MATERIAL:{name}" for name in missing)
             + tuple(composition_refusals),
@@ -622,7 +672,10 @@ def ingest_sec_evidence(
     if debt_selection_ok is False:
         refusal_reasons.append("DEBT_SELECTION_REFUSED")
 
-    latest = {k: v[0] for k, v in annual.items() if v}
+    latest = {
+        **{k: v[0] for k, v in annual.items() if v},
+        **_balance_sheet_context_facts(composition),
+    }
     accession = next(
         (getattr(o.provenance, "accession_number", None) for o in latest.values()),
         None,
