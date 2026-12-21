@@ -286,6 +286,9 @@ class MetricReconciliationStatus(str, Enum):
     # T191: the (ORIGINAL) filing is not a financial-statement filing that
     # reports a balance sheet (e.g. 8-K/6-K/S-1/S-3/proxy/prospectus). Refuse.
     FILING_NOT_FINANCIAL_STATEMENT = "FILING_NOT_FINANCIAL_STATEMENT"
+    # T193: one accession carries more than one distinct normalized filing form.
+    # A single accession is one filing identity and must have one form. Refuse.
+    FILING_FORM_INCONSISTENT = "FILING_FORM_INCONSISTENT"
     # T45 RA-6: a selected debt amount (provider total or SEC component) is
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
@@ -1312,6 +1315,21 @@ def select_balance_sheet_snapshot(
                 ),
                 candidates=issuer_matched,
             )
+    # 8. Same-accession form consistency: one accession is one filing identity
+    # and must carry exactly one normalized form. Multiple distinct eligible
+    # forms (e.g. 10-K + 10-Q under one accession) refuse the whole snapshot;
+    # case/whitespace-equivalent forms are the same form. No preferred-form pick.
+    _forms = {str(o.form).strip().upper() for o in retained}
+    if len(_forms) != 1:
+        return BalanceSheetSnapshot(
+            status=MetricReconciliationStatus.FILING_FORM_INCONSISTENT,
+            detail=(
+                "FILING_FORM_INCONSISTENT: one accession carries "
+                f"{len(_forms)} distinct forms {sorted(_forms)}; a single filing "
+                "identity must have one form"
+            ),
+            candidates=issuer_matched,
+        )
     selected = tuple(
         sorted(
             retained,
