@@ -93,6 +93,10 @@ class SecIngestionStatus(str, Enum):
     #: T61: the valuation cutoff is missing, naive, or malformed. A tz-aware
     #: cutoff is mandatory so the availability gate can never be skipped.
     CUTOFF_INVALID = "CUTOFF_INVALID"
+    #: T202: a Company Facts observation could not be bound to SEC Submissions
+    #: metadata (Tier 1). Fail-closed: the evidence is not independent filing
+    #: evidence; no qualification is possible.
+    SUBMISSIONS_BINDING_FAILED = "SUBMISSIONS_BINDING_FAILED"
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,10 @@ class SecIngestionResult:
     #: ingestion path. Never serialised; the bridge verifies it before trusting the
     #: result. Not derived from the public ``independent`` boolean.
     provenance: Optional[Any] = None
+    #: T202: Tier-1 Submissions accession binding (filing-metadata only). Set on
+    #: the production path; ``None`` when the binder did not run (e.g. a
+    #: caller-injected, non-independent client).
+    submissions_binding: Optional[Any] = None
 
     @property
     def reconciled(self) -> bool:
@@ -718,6 +726,7 @@ def ingest_sec_evidence(
         **{k: v[0] for k, v in annual.items() if v},
         **_bs_facts,
     }
+
     accession = next(
         (getattr(o.provenance, "accession_number", None) for o in latest.values()),
         None,
