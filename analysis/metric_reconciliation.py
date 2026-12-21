@@ -283,6 +283,9 @@ class MetricReconciliationStatus(str, Enum):
     # amendment, unknown form, missing role metadata, or contradictory
     # form-vs-role). Amendment supersession is not implemented; refuse.
     FILING_ROLE_NOT_ORIGINAL = "FILING_ROLE_NOT_ORIGINAL"
+    # T191: the (ORIGINAL) filing is not a financial-statement filing that
+    # reports a balance sheet (e.g. 8-K/6-K/S-1/S-3/proxy/prospectus). Refuse.
+    FILING_NOT_FINANCIAL_STATEMENT = "FILING_NOT_FINANCIAL_STATEMENT"
     # T45 RA-6: a selected debt amount (provider total or SEC component) is
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
@@ -1097,6 +1100,22 @@ def _norm_snapshot_cik(value: Any) -> str:
     return text.lstrip("0") or "0"
 
 
+#: T191: filings that report a periodic balance sheet. Only these may supply
+#: balance-sheet snapshot observations. 8-K/6-K (event-driven current reports),
+#: S-1/S-3/S-4/S-11 (registration), DEF 14A (proxy) and 424B* (prospectus) are
+#: ineligible pending resolution; unknown/blank/malformed forms are ineligible.
+BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS = frozenset({
+    "10-K", "10-Q", "10-KT", "10-QT", "20-F", "40-F",
+})
+
+
+def _financial_statement_eligible(form: Any) -> bool:
+    """T191: True only for a periodic financial-statement filing form."""
+    if not isinstance(form, str):
+        return False
+    return form.strip().upper() in BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS
+
+
 def _original_filing_role(o: MetricObservation) -> Tuple[bool, str]:
     """T188: require a positively-established ORIGINAL filing role.
 
@@ -1279,6 +1298,20 @@ def select_balance_sheet_snapshot(
                 detail=_role_detail,
                 candidates=issuer_matched,
             )
+    # 7. Financial-statement filing eligibility: only a periodic balance-sheet
+    # filing may supply snapshot observations, even if ORIGINAL. One ineligible
+    # or unknown form refuses the whole snapshot (no per-metric fallback).
+    for o in retained:
+        if not _financial_statement_eligible(o.form):
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.FILING_NOT_FINANCIAL_STATEMENT,
+                detail=(
+                    "FILING_NOT_FINANCIAL_STATEMENT: "
+                    f"form={o.form!r} is not an eligible balance-sheet "
+                    "financial-statement filing"
+                ),
+                candidates=issuer_matched,
+            )
     selected = tuple(
         sorted(
             retained,
@@ -1373,5 +1406,6 @@ __all__ = [
     "select_balance_sheet_observations",
     "select_balance_sheet_snapshot",
     "BalanceSheetSnapshot",
+    "BALANCE_SHEET_FINANCIAL_STATEMENT_FORMS",
     "select_mutually_exclusive_debt",
 ]
