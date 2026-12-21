@@ -568,13 +568,20 @@ class SecEdgarClient:
     ) -> SecOutcome:
         """Fetch a raw payload with a hard byte bound and redirect rejection.
 
-        The response is read incrementally (streaming where the HTTP client
-        supports ``stream``); reading stops as soon as ``max_bytes`` is exceeded,
-        so an oversized or adversarial body is never fully materialized. HTTP
-        redirects (3xx) — and any redirect a client followed internally — are
-        refused explicitly, never accepted. Bytes within the bound are preserved
-        verbatim with their ``sha256``. ``max_bytes`` must be a positive,
-        non-boolean int; otherwise an ``INVALID_REQUEST`` outcome is returned.
+        A **callable streaming interface is required**: the underlying HTTP client
+        must expose a callable ``stream`` (as ``httpx.Client`` does). A client
+        without a callable ``stream()`` is refused with ``STREAMING_UNAVAILABLE``
+        before any request; there is **no** ``get()`` fallback, so the bounded path
+        never materializes a whole response up front.
+
+        The response is read incrementally via ``stream`` → ``iter_bytes``; a chunk
+        that would cross ``max_bytes`` is rejected *before* it is appended, so the
+        application-owned accumulation buffer never exceeds ``max_bytes`` (this is
+        NOT a cap on the HTTP library's own internal buffers). HTTP redirects (3xx)
+        — and any redirect a client followed internally — are refused explicitly,
+        never accepted. Bytes within the bound are preserved verbatim with their
+        ``sha256``. ``max_bytes`` must be a positive, non-boolean int; otherwise an
+        ``INVALID_REQUEST`` outcome is returned.
         """
         if not isinstance(url, str) or not url:
             return self._invalid(url, "raw", "url")
@@ -758,7 +765,10 @@ class SecEdgarClient:
                 "bounded fetch requires a streaming-capable HTTP client (no get() fallback)",
                 attempts))
         if callable(stream):
-            # Streaming: never materialize more than max_bytes + one chunk.
+            # Streaming: the application-owned accumulation buffer never exceeds
+            # ``max_bytes`` — a chunk that would cross the cap is rejected BEFORE
+            # it is appended (see ``_accumulate_within_bound``). This bounds only
+            # the application buffer, NOT the HTTP library's own internal buffers.
             with stream("GET", url, headers=headers, follow_redirects=False) as resp:
                 code = int(getattr(resp, "status_code", 0) or 0)
                 if self._is_redirect(resp, code):
