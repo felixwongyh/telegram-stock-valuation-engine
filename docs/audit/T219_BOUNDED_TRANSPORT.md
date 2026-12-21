@@ -84,3 +84,11 @@ passed to `stream`.
 ## 9. Scope confirmation
 No production wiring; no change to provenance minting, evidence bridge, signer, qualification, valuation, dashboard or
 SOLVED. `fetch_raw` (and its existing callers) unchanged.
+
+## 10. T220 amendment (buffer-bound + strict transport)
+- The streaming accumulator now checks `len(buf) + len(chunk) > max_bytes` **before** appending (helper
+  `_accumulate_within_bound`), so the application-owned buffer never exceeds `max_bytes`; the crossing chunk is not
+  appended and iteration stops. Exact-limit bodies still succeed; one-byte-over bodies are refused. Only the
+  application accumulation is bounded — the HTTP library's internal network buffers are not controlled.
+- T218 now requires a callable `fetch_raw_bounded` and no longer falls back to `fetch_raw`. See
+  `T220_STRICT_BOUNDED_TRANSPORT.md`.

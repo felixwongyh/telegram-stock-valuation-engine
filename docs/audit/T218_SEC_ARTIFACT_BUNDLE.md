@@ -117,3 +117,9 @@ as `max_artifact_bytes` is exceeded, so an oversized body is never fully materia
 regardless of the HTTP client's `follow_redirects` default. Invalid `max_artifact_bytes` (bool/≤0/non-int) is refused
 (`INVALID_MAX_BYTES`). See `T219_BOUNDED_TRANSPORT.md`. T218 tests: 34 (one redirect assertion updated to
 `REDIRECT_NOT_ALLOWED`).
+
+## T220 strict bounded-transport requirement amendment
+T218 acquisition now **requires a callable `fetch_raw_bounded`**; the `fetch_raw` fallback is removed. A client lacking a
+callable `fetch_raw_bounded` (only `fetch_raw`, neither method, or a non-callable attribute) is refused with
+`TRANSPORT_UNAVAILABLE` **before any transport call**. `_acquire` calls only `fetch_raw_bounded`.
+`SecEdgarClient.fetch_raw` and its unrelated callers are unchanged. See `T220_STRICT_BOUNDED_TRANSPORT.md`. T218 tests: 38.

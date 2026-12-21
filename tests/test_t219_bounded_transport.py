@@ -13,6 +13,7 @@ from data.sec_edgar_client import (
     TEST_USER_AGENT,
     SecEdgarClient,
     SecFetchStatus,
+    _accumulate_within_bound,
 )
 
 CIK = "0000320193"
@@ -279,3 +280,57 @@ def test_t218_end_to_end_streaming_redirect_refused():
     assert res.ok is False
     assert res.refusal.code == fab.RefusalCode.REDIRECT_NOT_ALLOWED
     assert res.bundle is None
+
+
+# ---------------------------------------------------------------------------
+# T220 — application buffer never exceeds the cap (check before append)
+# ---------------------------------------------------------------------------
+def test_accumulate_exact_limit():
+    ok, body, observed = _accumulate_within_bound([b"x" * 5, b"x" * 5], 10)
+    assert ok is True
+    assert body == b"x" * 10
+    assert observed == 10
+
+
+def test_accumulate_crossing_chunk_not_appended():
+    # 10 + 10 would cross 15; the second chunk must not be appended.
+    ok, body, observed = _accumulate_within_bound([b"x" * 10, b"x" * 10], 15)
+    assert ok is False
+    assert body == b""  # no truncated body
+    assert observed == 10  # buffer stayed at the pre-crossing size
+
+
+def test_accumulate_oversized_first_chunk_not_appended():
+    ok, body, observed = _accumulate_within_bound([b"x" * 11], 10)
+    assert ok is False
+    assert body == b""
+    assert observed == 0  # nothing appended
+
+
+@pytest.mark.parametrize(
+    "chunks,max_bytes",
+    [
+        ([b"x" * 5, b"x" * 5], 10),
+        ([b"x" * 10, b"x" * 10], 15),
+        ([b"x" * 3] * 10, 25),
+        ([b"x" * 100], 10),
+        ([b"x" * 7, b"x" * 7, b"x" * 7], 10),
+    ],
+)
+def test_accumulate_never_exceeds_cap(chunks, max_bytes):
+    ok, body, observed = _accumulate_within_bound(chunks, max_bytes)
+    assert observed <= max_bytes  # application buffer never exceeds the cap
+    if ok:
+        assert body == b"".join(chunks)
+    else:
+        assert body == b""
+
+
+def test_streaming_crossing_chunk_end_to_end():
+    resp = _StreamResp(200, [b"x" * 10, b"x" * 10, b"y" * 10])
+    http = _StreamHTTP(resp)
+    out = _client(http).fetch_raw_bounded(INDEX_URL, source_id=SID, max_bytes=15)
+    assert out.status is SecFetchStatus.OVERSIZED
+    assert out.body is None
+    assert resp.consumed == 20  # read 2 chunks; the 3rd was never iterated
+    assert resp.closed is True

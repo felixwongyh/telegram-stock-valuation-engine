@@ -204,9 +204,9 @@ def fetch_filing_artifact_bundle(
         return _refuse(RefusalCode.INVALID_MAX_BYTES,
                        f"invalid max_artifact_bytes: {max_artifact_bytes!r}", cik=norm_cik, accession=acc)
 
-    if getattr(client, "fetch_raw_bounded", None) is None and getattr(client, "fetch_raw", None) is None:
+    if not callable(getattr(client, "fetch_raw_bounded", None)):
         return _refuse(RefusalCode.TRANSPORT_UNAVAILABLE,
-                       "client has neither fetch_raw_bounded() nor fetch_raw()",
+                       "client does not provide a callable fetch_raw_bounded()",
                        cik=norm_cik, accession=acc)
 
     cik_int = str(int(norm_cik))
@@ -342,11 +342,12 @@ def _acquire(
 ) -> Tuple[Optional[RetrievedFilingArtifact], Optional[ArtifactBundleRefusal]]:
     expected_source_id = f"sec:artifact:{cik}:{accession}:{role.value}"
     bounded = getattr(client, "fetch_raw_bounded", None)
+    if not callable(bounded):
+        return None, _refusal(RefusalCode.TRANSPORT_UNAVAILABLE,
+                             "client does not provide a callable fetch_raw_bounded()",
+                             cik=cik, accession=accession, role=role)
     try:
-        if bounded is not None:
-            outcome = bounded(url, source_id=expected_source_id, max_bytes=max_bytes)
-        else:
-            outcome = client.fetch_raw(url, source_id=expected_source_id)
+        outcome = bounded(url, source_id=expected_source_id, max_bytes=max_bytes)
     except Exception as exc:  # the transport must never raise; contain it if it does
         return None, _refusal(RefusalCode.TRANSPORT_ERROR, f"fetch raised {type(exc).__name__}: {exc}",
                              cik=cik, accession=accession, role=role)

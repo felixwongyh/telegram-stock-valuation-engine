@@ -37,3 +37,9 @@ primary/instance correspondence (3), semantic fact correspondence (4), or SEC-or
 prefers it and maps `OVERSIZED`→`ARTIFACT_TOO_LARGE`, `REDIRECT`→`REDIRECT_NOT_ALLOWED`, invalid `max_artifact_bytes`→
 `INVALID_MAX_BYTES`. See `T219_BOUNDED_TRANSPORT.md` / `T219_PROGRESS.md`. T218 tests: 34; T219 tests: 31; full suite
 6314 passed / 25 skipped.
+
+## T220 amendment
+T218 now requires a callable `fetch_raw_bounded` (no `fetch_raw` fallback); unsupported clients are refused
+(`TRANSPORT_UNAVAILABLE`) before any transport call. Streaming accumulation checks `len(buf)+len(chunk) > max_bytes`
+**before** appending, so the application buffer never exceeds the cap. See `T220_STRICT_BOUNDED_TRANSPORT.md`. T218
+tests: 38; T219 tests: 37; full suite 6327 passed / 25 skipped.

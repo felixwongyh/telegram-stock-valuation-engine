@@ -26,3 +26,8 @@ Branch `agent/t18-a03-m5-phase1a-fix2`; HEAD `01112f958e70b8d912841d3dfe775ccc2a
 ## Scope confirmation
 No production caller; provenance minting, bridge, signer, qualification, valuation, dashboard and SOLVED untouched.
 No SEC-origin authentication; Tier-2 not complete.
+
+## T220 amendment
+Streaming accumulation checks the cap before appending (`_accumulate_within_bound`; buffer never exceeds `max_bytes`).
+T218 requires a callable `fetch_raw_bounded` and refuses unsupported clients before any transport call. See
+`T220_STRICT_BOUNDED_TRANSPORT.md` / `T220_PROGRESS.md`. Full suite 6327 passed / 25 skipped.

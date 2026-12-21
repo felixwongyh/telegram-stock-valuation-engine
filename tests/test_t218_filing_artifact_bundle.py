@@ -111,7 +111,7 @@ class _StubTransport:
         self._outcome = outcome
         self.calls = []
 
-    def fetch_raw(self, url, *, source_id=None):
+    def fetch_raw_bounded(self, url, *, source_id=None, max_bytes=None):
         self.calls.append((url, source_id))
         return self._outcome
 
@@ -365,7 +365,7 @@ def test_transport_unavailable():
 
 def test_transport_raising_is_contained():
     class _Raising:
-        def fetch_raw(self, url, *, source_id=None):
+        def fetch_raw_bounded(self, url, *, source_id=None, max_bytes=None):
             raise RuntimeError("boom")
 
     res = fab.fetch_filing_artifact_bundle(_Raising(), cik=CIK, accession=ACC, form=FORM)
@@ -393,3 +393,77 @@ def test_index_from_other_accession_cannot_be_combined():
 def test_no_partial_bundle_on_instance_failure():
     res = _fetch(_routes(instance_status=500))
     assert res.bundle is None and res.refusal is not None
+
+
+# ---------------------------------------------------------------------------
+# T220 — strict bounded-transport requirement (no fetch_raw fallback)
+# ---------------------------------------------------------------------------
+def test_fetch_raw_only_client_refused_before_call():
+    class _FetchRawOnly:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_raw(self, url, *, source_id=None):
+            self.calls.append(url)
+            return _outcome(url=url)
+
+    c = _FetchRawOnly()
+    res = fab.fetch_filing_artifact_bundle(c, cik=CIK, accession=ACC, form=FORM)
+    assert res.ok is False
+    assert res.refusal.code == fab.RefusalCode.TRANSPORT_UNAVAILABLE
+    assert c.calls == []  # refused before any transport call
+
+
+def test_client_with_no_transport_refused_before_call():
+    res = fab.fetch_filing_artifact_bundle(object(), cik=CIK, accession=ACC, form=FORM)
+    assert res.ok is False
+    assert res.refusal.code == fab.RefusalCode.TRANSPORT_UNAVAILABLE
+
+
+def test_non_callable_bounded_refused_before_call():
+    class _NonCallable:
+        fetch_raw_bounded = "not callable"
+
+        def __init__(self):
+            self.calls = []
+
+        def fetch_raw(self, url, *, source_id=None):
+            self.calls.append(url)
+
+    c = _NonCallable()
+    res = fab.fetch_filing_artifact_bundle(c, cik=CIK, accession=ACC, form=FORM)
+    assert res.ok is False
+    assert res.refusal.code == fab.RefusalCode.TRANSPORT_UNAVAILABLE
+    assert c.calls == []
+
+
+def test_bounded_client_is_used_and_fetch_raw_never_called():
+    class _BothTransport:
+        def __init__(self, routes):
+            self._routes = routes
+            self.bounded_calls = []
+            self.raw_calls = []
+
+        def fetch_raw_bounded(self, url, *, source_id=None, max_bytes=None):
+            self.bounded_calls.append(url)
+            body = self._routes[url]
+            return SecOutcome(
+                status=SecFetchStatus.OK, url=url, source_id=source_id,
+                retrieved_at=FIXED_AT, http_status=200, body=body,
+                sha256=hashlib.sha256(body).hexdigest(),
+            )
+
+        def fetch_raw(self, url, *, source_id=None):
+            self.raw_calls.append(url)
+            raise AssertionError("fetch_raw must never be used by T218")
+
+    routes = {
+        INDEX_URL: _index_bytes(),
+        PRIMARY_URL: PRIMARY_BODY,
+        INSTANCE_URL: INSTANCE_BODY,
+    }
+    t = _BothTransport(routes)
+    res = fab.fetch_filing_artifact_bundle(t, cik=CIK, accession=ACC, form=FORM)
+    assert res.ok, res.refusal
+    assert t.raw_calls == []
+    assert t.bounded_calls == [INDEX_URL, PRIMARY_URL, INSTANCE_URL]

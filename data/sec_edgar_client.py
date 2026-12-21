@@ -108,6 +108,31 @@ def _validate_max_bytes(value: Any) -> Optional[str]:
     return None
 
 
+def _accumulate_within_bound(chunks: Any, max_bytes: int) -> Tuple[bool, bytes, int]:
+    """Accumulate chunks without letting the application buffer exceed ``max_bytes``.
+
+    Returns ``(ok, body, observed_max)``. Before appending, it checks
+    ``len(buf) + len(chunk) > max_bytes``; on the first chunk that would cross the
+    cap it stops WITHOUT appending any part of that chunk and returns
+    ``(False, b"", observed_max)`` — a truncated body is never returned.
+    ``observed_max`` is the largest the buffer reached (always ``<= max_bytes``)
+    and is exposed for test assertions. Only the application-owned accumulation is
+    bounded; the HTTP library's internal network buffers are outside this
+    function's control.
+    """
+    buf = bytearray()
+    observed_max = 0
+    for chunk in chunks:
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            return False, b"", observed_max
+        buf.extend(chunk)
+        if len(buf) > observed_max:
+            observed_max = len(buf)
+    return True, bytes(buf), observed_max
+
+
 class SecFetchStatus(str, Enum):
     """The outcome of one acquisition attempt. Only ``OK`` means "we have data".
 
@@ -729,16 +754,11 @@ class SecEdgarClient:
                         SecFetchStatus.REDIRECT, url, source_id, code, None,
                         f"redirect not allowed (HTTP {code})", attempts))
                 if code == 200:
-                    buf = bytearray()
-                    for chunk in resp.iter_bytes():
-                        if not chunk:
-                            continue
-                        buf.extend(chunk)
-                        if len(buf) > max_bytes:
-                            return ("return", self._finish(
-                                SecFetchStatus.OVERSIZED, url, source_id, code, None,
-                                f"body exceeds {max_bytes} bytes", attempts))
-                    body = bytes(buf)
+                    ok, body, _observed = _accumulate_within_bound(resp.iter_bytes(), max_bytes)
+                    if not ok:
+                        return ("return", self._finish(
+                            SecFetchStatus.OVERSIZED, url, source_id, code, None,
+                            f"body would exceed {max_bytes} bytes", attempts))
                     if not body:
                         return ("return", self._finish(
                             SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
