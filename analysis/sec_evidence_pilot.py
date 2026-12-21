@@ -20,7 +20,7 @@ from __future__ import annotations
 import contextlib
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 PILOT_ENV = "UVE_SEC_EVIDENCE_PILOT"
 PILOT_TICKER_ENV = "UVE_SEC_EVIDENCE_PILOT_TICKER"
@@ -177,6 +177,7 @@ def run_sec_evidence_pilot(
     if resolved_ticker != target:
         return _inactive("NOT_PILOT_TICKER")
 
+    _using_real_ingest = ingest_fn is None
     if ingest_fn is None:
         from analysis.sec_evidence_ingestion import ingest_sec_evidence
 
@@ -190,8 +191,16 @@ def run_sec_evidence_pilot(
 
     # Phase 1 — annual SEC ingestion through the controlled production path
     # (client=None builds the real SecEdgarClient; a caller fake is refused).
+    # T210: the real production pilot MUST explicitly enable Tier-1 Submissions
+    # verification. This is never env/request-controlled. Injected test ingestion
+    # functions keep their existing signature (the flag is only passed on the real
+    # default path).
+    ingest_kwargs: Dict[str, Any] = {}
+    if _using_real_ingest:
+        ingest_kwargs["verify_submissions"] = True
     ingestion = ingest_fn(
-        data, cutoff=cutoff, ticker=resolved_ticker, cik_resolver=cik_resolver
+        data, cutoff=cutoff, ticker=resolved_ticker, cik_resolver=cik_resolver,
+        **ingest_kwargs,
     )
     ingestion_status = _value(ingestion, "status")
 

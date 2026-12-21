@@ -8,7 +8,7 @@ fixtures exercise the *plumbing*; they are NOT claimed to be genuine SEC evidenc
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 
@@ -48,14 +48,78 @@ def _pilot_data(*, cik=None):
     return data
 
 
+_SUB_ENDS = (date(2022, 9, 30), date(2023, 9, 30))
+
+
+class _Resp:
+    def __init__(self, body, status_code=200):
+        self.status_code = status_code
+        self.content = body
+
+
+class _RoutingHTTP:
+    """A caller-controlled transport that routes by URL fragment."""
+
+    def __init__(self, routes):
+        self._routes = routes
+        self.calls = []
+
+    def get(self, url, headers=None):
+        self.calls.append(url)
+        for fragment, body in self._routes:
+            if fragment in url:
+                return _Resp(body)
+        return _Resp(b"", 404)
+
+    def close(self):
+        pass
+
+
+def _submissions_payload(cik=CIK):
+    """Recent records matching the T61 ``_payload`` facts (two 10-K years)."""
+    recent = [
+        {
+            "accessionNumber": f"{cik}-{end.year % 100:02d}-000001",
+            "form": "10-K",
+            "filingDate": (end + timedelta(days=60)).isoformat(),
+            "reportDate": end.isoformat(),
+            "primaryDocument": "x.htm",
+        }
+        for end in _SUB_ENDS
+    ]
+    return {
+        "cik": int(cik),
+        "filings": {
+            "recent": {
+                "accessionNumber": [r["accessionNumber"] for r in recent],
+                "form": [r["form"] for r in recent],
+                "filingDate": [r["filingDate"] for r in recent],
+                "reportDate": [r["reportDate"] for r in recent],
+                "primaryDocument": [r["primaryDocument"] for r in recent],
+            },
+            "files": [],
+        },
+    }
+
+
 def _genuine_transport(monkeypatch, body=None):
+    """Route the real client to deterministic companyfacts + submissions payloads.
+
+    T210: the real pilot enables Tier-1 Submissions verification, so the fake
+    transport must also serve the Submissions endpoint (with recent records that
+    match the facts in ``body``) — otherwise a single-payload transport would be
+    correctly refused as ``SUBMISSIONS_RECENT_MISSING``.
+    """
     monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
     from data import sec_edgar_client as mod
 
+    companyfacts = body if body is not None else _payload()
+    routes = [
+        ("/api/xbrl/companyfacts/", companyfacts),
+        ("/submissions/", json.dumps(_submissions_payload()).encode("utf-8")),
+    ]
     monkeypatch.setattr(
-        mod.SecEdgarClient,
-        "_build_http_client",
-        lambda self: _FakeHTTP(body if body is not None else _payload()),
+        mod.SecEdgarClient, "_build_http_client", lambda self: _RoutingHTTP(routes)
     )
 
 
