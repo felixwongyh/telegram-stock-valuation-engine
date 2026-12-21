@@ -30,11 +30,11 @@ CIK = "0000320193"
 
 
 def _mo(metric, value, *, concept="X", accession="acc-A", cik=CIK, period_end=PERIOD,
-        availability=AVAIL, dimensional=False):
+        availability=AVAIL, dimensional=False, form="10-K", amendment_role="ORIGINAL"):
     return MetricObservation(
         metric=metric, value=value, concept=concept, period_type="balance_sheet",
         period_end=period_end, cik=cik, accession=accession, availability=availability,
-        dimensional=dimensional,
+        dimensional=dimensional, form=form, amendment_role=amendment_role,
     )
 
 

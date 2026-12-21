@@ -279,6 +279,10 @@ class MetricReconciliationStatus(str, Enum):
     # T185: one eligible accession carried more than one actual period_end within
     # the ±5-day window. A snapshot must be one exact period (no nearest pick).
     MIXED_PERIOD = "MIXED_PERIOD"
+    # T188: the filing role is not positively established as ORIGINAL (an
+    # amendment, unknown form, missing role metadata, or contradictory
+    # form-vs-role). Amendment supersession is not implemented; refuse.
+    FILING_ROLE_NOT_ORIGINAL = "FILING_ROLE_NOT_ORIGINAL"
     # T45 RA-6: a selected debt amount (provider total or SEC component) is
     # negative or non-finite. A gross debt is non-negative and finite; such a
     # value is invalid, never a value to normalise with abs().
@@ -329,6 +333,10 @@ class MetricObservation:
     #: source ``FilingFactObservation`` so the snapshot boundary can enforce the
     #: valuation cutoff without reconstructing the observation.
     availability: Optional[datetime] = None
+    #: T188: canonical filing role ("ORIGINAL"/"AMENDMENT"/"UNKNOWN"), copied
+    #: from ``SecProvenance.amendment_role`` (``classify_form``). ``None`` means
+    #: the metadata was not propagated (never treated as ORIGINAL).
+    amendment_role: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -707,6 +715,18 @@ def detect_operating_income_substitution(
     )
 
 
+def _amendment_role_value(prov: Any) -> Optional[str]:
+    """Canonical filing role from the SEC provenance (never inferred from a bool)."""
+    if prov is None:
+        return None
+    role = getattr(prov, "amendment_role", None)
+    if role is None:
+        return None
+    value = getattr(role, "value", role)
+    text = str(value).strip().upper()
+    return text or None
+
+
 def observation_from_fact(fact: Any, metric: CanonicalMetric, *, period_type: str = "ttm") -> MetricObservation:
     """Adapt a :class:`data.filing_facts.FilingFactObservation` to a metric obs."""
     prov = getattr(fact, "provenance", None)
@@ -727,6 +747,7 @@ def observation_from_fact(fact: Any, metric: CanonicalMetric, *, period_type: st
         dimensional=bool(getattr(prov, "frame", None) and "Q" not in str(getattr(prov, "frame", ""))),
         amended=("amend" in str(getattr(prov, "form", "")).lower()),
         availability=getattr(fact, "availability", None),
+        amendment_role=_amendment_role_value(prov),
     )
 
 
@@ -1076,6 +1097,33 @@ def _norm_snapshot_cik(value: Any) -> str:
     return text.lstrip("0") or "0"
 
 
+def _original_filing_role(o: MetricObservation) -> Tuple[bool, str]:
+    """T188: require a positively-established ORIGINAL filing role.
+
+    Reuses the canonical ``classify_form``; refuses AMENDMENT/UNKNOWN/missing and
+    contradictory form-vs-role metadata. Never infers ORIGINAL from a default
+    boolean, a missing field, or accession chronology.
+    """
+    from data.filing_facts import classify_form  # lazy import: no cycle
+
+    canonical = classify_form(o.form).value.upper()  # ORIGINAL / AMENDMENT / UNKNOWN
+    role = o.amendment_role
+    if role is not None and str(role).strip():
+        role_norm = str(role).strip().upper()
+        if role_norm != canonical:
+            return (
+                False,
+                "FILING_ROLE_NOT_ORIGINAL: contradictory "
+                f"form={o.form!r} role={role_norm} canonical={canonical}",
+            )
+        effective = role_norm
+    else:
+        effective = canonical
+    if effective != "ORIGINAL":
+        return (False, f"FILING_ROLE_NOT_ORIGINAL: role={effective} form={o.form!r}")
+    return (True, "")
+
+
 def select_balance_sheet_snapshot(
     observations: Sequence[MetricObservation],
     *,
@@ -1220,6 +1268,17 @@ def select_balance_sheet_snapshot(
             ),
             candidates=issuer_matched,
         )
+    # 6. Original-filing-only: every retained observation must be positively
+    # ORIGINAL. Amendment supersession is not implemented; an amendment, unknown
+    # form, missing role or contradictory metadata refuses the snapshot.
+    for o in retained:
+        _role_ok, _role_detail = _original_filing_role(o)
+        if not _role_ok:
+            return BalanceSheetSnapshot(
+                status=MetricReconciliationStatus.FILING_ROLE_NOT_ORIGINAL,
+                detail=_role_detail,
+                candidates=issuer_matched,
+            )
     selected = tuple(
         sorted(
             retained,
