@@ -78,6 +78,9 @@ _FIELD_DIFFS = [
     ("availability", dict(availability=AVAIL + timedelta(days=1))),
     # defensive: the enum has one production member, so use a distinct value.
     ("availability_policy", dict(availability_policy="filing_timestamp")),
+    # value is a FilingFactObservation field (not provenance); a value-only
+    # difference must still collide, never be deduped.
+    ("value", dict(value=6.0)),
 ]
 
 
