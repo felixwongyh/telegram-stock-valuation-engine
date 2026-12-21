@@ -13,7 +13,7 @@ import pytest
 from datetime import date
 from decimal import Decimal
 
-from data.filing_instance_facts import QName, parse_consolidated_facts
+from data.filing_instance_facts import QName, _is_ncname, parse_consolidated_facts
 
 XBRLI = "http://www.xbrl.org/2003/instance"
 XBRLDI = "http://xbrl.org/2006/xbrldi"
@@ -741,4 +741,110 @@ def test_unresolved_prefix_still_distinct_from_malformed():
     codes = _codes(r)
     assert "UNRESOLVED_QNAME_PREFIX" in codes
     assert "MALFORMED_QNAME" not in codes
+    assert r.facts == ()
+
+
+# ===========================================================================
+# T217 exact XML 1.0 NCName character validation
+# ===========================================================================
+_NCNAME_VALID = [
+    "A", "_x", "a", "abc-DEF.ghi_123",
+    "\u00C0x", "x\u00C0", "\u00F8",            # Latin-1 letters (start/char)
+    "a\u0301", "a\u00B7b", "a\u203Fb", "a\u200Cb",  # combining / middle dot / undertie / ZWNJ
+    "\u4E00", "\U00010000",                    # CJK / astral
+    "\u0370", "\u037F", "\u2070", "\u2C00", "\u3001", "\uF900", "\uFDF0", "\uFFFD",
+]
+
+_NCNAME_INVALID = [
+    "", "1abc", "a:b", "a b", "a/b", "-a", ".a",
+    "a\u00B2", "\u00B2a", "\u00B3", "\u00B9",   # superscript/subscript numerals (Python isalnum, not XML NameChar)
+    "\u0301a",                                  # combining mark at start (NameChar only)
+    "\u037E", "\u2190", "\u2FF0", "\u3000",     # range gaps / ideographic space
+    "\uD800", "a\uD800b",                       # surrogates
+    "\uFFFE", "\U000F0000",                     # noncharacter / beyond #xEFFFF
+]
+
+
+@pytest.mark.parametrize("name", _NCNAME_VALID)
+def test_ncname_valid(name):
+    assert _is_ncname(name) is True
+
+
+@pytest.mark.parametrize("name", _NCNAME_INVALID)
+def test_ncname_invalid(name):
+    assert _is_ncname(name) is False
+
+
+@pytest.mark.parametrize(
+    "cp,valid_start",
+    [
+        (0x2FF, True), (0x300, False), (0x36F, False), (0x370, True), (0x37D, True),
+        (0x37E, False), (0x37F, True), (0x1FFF, True), (0x2000, False),
+        (0x200C, True), (0x200D, True), (0x200E, False),
+        (0x2070, True), (0x218F, True), (0x2190, False),
+        (0x2C00, True), (0x2FEF, True), (0x2FF0, False),
+        (0x3000, False), (0x3001, True), (0xD7FF, True), (0xD800, False),
+        (0xF8FF, False), (0xF900, True), (0xFDCF, True), (0xFDD0, False),
+        (0xFDF0, True), (0xFFFD, True), (0xFFFE, False),
+        (0x10000, True), (0xEFFFF, True), (0xF0000, False),
+    ],
+)
+def test_ncname_start_boundaries(cp, valid_start):
+    assert _is_ncname(chr(cp)) is valid_start
+
+
+@pytest.mark.parametrize("cp", [0x2D, 0x2E, 0x30, 0x39, 0xB7, 0x300, 0x36F, 0x203F, 0x2040])
+def test_ncname_namechar_subsequent_valid(cp):
+    assert _is_ncname("a" + chr(cp)) is True
+
+
+@pytest.mark.parametrize("cp", [0x2B, 0x2F, 0x3A, 0xB8, 0x2041])
+def test_ncname_namechar_subsequent_invalid(cp):
+    assert _is_ncname("a" + chr(cp)) is False
+
+
+def _dim_ctx(dimension_value, member="custom:Member"):
+    return _ctx(
+        _ENTITY_OK
+        + "<xbrli:period><xbrli:instant>2023-09-30</xbrli:instant></xbrli:period>"
+        + f'<xbrli:segment><xbrldi:explicitMember dimension="{dimension_value}">{member}</xbrldi:explicitMember></xbrli:segment>'
+    )
+
+
+def test_end_to_end_unicode_ncname_valid():
+    body = _dim_ctx("us-gaap:Caf\u00E9") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (dim,) = r.facts[0].context.dimensions
+    assert dim.axis == QName(US_GAAP, "Caf\u00E9")
+
+
+def test_end_to_end_combining_mark_subsequent_valid():
+    local = "Cafe\u0301"
+    body = _dim_ctx("us-gaap:" + local) + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert r.ok, r.issues
+    (dim,) = r.facts[0].context.dimensions
+    assert dim.axis.local_name == local
+
+
+def test_end_to_end_superscript_local_rejected():
+    body = _dim_ctx("us-gaap:A\u00B2") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
+    assert "INVALID_CONTEXT_REFERENCE" in _codes(r)
+    assert r.facts == ()
+
+
+def test_end_to_end_combining_mark_at_start_rejected():
+    body = _dim_ctx("us-gaap:\u0301A") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
+    assert r.facts == ()
+
+
+def test_end_to_end_superscript_prefix_rejected():
+    body = _dim_ctx("A\u00B2:X") + UNIT_USD + _rev("1")
+    r = parse_consolidated_facts(_wrap(body))
+    assert "MALFORMED_QNAME" in _codes(r)
     assert r.facts == ()

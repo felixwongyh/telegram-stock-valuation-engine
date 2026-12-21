@@ -24,3 +24,8 @@ Branch `agent/t18-a03-m5-phase1a-fix2`; HEAD `376c5971331fe6fcbcb716282ca2d54860
 ## Non-goals / limitations
 No SEC-origin authentication, no filing-identity proof, no primary-document (iXBRL) verification, no Tier-2 provenance,
 no concept→metric mapping, no valuation/SOLVED. Tier-2 is not implemented.
+
+## T217 amendment
+`_is_ncname` now uses the exact XML 1.0 Fifth Edition `NameStartChar`/`NameChar` ranges (colon excluded) instead of
+`str.isalpha()`/`str.isalnum()`. See `T217_NCNAME_STANDARD_COMPLIANCE.md` / `T217_PROGRESS.md`. Tests: 198 total; full
+suite 6249 passed / 25 skipped.

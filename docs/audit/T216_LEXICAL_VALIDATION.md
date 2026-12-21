@@ -83,3 +83,9 @@ Parser-only. Date grammar is limited to `YYYY-MM-DD` (no timezone; XSD negative/
 validation is ASCII/Unicode-letter pragmatic (not the full XML `NameStartChar` table). No SEC-origin authentication, no
 filing-identity proof, no primary-document (Inline XBRL) verification, no Tier-2 provenance, no concept→metric mapping,
 no PIT assembly, no valuation/SOLVED.
+
+## T217 NCName standard-compliance amendment
+The "pragmatic ASCII/Unicode-letter" NCName note above is **superseded**. `_is_ncname` now implements the exact XML 1.0
+Fifth Edition `NameStartChar` / `NameChar` character ranges (colon excluded), replacing Python's `str.isalpha()` /
+`str.isalnum()` predicates so characters Python reports as alphabetic/numeric but XML forbids (e.g. superscript numerals
+U+00B2) are rejected. See `T217_NCNAME_STANDARD_COMPLIANCE.md`. Tests: 198 in `tests/test_filing_instance_facts.py`.

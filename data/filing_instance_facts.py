@@ -246,17 +246,64 @@ def _qname_from_tag(tag: str) -> QName:
     return QName("", tag)
 
 
+# XML 1.0 (Fifth Edition) character productions, excluding ":" (NCName, not Name).
+# Source: W3C XML 1.0 5th ed., sections 2.3 (Common Syntactic Constructs) / 2.2.
+#   NameStartChar ::= ":" | [A-Z] | "_" | [a-z] | [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x2FF]
+#                   | [#x370-#x37D] | [#x37F-#x1FFF] | [#x200C-#x200D] | [#x2070-#x218F]
+#                   | [#x2C00-#x2FEF] | [#x3001-#xD7FF] | [#xF900-#xFDCF] | [#xFDF0-#xFFFD]
+#                   | [#x10000-#xEFFFF]
+#   NameChar      ::= NameStartChar | "-" | "." | [0-9] | #xB7 | [#x0300-#x036F] | [#x203F-#x2040]
+def _is_name_start_char(cp: int) -> bool:
+    """XML 1.0 NameStartChar (5th ed.), excluding ':' (NCName)."""
+    return (
+        0x41 <= cp <= 0x5A            # A-Z
+        or cp == 0x5F                 # _
+        or 0x61 <= cp <= 0x7A         # a-z
+        or 0xC0 <= cp <= 0xD6
+        or 0xD8 <= cp <= 0xF6
+        or 0xF8 <= cp <= 0x2FF
+        or 0x370 <= cp <= 0x37D
+        or 0x37F <= cp <= 0x1FFF
+        or 0x200C <= cp <= 0x200D
+        or 0x2070 <= cp <= 0x218F
+        or 0x2C00 <= cp <= 0x2FEF
+        or 0x3001 <= cp <= 0xD7FF
+        or 0xF900 <= cp <= 0xFDCF
+        or 0xFDF0 <= cp <= 0xFFFD
+        or 0x10000 <= cp <= 0xEFFFF
+    )
+
+
+def _is_name_char(cp: int) -> bool:
+    """XML 1.0 NameChar (5th ed.), excluding ':' (NCName)."""
+    return (
+        _is_name_start_char(cp)
+        or cp == 0x2D                 # -
+        or cp == 0x2E                 # .
+        or 0x30 <= cp <= 0x39         # 0-9
+        or cp == 0xB7                 # middle dot
+        or 0x300 <= cp <= 0x36F       # combining marks
+        or 0x203F <= cp <= 0x2040     # undertie / character tie
+    )
+
+
 def _is_ncname(value: str) -> bool:
-    """Return True if ``value`` is a valid (ASCII/Unicode-letter) XML NCName."""
+    """Return True iff ``value`` is an XML 1.0 NCName (exact character ranges).
+
+    Uses the exact NameStartChar / NameChar productions (colon excluded) rather
+    than Python's Unicode category predicates, so characters Python reports as
+    alphabetic/numeric but XML forbids (e.g. superscript numerals U+00B2) are
+    rejected. Surrogate code points (U+D800-U+DFFF) are never valid. No
+    normalisation or character rewriting is performed.
+    """
     if not value:
         return False
-    first = value[0]
-    if not (first == "_" or first.isalpha()):
+    cps = [ord(ch) for ch in value]
+    if any(0xD800 <= cp <= 0xDFFF for cp in cps):
         return False
-    for ch in value[1:]:
-        if not (ch.isalnum() or ch in "._-"):
-            return False
-    return True
+    if not _is_name_start_char(cps[0]):
+        return False
+    return all(_is_name_char(cp) for cp in cps[1:])
 
 
 def _resolve_qname(text: Optional[str], scope: Dict[str, str]) -> Tuple[Optional[QName], Optional[str]]:
