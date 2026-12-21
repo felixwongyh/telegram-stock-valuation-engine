@@ -372,18 +372,20 @@ BALANCE_SHEET_CONTEXT_METRICS: Tuple[CanonicalMetric, ...] = (
 )
 
 
-def _fact_identity(prov: Any, fact: Any) -> Tuple[Any, ...]:
-    """T196: identity of a source observation, used to tell a duplicate from a
-    genuine key collision (two *distinct* observations mapping to one key)."""
-    return (
-        getattr(prov, "cik", None),
-        getattr(prov, "accession_number", None),
-        getattr(prov, "concept", None),
-        getattr(prov, "unit", None),
-        getattr(prov, "period_end", None),
-        getattr(prov, "source_sha256", None),
-        getattr(fact, "value", None),
-    )
+def _fact_identity(prov: Any, fact: Any) -> Any:
+    """T197: the complete observation identity (complete value equality).
+
+    Returns the whole ``FilingFactObservation`` so the dedup check compares two
+    observations with full dataclass value equality. ``SecProvenance`` and
+    ``FilingFactObservation`` are frozen dataclasses with default ``eq=True`` and
+    no ``compare=False`` fields, so equality covers every ``SecProvenance`` field
+    (cik, accession_number, form, filed, period_end, concept, unit,
+    source_evidence_id, source_sha256, taxonomy, fiscal_year, fiscal_period,
+    period_start, frame, dimensions) plus ``value`` / ``availability`` /
+    ``availability_policy``. Independently constructed but exactly equal immutable
+    observations compare equal; any single-field difference compares unequal.
+    """
+    return fact
 
 
 def _balance_sheet_context_facts(composition: Any) -> Tuple[Dict[str, Any], bool]:
@@ -406,7 +408,7 @@ def _balance_sheet_context_facts(composition: Any) -> Tuple[Dict[str, Any], bool
     collision. Returns ``(facts, collision)``.
     """
     facts: Dict[str, Any] = {}
-    identities: Dict[str, Tuple[Any, ...]] = {}
+    identities: Dict[str, Any] = {}
     if composition is None:
         return facts, False
     from data.filing_facts import AmendmentRole, classify_form  # lazy: no cycle
