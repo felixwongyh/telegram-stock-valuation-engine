@@ -17,12 +17,15 @@ Plus M — mutation-kill assertions (a defect injected at the boundary must be c
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from types import SimpleNamespace
 
 import pytest
 
-from analysis.evidence_context_builder import context_provenance_digest
+from analysis.evidence_context_builder import (
+    build_qualification_context,
+    context_provenance_digest,
+)
 from analysis.valuation_qualification import (
     QualificationStatus,
     ValuationEvidenceContext,
@@ -869,3 +872,205 @@ class TestDeterminism:
             mappings=maps)
         assert v1.status == v2.status
         assert v1.lineage == v2.lineage
+
+
+# ===========================================================================
+# T243 — strict point-in-time timestamp validation in _validate_context
+# ===========================================================================
+
+_UNSET_T243 = object()
+
+
+def _build_t243(data, ctx):
+    return build_qualification_context(
+        data, cutoff=CUTOFF, target_cik=data.cik, qualification_context=ctx
+    )
+
+
+def _built_t243(*, as_of=_UNSET_T243, price_timestamp=_UNSET_T243,
+                shares_period_end=_UNSET_T243, after_context=False):
+    data = _model_data()
+    if not after_context:
+        if as_of is not _UNSET_T243:
+            data.market.as_of = as_of
+        if price_timestamp is not _UNSET_T243:
+            data.market.price_timestamp = price_timestamp
+        if shares_period_end is not _UNSET_T243:
+            data.market.sec_shares_period_end = shares_period_end
+    ctx = _context(data=data)
+    if after_context:
+        if as_of is not _UNSET_T243:
+            data.market.as_of = as_of
+        if price_timestamp is not _UNSET_T243:
+            data.market.price_timestamp = price_timestamp
+        if shares_period_end is not _UNSET_T243:
+            data.market.sec_shares_period_end = shares_period_end
+    return data, _build_t243(data, ctx)
+
+
+class TestStrictPitTimestampsT243:
+    def test_fetch_and_quote_before_cutoff_accepted(self):
+        data, built = _built_t243(
+            as_of=CUTOFF - timedelta(hours=2),
+            price_timestamp=CUTOFF - timedelta(hours=1),
+        )
+        assert built.status == "QUALIFIED", built.reasons
+        assert data.market.as_of == CUTOFF - timedelta(hours=2)
+        assert data.market.price_timestamp == CUTOFF - timedelta(hours=1)
+
+    def test_fetch_exactly_at_cutoff_accepted(self):
+        _, built = _built_t243(
+            as_of=CUTOFF, price_timestamp=CUTOFF - timedelta(minutes=5)
+        )
+        assert built.status == "QUALIFIED", built.reasons
+
+    def test_quote_exactly_at_cutoff_accepted(self):
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(minutes=5), price_timestamp=CUTOFF
+        )
+        assert built.status == "QUALIFIED", built.reasons
+
+    def test_quote_exactly_seven_days_before_cutoff_accepted(self):
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(days=8),
+            price_timestamp=CUTOFF - timedelta(days=7),
+        )
+        assert built.status == "QUALIFIED", built.reasons
+
+    def test_missing_as_of_with_valid_quote_accepted(self):
+        data, built = _built_t243(
+            as_of=None, price_timestamp=CUTOFF - timedelta(hours=1)
+        )
+        assert built.status == "QUALIFIED", built.reasons
+        assert data.market.as_of is None
+
+    def test_missing_quote_is_unverifiable_not_rejected(self):
+        data, built = _built_t243(
+            as_of=CUTOFF - timedelta(minutes=5), price_timestamp=None
+        )
+        assert built.status == "QUALIFIED", built.reasons
+        assert data.market.price_timestamp is None
+        from analysis.price_basis_qualification import assess_price_basis
+
+        a = assess_price_basis(
+            data, valuation_cutoff=CUTOFF, future_tolerance=timedelta(0)
+        )
+        assert a.status.value == "unverifiable"
+        assert a.blocks_per_share is False
+
+    def test_naive_as_of_uses_utc_convention(self):
+        _, built = _built_t243(
+            as_of=CUTOFF.replace(tzinfo=None),
+            price_timestamp=CUTOFF - timedelta(hours=1),
+        )
+        assert built.status == "QUALIFIED", built.reasons
+
+    def test_non_utc_aware_timestamps_normalized(self):
+        plus8 = timezone(timedelta(hours=8))
+        minus5 = timezone(timedelta(hours=-5))
+        _, built = _built_t243(
+            as_of=(CUTOFF - timedelta(hours=2)).astimezone(plus8),
+            price_timestamp=(CUTOFF - timedelta(hours=1)).astimezone(minus5),
+        )
+        assert built.status == "QUALIFIED", built.reasons
+
+    def test_as_of_one_microsecond_after_cutoff_rejected(self):
+        _, built = _built_t243(
+            as_of=CUTOFF + timedelta(microseconds=1),
+            price_timestamp=CUTOFF - timedelta(hours=1),
+            after_context=True,
+        )
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_AFTER_CUTOFF" in built.reasons
+
+    def test_quote_one_microsecond_after_cutoff_rejected(self):
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(minutes=5),
+            price_timestamp=CUTOFF + timedelta(microseconds=1),
+            after_context=True,
+        )
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_AFTER_CUTOFF" in built.reasons
+
+    def test_quote_thirty_minutes_after_cutoff_rejected_strict(self):
+        data = _model_data()
+        data.market.as_of = CUTOFF - timedelta(minutes=5)
+        data.market.price_timestamp = CUTOFF + timedelta(minutes=30)
+        from analysis.price_basis_qualification import assess_price_basis
+
+        # The global one-hour default must remain unchanged.
+        global_assessment = assess_price_basis(data, valuation_cutoff=CUTOFF)
+        assert global_assessment.blocks_per_share is False
+        ctx = _context(data=data)
+        built = _build_t243(data, ctx)
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_AFTER_CUTOFF" in built.reasons
+
+    def test_quote_older_than_seven_days_by_microsecond_rejected(self):
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(days=8),
+            price_timestamp=CUTOFF - timedelta(days=7, microseconds=1),
+            after_context=True,
+        )
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_BEFORE_STALE_WINDOW" in built.reasons
+
+    def test_hostile_datetime_subclass_rejected(self):
+        class _Sub(datetime):
+            pass
+
+        sub = _Sub(CUTOFF.year, CUTOFF.month, CUTOFF.day, tzinfo=timezone.utc)
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(minutes=5),
+            price_timestamp=sub,
+            after_context=True,
+        )
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_TIMESTAMP_UNTRUSTED" in built.reasons
+
+    def test_hostile_tzinfo_rejected(self):
+        class _HostileTz(tzinfo):
+            def utcoffset(self, dt):
+                raise RuntimeError("boom")
+
+            def dst(self, dt):
+                raise RuntimeError("boom")
+
+            def tzname(self, dt):
+                raise RuntimeError("boom")
+
+        hostile = datetime(2024, 6, 1, tzinfo=_HostileTz())
+        _, built = _built_t243(
+            as_of=CUTOFF - timedelta(minutes=5),
+            price_timestamp=hostile,
+            after_context=True,
+        )
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_PRICE_TIMESTAMP_UNTRUSTED" in built.reasons
+
+    def test_future_share_effective_date_rejected(self):
+        data = _model_data()
+        data.market.as_of = CUTOFF - timedelta(minutes=5)
+        data.market.price_timestamp = CUTOFF - timedelta(hours=1)
+        data.market.sec_shares_period_end = (CUTOFF + timedelta(days=1)).isoformat()
+        ctx = _context(data=data)
+        built = _build_t243(data, ctx)
+        assert built.status == "REJECTED"
+        assert "CONTEXT_MARKET_SHARE_AFTER_CUTOFF" in built.reasons
+
+    def test_missing_quote_still_fails_final_price_gate(self):
+        from analysis.final_qualification import _price_gate
+
+        gate = _price_gate(
+            {"price_qualification": "unverifiable", "valuation_basis": "per_share"}
+        )
+        assert gate.passed is False
+        assert gate.reason_code == "PRICE_BASIS_UNVERIFIABLE"
+
+    def test_valid_quote_differing_from_cutoff_not_rejected(self):
+        data, built = _built_t243(
+            as_of=CUTOFF - timedelta(hours=3),
+            price_timestamp=CUTOFF - timedelta(hours=2),
+        )
+        assert built.status == "QUALIFIED", built.reasons
+        assert data.market.price_timestamp == CUTOFF - timedelta(hours=2)

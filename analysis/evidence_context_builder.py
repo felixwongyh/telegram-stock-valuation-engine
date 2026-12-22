@@ -14,7 +14,7 @@ different financial data.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -592,6 +592,8 @@ def _market_input_issues(data: Any, cutoff: Any = None) -> Tuple[str, ...]:
     """Validate the market observations that feed the reverse-DCF answer."""
     import math
 
+    from analysis.price_basis_qualification import _coerce_ts
+
     market = getattr(data, "market", None)
     if market is None:
         return ("MARKET_SNAPSHOT_MISSING",)
@@ -628,18 +630,18 @@ def _market_input_issues(data: Any, cutoff: Any = None) -> Tuple[str, ...]:
         implied_cap = float(price) * float(shares)
         if abs(implied_cap - float(market_cap)) > max(1_000_000.0, abs(implied_cap) * 0.10):
             issues.append("MARKET_CAP_INCONSISTENT")
-    timestamp = getattr(market, "price_timestamp", None)
-    if timestamp is not None:
-        if not _aware(timestamp):
-            issues.append("MARKET_PRICE_TIMESTAMP_INVALID")
-        elif _aware(cutoff) and _utc(timestamp) > _utc(cutoff):
-            issues.append("MARKET_PRICE_TIMESTAMP_FUTURE")
-    as_of = getattr(market, "as_of", None)
-    if as_of is not None:
-        if not _aware(as_of):
-            issues.append("MARKET_AS_OF_INVALID")
-        elif _aware(cutoff) and _utc(as_of) > _utc(cutoff):
-            issues.append("MARKET_AS_OF_FUTURE")
+    timestamp, timestamp_untrusted = _coerce_ts(
+        getattr(market, "price_timestamp", None)
+    )
+    if timestamp_untrusted:
+        issues.append("MARKET_PRICE_TIMESTAMP_INVALID")
+    elif timestamp is not None and _aware(cutoff) and timestamp > _utc(cutoff):
+        issues.append("MARKET_PRICE_TIMESTAMP_FUTURE")
+    as_of, as_of_untrusted = _coerce_ts(getattr(market, "as_of", None))
+    if as_of_untrusted:
+        issues.append("MARKET_AS_OF_INVALID")
+    elif as_of is not None and _aware(cutoff) and as_of > _utc(cutoff):
+        issues.append("MARKET_AS_OF_FUTURE")
     return tuple(issues)
 
 
@@ -1576,14 +1578,31 @@ def _validate_context(
             return EvidenceBuildResult(
                 status="REJECTED", reasons=("CONTEXT_TTM_PERIOD_MISMATCH",)
             )
-    market = getattr(data, "market", None)
-    for field in ("as_of", "price_timestamp"):
-        value = getattr(market, field, None)
-        if value is not None and _aware(context.cutoff):
-            if _utc(value) != _utc(context.cutoff):
-                return EvidenceBuildResult(
-                    status="REJECTED", reasons=(f"CONTEXT_{field.upper()}_MISMATCH",)
-                )
+    # T243: validate the market snapshot against the single decision cutoff with
+    # the existing price-basis policy, but with ZERO future tolerance for this
+    # evidence-context path. The three timestamps are distinct and are never
+    # compared for equality or overwritten: ``as_of`` is fetch/observation time,
+    # ``price_timestamp`` is the genuine quote time, and ``context.cutoff`` is the
+    # decision instant. A missing quote timestamp remains UNVERIFIABLE here (the
+    # final per-share gate refuses SOLVED); only a definite temporal violation
+    # rejects the evidence context.
+    from analysis.price_basis_qualification import CutoffError, assess_price_basis
+
+    try:
+        _price_basis = assess_price_basis(
+            data,
+            valuation_cutoff=context.cutoff,
+            future_tolerance=timedelta(0),
+        )
+    except CutoffError:
+        return EvidenceBuildResult(
+            status="REJECTED", reasons=("CONTEXT_CUTOFF_INVALID",)
+        )
+    if _price_basis.blocks_per_share:
+        return EvidenceBuildResult(
+            status="REJECTED",
+            reasons=(f"CONTEXT_MARKET_{_price_basis.reason_code.value.upper()}",),
+        )
     try:
         qualified = qualify_valuation_inputs(context)
     except Exception as exc:  # noqa: BLE001 - malformed context is a refusal
