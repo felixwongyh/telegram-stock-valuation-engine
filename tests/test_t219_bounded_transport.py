@@ -25,6 +25,7 @@ BASE = f"https://www.sec.gov/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}"
 INDEX_URL = BASE + "/index.json"
 PRIMARY_URL = BASE + "/aapl-20230930.htm"
 INSTANCE_URL = BASE + "/aapl-20230930_htm.xml"
+FILING_INDEX_URL = BASE + f"/{ACC}-index.htm"
 SID = f"sec:artifact:{CIK}:{ACC}:INDEX"
 FIXED_AT = datetime(2023, 11, 3, 12, 0, tzinfo=timezone.utc)
 
@@ -274,22 +275,53 @@ def test_t218_invalid_max_refused(bad):
 # ---------------------------------------------------------------------------
 def _index_bytes():
     items = [
-        {"name": "aapl-20230930.htm", "type": "10-K", "size": "1", "last-modified": "2023-11-03"},
-        {"name": "aapl-20230930_htm.xml", "type": "EX-101.INS", "size": "1", "last-modified": "2023-11-03"},
+        {"name": "aapl-20230930.htm", "type": "text.gif", "size": "1", "last-modified": "2023-11-03"},
+        {"name": "aapl-20230930_htm.xml", "type": "application/xml", "size": "1",
+         "last-modified": "2023-11-03"},
     ]
     return json.dumps({"directory": {"name": ACC, "parent-dir": CIK_INT, "item": items}}).encode()
+
+
+def _index_htm():
+    rows = [(FORM, "aapl-20230930.htm"), ("EX-101.INS", "aapl-20230930_htm.xml")]
+    header = ("<tr><th>Seq</th><th>Description</th><th>Document</th>"
+              "<th>Type</th><th>Size</th></tr>")
+    body = "".join(
+        f'<tr><td>{i + 1}</td><td>{typ}</td>'
+        f'<td><a href="{BASE}/{name}">{name}</a></td><td>{typ}</td><td>1</td></tr>'
+        for i, (typ, name) in enumerate(rows)
+    )
+    return f"<html><body><table>{header}{body}</table></body></html>".encode()
+
+
+#: A structurally valid conventional XBRL instance (context + unit + numeric fact).
+_VALID_INSTANCE_BODY = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+    'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" '
+    'xmlns:us-gaap="http://fasb.org/us-gaap/2023">'
+    '<xbrli:context id="c1"><xbrli:entity>'
+    f'<xbrli:identifier scheme="http://www.sec.gov/CIK">{CIK}</xbrli:identifier>'
+    "</xbrli:entity><xbrli:period>"
+    "<xbrli:startDate>2022-10-01</xbrli:startDate><xbrli:endDate>2023-09-30</xbrli:endDate>"
+    "</xbrli:period></xbrli:context>"
+    '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+    '<us-gaap:Revenues contextRef="c1" unitRef="usd" decimals="-6">383285000000</us-gaap:Revenues>'
+    "</xbrli:xbrl>"
+).encode()
 
 
 def test_t218_end_to_end_streaming_valid():
     routes = {
         INDEX_URL: _StreamResp(200, [_index_bytes()]),
+        FILING_INDEX_URL: _StreamResp(200, [_index_htm()]),
         PRIMARY_URL: _StreamResp(200, [b"<html>primary</html>"]),
-        INSTANCE_URL: _StreamResp(200, [b"<xbrli:xbrl>instance</xbrli:xbrl>"]),
+        INSTANCE_URL: _StreamResp(200, [_VALID_INSTANCE_BODY]),
     }
     res = fab.fetch_filing_artifact_bundle(
         _client(_RoutingStreamHTTP(routes)), cik=CIK, accession=ACC, form=FORM)
     assert res.ok, res.refusal
-    assert res.bundle.xbrl_instance.body == b"<xbrli:xbrl>instance</xbrli:xbrl>"
+    assert res.bundle.xbrl_instance.body == _VALID_INSTANCE_BODY
     assert res.bundle.primary_document.body == b"<html>primary</html>"
 
 

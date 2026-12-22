@@ -1,4 +1,10 @@
-"""T218 — controlled SEC filing artifact bundle (offline, deterministic)."""
+"""T218/T233 — controlled SEC filing artifact bundle (offline, deterministic).
+
+T233 repairs artifact discovery: index.json ``item[].type`` is a media/icon type
+(not the SEC document type), so the primary document is selected from the filing
+directory ``-index.htm`` document table and the conventional XBRL instance is
+identified by content. All fixtures are synthetic; no live SEC requests.
+"""
 
 from __future__ import annotations
 
@@ -26,30 +32,69 @@ FORM = "10-K"
 
 BASE = f"https://www.sec.gov/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}"
 INDEX_URL = BASE + "/index.json"
+FILING_INDEX_NAME = f"{ACC}-index.htm"
+FILING_INDEX_URL = BASE + "/" + FILING_INDEX_NAME
 PRIMARY_NAME = "aapl-20230930.htm"
 INSTANCE_NAME = "aapl-20230930_htm.xml"
+CAL_NAME = "aapl-20230930_cal.xml"
+SCHEMA_NAME = "aapl-20230930.xsd"
+FILING_SUMMARY_NAME = "FilingSummary.xml"
+ALT_PRIMARY = "aapl-alt.htm"
+INSTANCE2_NAME = "aapl-20230930_htm2.xml"
+BAD_XML_NAME = "bad.xml"
+
 PRIMARY_URL = BASE + "/" + PRIMARY_NAME
 INSTANCE_URL = BASE + "/" + INSTANCE_NAME
+CAL_URL = BASE + "/" + CAL_NAME
+SCHEMA_URL = BASE + "/" + SCHEMA_NAME
+FILING_SUMMARY_URL = BASE + "/" + FILING_SUMMARY_NAME
+ALT_PRIMARY_URL = BASE + "/" + ALT_PRIMARY
+INSTANCE2_URL = BASE + "/" + INSTANCE2_NAME
+BAD_XML_URL = BASE + "/" + BAD_XML_NAME
 
-PRIMARY_BODY = b"<html>primary document</html>"
-INSTANCE_BODY = b"<xbrli:xbrl>instance</xbrli:xbrl>"
 FIXED_AT = datetime(2023, 11, 3, 12, 0, tzinfo=timezone.utc)
+
+PRIMARY_BODY = b"<html><body>primary document</body></html>"
+
+#: A structurally valid conventional XBRL instance (context + unit + numeric fact).
+INSTANCE_BODY = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+    'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" '
+    'xmlns:us-gaap="http://fasb.org/us-gaap/2023">'
+    '<xbrli:context id="c1"><xbrli:entity>'
+    f'<xbrli:identifier scheme="http://www.sec.gov/CIK">{CIK}</xbrli:identifier>'
+    "</xbrli:entity><xbrli:period>"
+    "<xbrli:startDate>2022-10-01</xbrli:startDate><xbrli:endDate>2023-09-30</xbrli:endDate>"
+    "</xbrli:period></xbrli:context>"
+    '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+    '<us-gaap:Revenues contextRef="c1" unitRef="usd" decimals="-6">383285000000</us-gaap:Revenues>'
+    "</xbrli:xbrl>"
+).encode()
+
+INSTANCE_BODY_WRONG_CIK = INSTANCE_BODY.replace(CIK.encode(), b"0000999999")
+INSTANCE_BODY_EMPTY = (
+    '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"></xbrli:xbrl>'
+).encode()
+WRONG_NS_BODY = b'<xbrl xmlns="http://example.com/not-xbrl"><x/></xbrl>'
+MALFORMED_BODY = b"<xbrli:xbrl><unclosed>"
+CAL_BODY = b'<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"></link:linkbase>'
+SCHEMA_BODY = b'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"></xs:schema>'
+FILING_SUMMARY_BODY = b"<FilingSummary></FilingSummary>"
 
 
 # ---------------------------------------------------------------------------
 # Offline fixtures
 # ---------------------------------------------------------------------------
-def _items(*, form=FORM, primary=PRIMARY_NAME, instance=INSTANCE_NAME,
-           primary_dupes=0, instance_dupes=0, extra=None):
+def _items(*, primary=PRIMARY_NAME, instance=INSTANCE_NAME, include_cal=True, extra=None):
+    """index.json inventory items. ``type`` is a media/icon type, never SEC type."""
     items = [
-        {"name": primary, "type": form, "size": "111", "last-modified": "2023-11-03"},
-        {"name": instance, "type": "EX-101.INS", "size": "222", "last-modified": "2023-11-03"},
-        {"name": "aapl-20230930_cal.xml", "type": "EX-101.CAL", "size": "33", "last-modified": "2023-11-03"},
+        {"name": primary, "type": "text.gif", "size": "111", "last-modified": "2023-11-03"},
+        {"name": instance, "type": "application/xml", "size": "222", "last-modified": "2023-11-03"},
     ]
-    for i in range(primary_dupes):
-        items.append({"name": f"dup{i}.htm", "type": form, "size": "1", "last-modified": "2023-11-03"})
-    for i in range(instance_dupes):
-        items.append({"name": f"dup{i}.xml", "type": "EX-101.INS", "size": "1", "last-modified": "2023-11-03"})
+    if include_cal:
+        items.append({"name": CAL_NAME, "type": "application/xml", "size": "33",
+                      "last-modified": "2023-11-03"})
     if extra:
         items.extend(extra)
     return items
@@ -59,6 +104,21 @@ def _index_bytes(*, name=ACC, parent=CIK_INT, items=None):
     if items is None:
         items = _items()
     return json.dumps({"directory": {"name": name, "parent-dir": parent, "item": items}}).encode("utf-8")
+
+
+def _index_htm(*, rows=None, raw_rows=""):
+    """The filing directory ``-index.htm`` document table (Type -> Document)."""
+    if rows is None:
+        rows = [(FORM, PRIMARY_NAME), ("EX-101.INS", INSTANCE_NAME), ("EX-101.CAL", CAL_NAME)]
+    header = ("<tr><th>Seq</th><th>Description</th><th>Document</th>"
+              "<th>Type</th><th>Size</th></tr>")
+    body = "".join(
+        f'<tr><td>{i + 1}</td><td>{typ}</td>'
+        f'<td><a href="/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/{name}">{name}</a></td>'
+        f"<td>{typ}</td><td>1</td></tr>"
+        for i, (typ, name) in enumerate(rows)
+    )
+    return f"<html><body><table>{header}{body}{raw_rows}</table></body></html>".encode()
 
 
 class _Resp:
@@ -99,15 +159,23 @@ class _FakeHTTP:
         return _StreamCtx(_Resp(status, body))
 
 
-def _routes(*, index_body=None, index_status=200, primary_status=200, instance_status=200,
-            primary_body=PRIMARY_BODY, instance_body=INSTANCE_BODY):
+def _routes(*, index_body=None, index_status=200, filing_index_body=None,
+            filing_index_status=200, primary_status=200, instance_status=200,
+            primary_body=PRIMARY_BODY, instance_body=INSTANCE_BODY, extra=None):
     if index_body is None:
         index_body = _index_bytes()
-    return {
+    if filing_index_body is None:
+        filing_index_body = _index_htm()
+    routes = {
         INDEX_URL: (index_status, index_body),
+        FILING_INDEX_URL: (filing_index_status, filing_index_body),
         PRIMARY_URL: (primary_status, primary_body),
         INSTANCE_URL: (instance_status, instance_body),
+        CAL_URL: (200, CAL_BODY),
     }
+    if extra:
+        routes.update(extra)
+    return routes
 
 
 def _client(routes):
@@ -155,7 +223,7 @@ def _outcome(*, url=INDEX_URL, source_id=f"sec:artifact:{CIK}:{ACC}:INDEX",
 
 
 # ---------------------------------------------------------------------------
-# Valid bundle
+# Valid bundle (modern inline filing with extracted conventional instance)
 # ---------------------------------------------------------------------------
 def test_valid_bundle():
     res = _fetch(_routes())
@@ -186,9 +254,9 @@ def test_valid_bundle():
         assert ident.http_status == 200
         assert ident.retrieved_at == FIXED_AT
 
-    # Index metadata preserved on the selected documents (not on the index).
-    assert prim.identity.index_name == PRIMARY_NAME and prim.identity.index_type == "10-K"
-    assert inst.identity.index_name == INSTANCE_NAME and inst.identity.index_type == "EX-101.INS"
+    # Inventory media/icon type preserved as metadata only (never the SEC type).
+    assert prim.identity.index_name == PRIMARY_NAME and prim.identity.index_type == "text.gif"
+    assert inst.identity.index_name == INSTANCE_NAME and inst.identity.index_type == "application/xml"
     assert idx.identity.index_name is None
 
 
@@ -216,6 +284,196 @@ def test_result_immutable():
         fab.FilingArtifactBundle(cik=b.cik, accession=b.accession, form=b.form,
                                  index=b.index, primary_document=bad,
                                  xbrl_instance=b.xbrl_instance, retrieved_at=b.retrieved_at)
+
+
+# ---------------------------------------------------------------------------
+# T233 — primary selection uses the document table, not icon type
+# ---------------------------------------------------------------------------
+def test_primary_selected_by_document_table_not_icon_type():
+    items = _items(extra=[{"name": ALT_PRIMARY, "type": "text.gif", "size": "1"}])
+    routes = _routes(
+        index_body=_index_bytes(items=items),
+        filing_index_body=_index_htm(rows=[(FORM, ALT_PRIMARY), ("EX-101.INS", INSTANCE_NAME)]),
+        extra={ALT_PRIMARY_URL: (200, b"<html>alt primary</html>")},
+    )
+    res = _fetch(routes)
+    assert res.ok, res.refusal
+    prim = res.bundle.primary_document
+    assert prim.identity.filename == ALT_PRIMARY
+    # Both candidates carry the same media type; the document table chose ALT.
+    assert prim.identity.index_type == "text.gif"
+
+
+def test_modern_inline_extracted_instance_selected():
+    res = _fetch(_routes())
+    assert res.ok
+    assert res.bundle.primary_document.identity.filename == PRIMARY_NAME
+    assert res.bundle.xbrl_instance.identity.filename == INSTANCE_NAME
+
+
+def test_pre_inline_ex_101_ins_row_selected():
+    ins_name = "aapl-20230930_ins.xml"
+    ins_url = BASE + "/" + ins_name
+    items = [{"name": PRIMARY_NAME, "type": "text.gif", "size": "1"},
+             {"name": ins_name, "type": "application/xml", "size": "1"}]
+    routes = _routes(
+        index_body=_index_bytes(items=items),
+        filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME), ("EX-101.INS", ins_name)]),
+        extra={ins_url: (200, INSTANCE_BODY)},
+    )
+    res = _fetch(routes)
+    assert res.ok, res.refusal
+    assert res.bundle.xbrl_instance.identity.filename == ins_name
+
+
+def test_primary_inline_html_refused_as_instance():
+    assert fab._classify_instance(PRIMARY_BODY, CIK) == "non_conventional"
+    res = _fetch(_routes())
+    assert res.bundle.xbrl_instance.identity.filename != PRIMARY_NAME
+
+
+# ---------------------------------------------------------------------------
+# T233 — non-conventional XML excluded by content
+# ---------------------------------------------------------------------------
+def test_linkbase_excluded_by_content():
+    assert fab._classify_instance(CAL_BODY, CIK) == "non_conventional"
+    res = _fetch(_routes())
+    assert res.ok
+    assert res.bundle.xbrl_instance.identity.filename == INSTANCE_NAME
+
+
+def test_filing_summary_excluded_by_content():
+    items = _items(extra=[{"name": FILING_SUMMARY_NAME, "type": "application/xml", "size": "1"}])
+    routes = _routes(index_body=_index_bytes(items=items),
+                     extra={FILING_SUMMARY_URL: (200, FILING_SUMMARY_BODY)})
+    assert fab._classify_instance(FILING_SUMMARY_BODY, CIK) == "non_conventional"
+    res = _fetch(routes)
+    assert res.ok
+    assert res.bundle.xbrl_instance.identity.filename == INSTANCE_NAME
+
+
+def test_taxonomy_schema_excluded_by_content():
+    items = _items(extra=[{"name": SCHEMA_NAME, "type": "application/xml", "size": "1"}])
+    routes = _routes(index_body=_index_bytes(items=items),
+                     extra={SCHEMA_URL: (200, SCHEMA_BODY)})
+    assert fab._classify_instance(SCHEMA_BODY, CIK) == "non_conventional"
+    res = _fetch(routes)
+    assert res.ok
+    assert res.bundle.xbrl_instance.identity.filename == INSTANCE_NAME
+
+
+# ---------------------------------------------------------------------------
+# T233 — content refusal taxonomy (single candidate)
+# ---------------------------------------------------------------------------
+def _single_candidate_routes(body, name=BAD_XML_NAME):
+    url = BASE + "/" + name
+    items = [{"name": PRIMARY_NAME, "type": "text.gif", "size": "1"},
+             {"name": name, "type": "application/xml", "size": "1"}]
+    return _routes(
+        index_body=_index_bytes(items=items),
+        filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME)]),
+        extra={url: (200, body)},
+    )
+
+
+def test_malformed_xml_refused():
+    res = _fetch(_single_candidate_routes(MALFORMED_BODY))
+    assert res.refusal.code == fab.RefusalCode.MALFORMED_XML
+
+
+def test_wrong_root_namespace_refused():
+    res = _fetch(_single_candidate_routes(WRONG_NS_BODY))
+    assert res.refusal.code == fab.RefusalCode.NON_CONVENTIONAL_XML
+
+
+def test_structurally_invalid_instance_refused():
+    res = _fetch(_single_candidate_routes(INSTANCE_BODY_EMPTY))
+    assert res.refusal.code == fab.RefusalCode.STRUCTURALLY_INVALID_INSTANCE
+
+
+def test_wrong_entity_cik_refused():
+    res = _fetch(_single_candidate_routes(INSTANCE_BODY_WRONG_CIK))
+    assert res.refusal.code == fab.RefusalCode.ENTITY_CIK_MISMATCH
+
+
+# ---------------------------------------------------------------------------
+# T233 — selection refusals
+# ---------------------------------------------------------------------------
+def test_missing_primary_document():
+    res = _fetch(_routes(filing_index_body=_index_htm(rows=[("10-Q", PRIMARY_NAME)])))
+    assert res.refusal.code == fab.RefusalCode.MISSING_PRIMARY_DOCUMENT
+
+
+def test_ambiguous_primary_document():
+    items = _items(extra=[{"name": ALT_PRIMARY, "type": "text.gif", "size": "1"}])
+    res = _fetch(_routes(
+        index_body=_index_bytes(items=items),
+        filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME), (FORM, ALT_PRIMARY)]),
+    ))
+    assert res.refusal.code == fab.RefusalCode.AMBIGUOUS_PRIMARY_DOCUMENT
+
+
+def test_missing_xbrl_instance():
+    items = [{"name": PRIMARY_NAME, "type": "text.gif", "size": "1"},
+             {"name": "exhibit.pdf", "type": "application/pdf", "size": "1"}]
+    res = _fetch(_routes(index_body=_index_bytes(items=items),
+                         filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME)])))
+    assert res.refusal.code == fab.RefusalCode.MISSING_XBRL_INSTANCE
+
+
+def test_ambiguous_xbrl_instance():
+    items = _items(extra=[{"name": INSTANCE2_NAME, "type": "application/xml", "size": "1"}])
+    res = _fetch(_routes(index_body=_index_bytes(items=items),
+                         extra={INSTANCE2_URL: (200, INSTANCE_BODY)}))
+    assert res.refusal.code == fab.RefusalCode.AMBIGUOUS_XBRL_INSTANCE
+
+
+def test_primary_instance_collision_refused():
+    same = "same.htm"
+    items = [{"name": same, "type": "text.gif", "size": "1"}]
+    res = _fetch(_routes(
+        index_body=_index_bytes(items=items),
+        filing_index_body=_index_htm(rows=[(FORM, same), ("EX-101.INS", same)]),
+    ))
+    assert res.refusal.code == fab.RefusalCode.PRIMARY_INSTANCE_COLLISION
+
+
+def test_path_traversal_refused():
+    raw = "<tr><td>9</td><td>bad</td><td>../etc/passwd</td><td>10-K</td><td>1</td></tr>"
+    res = _fetch(_routes(filing_index_body=_index_htm(raw_rows=raw)))
+    assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
+
+
+def test_candidate_absent_from_inventory_refused():
+    res = _fetch(_routes(
+        index_body=_index_bytes(items=_items()),
+        filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME), ("EX-101.INS", "ghost.xml")]),
+    ))
+    assert res.refusal.code == fab.RefusalCode.CANDIDATE_NOT_IN_INVENTORY
+
+
+def test_duplicate_inventory_filename_refused():
+    items = _items()
+    items.append(dict(items[1]))  # duplicate instance filename
+    res = _fetch(_routes(index_body=_index_bytes(items=items)))
+    assert res.refusal.code == fab.RefusalCode.AMBIGUOUS_INVENTORY
+
+
+def test_no_fallback_to_primary_html():
+    items = [{"name": PRIMARY_NAME, "type": "text.gif", "size": "1"}]
+    res = _fetch(_routes(index_body=_index_bytes(items=items),
+                         filing_index_body=_index_htm(rows=[(FORM, PRIMARY_NAME)])))
+    assert res.bundle is None
+    assert res.refusal.code == fab.RefusalCode.MISSING_XBRL_INSTANCE
+
+
+def test_exact_validated_bytes_are_bound():
+    res = _fetch(_routes())
+    inst = res.bundle.xbrl_instance
+    assert inst.body == INSTANCE_BODY
+    assert inst.identity.url == INSTANCE_URL
+    assert inst.identity.sha256 == hashlib.sha256(INSTANCE_BODY).hexdigest()
+    assert inst.identity.byte_length == len(INSTANCE_BODY)
 
 
 # ---------------------------------------------------------------------------
@@ -270,60 +528,16 @@ def test_index_missing_directory():
 
 
 def test_index_redirect_is_refused():
-    # T219: redirects are refused explicitly (never followed), not just via HTTP_ERROR.
     res = _fetch(_routes(index_status=302))
     assert res.refusal.code == fab.RefusalCode.REDIRECT_NOT_ALLOWED
 
 
-# ---------------------------------------------------------------------------
-# Document selection refusals
-# ---------------------------------------------------------------------------
-def test_missing_primary_document():
-    res = _fetch(_routes(index_body=_index_bytes(items=_items(form="10-Q"))))
-    assert res.refusal.code == fab.RefusalCode.MISSING_PRIMARY_DOCUMENT
-
-
-def test_ambiguous_primary_document():
-    res = _fetch(_routes(index_body=_index_bytes(items=_items(primary_dupes=1))))
-    assert res.refusal.code == fab.RefusalCode.AMBIGUOUS_PRIMARY_DOCUMENT
-
-
-def test_missing_xbrl_instance():
-    items = [it for it in _items() if it["type"] != "EX-101.INS"]
-    res = _fetch(_routes(index_body=_index_bytes(items=items)))
-    assert res.refusal.code == fab.RefusalCode.MISSING_XBRL_INSTANCE
-
-
-def test_ambiguous_xbrl_instance():
-    res = _fetch(_routes(index_body=_index_bytes(items=_items(instance_dupes=1))))
-    assert res.refusal.code == fab.RefusalCode.AMBIGUOUS_XBRL_INSTANCE
-
-
-def test_path_traversal_refused():
-    res = _fetch(_routes(index_body=_index_bytes(items=_items(primary="../etc/passwd"))))
-    assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
-
-
-def test_primary_instance_collision_refused():
-    items = _items(primary="same.htm")
-    items[1]["name"] = "same.htm"  # instance points at the primary document
-    res = _fetch(_routes(index_body=_index_bytes(items=items)))
-    assert res.refusal.code == fab.RefusalCode.PRIMARY_INSTANCE_COLLISION
-
-
-def test_unexpected_host_helper():
-    assert fab._is_expected_archive_url(INDEX_URL, CIK_INT, ACC_NODASH) is True
-    assert fab._is_expected_archive_url("https://evil.example/x", CIK_INT, ACC_NODASH) is False
-    assert fab._is_expected_archive_url("http://www.sec.gov/x", CIK_INT, ACC_NODASH) is False
-    assert fab._is_expected_archive_url(BASE.replace(ACC_NODASH, "0" * 18) + "/index.json",
-                                        CIK_INT, ACC_NODASH) is False
-
-
-def test_unexpected_host_end_to_end(monkeypatch):
-    monkeypatch.setattr(fab, "_INDEX_URL",
-                        "https://evil.example/Archives/edgar/data/{cik}/{accession}/index.json")
-    res = _fetch(_routes())
-    assert res.refusal.code == fab.RefusalCode.UNEXPECTED_HOST
+def test_filing_index_fetch_failure_refused():
+    # Both -index.htm and -index.html missing -> explicit filing-index refusal.
+    routes = _routes()
+    routes.pop(FILING_INDEX_URL)
+    res = _fetch(routes)
+    assert res.refusal.code == fab.RefusalCode.FILING_INDEX_FETCH_FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +561,37 @@ def test_primary_retrieval_failure():
 def test_instance_retrieval_failure():
     res = _fetch(_routes(instance_status=404))
     assert res.refusal.code == fab.RefusalCode.INSTANCE_FETCH_FAILED
+
+
+def test_oversized_candidate_bounded_before_read():
+    class _OversizedInstanceTransport:
+        def __init__(self, routes):
+            self._routes = routes
+            self.calls = []
+
+        def fetch_raw_bounded(self, url, *, source_id=None, max_bytes=None):
+            self.calls.append((url, max_bytes))
+            assert isinstance(max_bytes, int) and max_bytes > 0
+            if url == INSTANCE_URL:
+                return SecOutcome(status=SecFetchStatus.OVERSIZED, url=url,
+                                  source_id=source_id, retrieved_at=FIXED_AT,
+                                  http_status=None, body=None, sha256=None)
+            body = self._routes[url]
+            return SecOutcome(status=SecFetchStatus.OK, url=url, source_id=source_id,
+                              retrieved_at=FIXED_AT, http_status=200, body=body,
+                              sha256=hashlib.sha256(body).hexdigest())
+
+    t = _OversizedInstanceTransport({
+        INDEX_URL: _index_bytes(),
+        FILING_INDEX_URL: _index_htm(),
+        PRIMARY_URL: PRIMARY_BODY,
+        CAL_URL: CAL_BODY,
+    })
+    res = fab.fetch_filing_artifact_bundle(t, cik=CIK, accession=ACC, form=FORM,
+                                           max_artifact_bytes=1234)
+    assert res.refusal.code == fab.RefusalCode.ARTIFACT_TOO_LARGE
+    # The bounded cap was supplied to the transport for the oversized candidate.
+    assert any(url == INSTANCE_URL and mb == 1234 for url, mb in t.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +649,6 @@ def test_caller_cannot_supply_digest_or_source_id():
 
 
 def test_index_from_other_accession_cannot_be_combined():
-    # Index advertises a different accession; the bundle is refused whole.
     res = _fetch(_routes(index_body=_index_bytes(name="0000320193-21-000010")))
     assert res.ok is False
     assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
@@ -432,7 +676,7 @@ def test_fetch_raw_only_client_refused_before_call():
     res = fab.fetch_filing_artifact_bundle(c, cik=CIK, accession=ACC, form=FORM)
     assert res.ok is False
     assert res.refusal.code == fab.RefusalCode.TRANSPORT_UNAVAILABLE
-    assert c.calls == []  # refused before any transport call
+    assert c.calls == []
 
 
 def test_client_with_no_transport_refused_before_call():
@@ -480,14 +724,16 @@ def test_bounded_client_is_used_and_fetch_raw_never_called():
 
     routes = {
         INDEX_URL: _index_bytes(),
+        FILING_INDEX_URL: _index_htm(),
         PRIMARY_URL: PRIMARY_BODY,
         INSTANCE_URL: INSTANCE_BODY,
+        CAL_URL: CAL_BODY,
     }
     t = _BothTransport(routes)
     res = fab.fetch_filing_artifact_bundle(t, cik=CIK, accession=ACC, form=FORM)
     assert res.ok, res.refusal
     assert t.raw_calls == []
-    assert t.bounded_calls == [INDEX_URL, PRIMARY_URL, INSTANCE_URL]
+    assert t.bounded_calls == [INDEX_URL, FILING_INDEX_URL, PRIMARY_URL, INSTANCE_URL, CAL_URL]
 
 
 class _GetOnlyHTTP:

@@ -28,12 +28,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional, Tuple
+from html.parser import HTMLParser
+from typing import Any, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from data.filing_instance_facts import parse_consolidated_facts
 from data.sec_edgar_client import SecEdgarClient
 
 _SEC_ARCHIVE_HOST = "www.sec.gov"
@@ -45,8 +48,12 @@ _FILE_URL = _ARCHIVE_BASE + "/{cik}/{accession}/{name}"
 _ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 #: A single archive filename segment (no separators; traversal handled separately).
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-#: The EDGAR index ``type`` for the XBRL instance exhibit.
+#: The EDGAR document-table ``Type`` for the conventional XBRL instance exhibit.
 _XBRL_INSTANCE_TYPE = "EX-101.INS"
+#: XBRL instance root namespace (conventional instance).
+_XBRLI_NS = "http://www.xbrl.org/2003/instance"
+#: SEC filing-directory document-table filenames to try (``-index.htm`` preferred).
+_FILING_INDEX_SUFFIXES = ("-index.htm", "-index.html")
 
 #: Hard cap on a single artifact body (bytes). Bounds memory / DoS on oversized
 #: or adversarial responses. Conservative default; overridable per call.
@@ -55,6 +62,7 @@ DEFAULT_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
 
 class ArtifactRole(str, Enum):
     INDEX = "INDEX"
+    FILING_INDEX = "FILING_INDEX"
     PRIMARY_DOCUMENT = "PRIMARY_DOCUMENT"
     XBRL_INSTANCE = "XBRL_INSTANCE"
 
@@ -76,10 +84,21 @@ class RefusalCode:
     INDEX_MALFORMED_JSON = "INDEX_MALFORMED_JSON"
     INDEX_MISSING_DIRECTORY = "INDEX_MISSING_DIRECTORY"
 
+    FILING_INDEX_FETCH_FAILED = "FILING_INDEX_FETCH_FAILED"
+    FILING_INDEX_EMPTY_BODY = "FILING_INDEX_EMPTY_BODY"
+    FILING_INDEX_MALFORMED = "FILING_INDEX_MALFORMED"
+
+    AMBIGUOUS_INVENTORY = "AMBIGUOUS_INVENTORY"
+    CANDIDATE_NOT_IN_INVENTORY = "CANDIDATE_NOT_IN_INVENTORY"
+
     MISSING_PRIMARY_DOCUMENT = "MISSING_PRIMARY_DOCUMENT"
     AMBIGUOUS_PRIMARY_DOCUMENT = "AMBIGUOUS_PRIMARY_DOCUMENT"
     MISSING_XBRL_INSTANCE = "MISSING_XBRL_INSTANCE"
     AMBIGUOUS_XBRL_INSTANCE = "AMBIGUOUS_XBRL_INSTANCE"
+    NON_CONVENTIONAL_XML = "NON_CONVENTIONAL_XML"
+    MALFORMED_XML = "MALFORMED_XML"
+    STRUCTURALLY_INVALID_INSTANCE = "STRUCTURALLY_INVALID_INSTANCE"
+    ENTITY_CIK_MISMATCH = "ENTITY_CIK_MISMATCH"
     PRIMARY_INSTANCE_COLLISION = "PRIMARY_INSTANCE_COLLISION"
 
     PRIMARY_FETCH_FAILED = "PRIMARY_FETCH_FAILED"
@@ -250,48 +269,70 @@ def fetch_filing_artifact_bundle(
         return _refuse(RefusalCode.INDEX_MISSING_DIRECTORY, "index directory has no item list",
                        cik=norm_cik, accession=acc, role=ArtifactRole.INDEX)
 
-    primaries = [it for it in items if isinstance(it, dict) and _norm_type(it.get("type")) == _norm_type(frm)]
-    instances = [it for it in items if isinstance(it, dict) and _norm_type(it.get("type")) == _XBRL_INSTANCE_TYPE]
+    # ``item[].type`` is a media/icon type, NOT the SEC document type. Treat
+    # ``item[]`` purely as an accession-directory inventory (filename/size/mtime).
+    inventory, inventory_refusal = _build_inventory(items, cik=norm_cik, accession=acc)
+    if inventory_refusal is not None:
+        return FilingArtifactBundleResult(refusal=inventory_refusal)
 
-    if not primaries:
+    # --- filing directory document table (-index.htm) ------------------
+    table_rows, table_refusal = _fetch_document_table(
+        client, cik=norm_cik, accession=acc, cik_int=cik_int, acc_nodash=acc_nodash,
+        max_bytes=max_artifact_bytes,
+    )
+    if table_refusal is not None:
+        return FilingArtifactBundleResult(refusal=table_refusal)
+
+    # --- primary document: selected by document-table Type -------------
+    form_norm = _norm_type(frm)
+    primary_rows = [r for r in table_rows if _norm_type(r.doc_type) == form_norm]
+    if not primary_rows:
         return _refuse(RefusalCode.MISSING_PRIMARY_DOCUMENT,
-                       f"no index item of type {frm!r}", cik=norm_cik, accession=acc,
-                       role=ArtifactRole.PRIMARY_DOCUMENT)
-    if len(primaries) > 1:
-        return _refuse(RefusalCode.AMBIGUOUS_PRIMARY_DOCUMENT,
-                       f"{len(primaries)} index items of type {frm!r}", cik=norm_cik,
+                       f"no document-table row of type {frm!r}", cik=norm_cik,
                        accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT)
-    if not instances:
-        return _refuse(RefusalCode.MISSING_XBRL_INSTANCE,
-                       f"no index item of type {_XBRL_INSTANCE_TYPE!r}", cik=norm_cik,
-                       accession=acc, role=ArtifactRole.XBRL_INSTANCE)
-    if len(instances) > 1:
-        return _refuse(RefusalCode.AMBIGUOUS_XBRL_INSTANCE,
-                       f"{len(instances)} index items of type {_XBRL_INSTANCE_TYPE!r}",
-                       cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+    primary_names: List[str] = []
+    for row in primary_rows:
+        if row.filename is None:
+            return _refuse(RefusalCode.UNSAFE_ARCHIVE_PATH,
+                           f"unsafe primary filename in document table: {row.raw_document!r}",
+                           cik=norm_cik, accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT)
+        if row.filename not in inventory:
+            return _refuse(RefusalCode.CANDIDATE_NOT_IN_INVENTORY,
+                           f"primary {row.filename!r} not in accession inventory",
+                           cik=norm_cik, accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT)
+        primary_names.append(row.filename)
+    distinct_primary = sorted(set(primary_names))
+    if len(distinct_primary) > 1:
+        return _refuse(RefusalCode.AMBIGUOUS_PRIMARY_DOCUMENT,
+                       f"{len(distinct_primary)} document-table rows of type {frm!r}: {distinct_primary!r}",
+                       cik=norm_cik, accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT)
+    p_name = distinct_primary[0]
+    p_item = inventory[p_name]
 
-    p_item, i_item = primaries[0], instances[0]
-    p_name = _safe_name(p_item.get("name"))
-    i_name = _safe_name(i_item.get("name"))
-    if p_name is None or i_name is None:
-        return _refuse(RefusalCode.UNSAFE_ARCHIVE_PATH,
-                       f"unsafe archive filename(s): {p_item.get('name')!r} / {i_item.get('name')!r}",
-                       cik=norm_cik, accession=acc)
-    if p_name == i_name:
+    # Instance hints from the document table are metadata only: they must be in
+    # the inventory and are still subject to content validation below.
+    instance_hint_names: List[str] = []
+    for row in table_rows:
+        if _is_instance_type(row.doc_type):
+            if row.filename is None:
+                return _refuse(RefusalCode.UNSAFE_ARCHIVE_PATH,
+                               f"unsafe instance filename in document table: {row.raw_document!r}",
+                               cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+            if row.filename not in inventory:
+                return _refuse(RefusalCode.CANDIDATE_NOT_IN_INVENTORY,
+                               f"instance {row.filename!r} not in accession inventory",
+                               cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+            instance_hint_names.append(row.filename)
+    if p_name in set(instance_hint_names):
         return _refuse(RefusalCode.PRIMARY_INSTANCE_COLLISION,
                        f"primary document and instance are the same file {p_name!r}",
                        cik=norm_cik, accession=acc)
 
     p_url = _FILE_URL.format(cik=cik_int, accession=acc_nodash, name=p_name)
-    i_url = _FILE_URL.format(cik=cik_int, accession=acc_nodash, name=i_name)
     if not _is_expected_archive_url(p_url, cik_int, acc_nodash):
         return _refuse(RefusalCode.UNEXPECTED_HOST, f"unexpected primary URL: {p_url!r}",
                        cik=norm_cik, accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT)
-    if not _is_expected_archive_url(i_url, cik_int, acc_nodash):
-        return _refuse(RefusalCode.UNEXPECTED_HOST, f"unexpected instance URL: {i_url!r}",
-                       cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
 
-    # --- primary document ----------------------------------------------
     primary_art, refusal = _acquire(
         client, p_url, cik=norm_cik, accession=acc, role=ArtifactRole.PRIMARY_DOCUMENT,
         filename=p_name, max_bytes=max_artifact_bytes,
@@ -301,15 +342,42 @@ def fetch_filing_artifact_bundle(
     if refusal is not None:
         return FilingArtifactBundleResult(refusal=refusal)
 
-    # --- XBRL instance -------------------------------------------------
-    instance_art, refusal = _acquire(
-        client, i_url, cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE,
-        filename=i_name, max_bytes=max_artifact_bytes,
-        index_name=_opt_str(i_item.get("name")), index_type=_opt_str(i_item.get("type")),
-        index_size=_opt_str(i_item.get("size")), index_last_modified=_opt_str(i_item.get("last-modified")),
-    )
-    if refusal is not None:
-        return FilingArtifactBundleResult(refusal=refusal)
+    # --- XBRL instance: content-validated, exact validated bytes reused -
+    candidate_names = _instance_candidates(inventory, p_name, instance_hint_names)
+    if not candidate_names:
+        return _refuse(RefusalCode.MISSING_XBRL_INSTANCE,
+                       "no eligible instance candidate in accession inventory",
+                       cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+
+    valid: List[Tuple[str, RetrievedFilingArtifact]] = []
+    examined: List[Tuple[str, str]] = []
+    for name in candidate_names:
+        i_url = _FILE_URL.format(cik=cik_int, accession=acc_nodash, name=name)
+        if not _is_expected_archive_url(i_url, cik_int, acc_nodash):
+            return _refuse(RefusalCode.UNEXPECTED_HOST, f"unexpected instance URL: {i_url!r}",
+                           cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+        item = inventory.get(name, {})
+        art, refusal = _acquire(
+            client, i_url, cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE,
+            filename=name, max_bytes=max_artifact_bytes,
+            index_name=_opt_str(item.get("name")), index_type=_opt_str(item.get("type")),
+            index_size=_opt_str(item.get("size")), index_last_modified=_opt_str(item.get("last-modified")),
+        )
+        if refusal is not None:
+            # A candidate we could not safely acquire leaves uniqueness unproven.
+            return FilingArtifactBundleResult(refusal=refusal)
+        kind = _classify_instance(art.body, norm_cik)
+        examined.append((name, kind))
+        if kind == "valid":
+            valid.append((name, art))
+
+    if not valid:
+        return _instance_refusal(examined, cik=norm_cik, accession=acc)
+    if len(valid) > 1:
+        return _refuse(RefusalCode.AMBIGUOUS_XBRL_INSTANCE,
+                       f"{len(valid)} valid conventional instances: {[n for n, _ in valid]!r}",
+                       cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
+    _i_name, instance_art = valid[0]
 
     bundle = FilingArtifactBundle(
         cik=norm_cik,
@@ -420,6 +488,218 @@ def _acquire(
 
 
 # ---------------------------------------------------------------------------
+# Document-table (-index.htm) parsing and selection helpers
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _DocRow:
+    doc_type: str
+    filename: Optional[str]
+    raw_document: str
+
+
+class _DocumentTableParser(HTMLParser):
+    """Collect HTML table rows as ``{text, href}`` cells (no network, no scripts)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: List[List[dict]] = []
+        self._row: Optional[List[dict]] = None
+        self._cell: Optional[dict] = None
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t == "tr":
+            self._row = []
+        elif t in ("td", "th") and self._row is not None:
+            self._cell = {"text": [], "href": None}
+        elif t == "a" and self._cell is not None:
+            href = dict(attrs).get("href")
+            if href and self._cell["href"] is None:
+                self._cell["href"] = href
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("td", "th") and self._cell is not None and self._row is not None:
+            self._row.append({"text": "".join(self._cell["text"]).strip(),
+                              "href": self._cell["href"]})
+            self._cell = None
+        elif t == "tr" and self._row is not None:
+            if self._row:
+                self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell["text"].append(data)
+
+
+def _doc_filename(cell: dict) -> Optional[str]:
+    text = (cell.get("text") or "").strip()
+    if text:
+        # A non-empty but unsafe document cell is refused; never fall back to a
+        # (potentially different) href basename for an unsafe label.
+        return _safe_name(text)
+    href = cell.get("href")
+    if href:
+        base = urlsplit(href).path.rsplit("/", 1)[-1]
+        return _safe_name(base)
+    return None
+
+
+def _parse_document_table(body: bytes) -> Optional[List[_DocRow]]:
+    try:
+        text = body.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - decode is defensive only
+        return None
+    parser = _DocumentTableParser()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:  # noqa: BLE001 - malformed HTML fails closed
+        return None
+    rows = parser.rows
+    if not rows:
+        return None
+    # Locate the header row (Document / Type); default to the SEC column order.
+    doc_idx, type_idx = 2, 3
+    data_start = 0
+    for i, row in enumerate(rows):
+        labels = [str(c.get("text") or "").strip().lower() for c in row]
+        if "document" in labels and "type" in labels:
+            doc_idx = labels.index("document")
+            type_idx = labels.index("type")
+            data_start = i + 1
+            break
+    out: List[_DocRow] = []
+    for row in rows[data_start:]:
+        if len(row) <= max(doc_idx, type_idx):
+            continue
+        doc_type = str(row[type_idx].get("text") or "").strip()
+        if not doc_type:
+            continue
+        doc_cell = row[doc_idx]
+        out.append(_DocRow(doc_type=doc_type, filename=_doc_filename(doc_cell),
+                           raw_document=str(doc_cell.get("text") or "")))
+    return out or None
+
+
+def _fetch_document_table(client, *, cik, accession, cik_int, acc_nodash, max_bytes):
+    last_refusal: Optional[ArtifactBundleRefusal] = None
+    for suffix in _FILING_INDEX_SUFFIXES:
+        name = f"{accession}{suffix}"
+        url = _FILE_URL.format(cik=cik_int, accession=acc_nodash, name=name)
+        if not _is_expected_archive_url(url, cik_int, acc_nodash):
+            return None, _refusal(RefusalCode.UNEXPECTED_HOST,
+                                  f"unexpected filing-index URL: {url!r}",
+                                  cik=cik, accession=accession, role=ArtifactRole.FILING_INDEX)
+        art, refusal = _acquire(client, url, cik=cik, accession=accession,
+                                role=ArtifactRole.FILING_INDEX, filename=name,
+                                max_bytes=max_bytes)
+        if refusal is not None:
+            # Size/redirect/transport/digest failures are terminal (security).
+            if refusal.code not in (RefusalCode.FILING_INDEX_FETCH_FAILED,
+                                    RefusalCode.FILING_INDEX_EMPTY_BODY,
+                                    RefusalCode.FILING_INDEX_MALFORMED):
+                return None, refusal
+            last_refusal = refusal
+            continue
+        rows = _parse_document_table(art.body)
+        if rows is None:
+            last_refusal = _refusal(RefusalCode.FILING_INDEX_MALFORMED,
+                                    f"no document table in {name!r}",
+                                    cik=cik, accession=accession, role=ArtifactRole.FILING_INDEX)
+            continue
+        return rows, None
+    return None, last_refusal or _refusal(RefusalCode.FILING_INDEX_FETCH_FAILED,
+                                          "no filing-index document table could be acquired",
+                                          cik=cik, accession=accession,
+                                          role=ArtifactRole.FILING_INDEX)
+
+
+def _build_inventory(items, *, cik, accession):
+    inv: dict = {}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        name = _safe_name(it.get("name"))
+        if name is None:
+            continue
+        if name in inv:
+            return {}, _refusal(RefusalCode.AMBIGUOUS_INVENTORY,
+                                f"duplicate inventory filename {name!r}",
+                                cik=cik, accession=accession, role=ArtifactRole.INDEX)
+        inv[name] = it
+    return inv, None
+
+
+def _is_instance_type(doc_type: Any) -> bool:
+    t = _norm_type(doc_type)
+    return t == _XBRL_INSTANCE_TYPE or "XBRL INSTANCE" in t
+
+
+def _instance_candidates(inventory, primary_name, hint_names):
+    hints = set(hint_names)
+    names: List[str] = []
+    for name in inventory:
+        if name == primary_name:
+            continue
+        lower = name.lower()
+        if lower.endswith(".xml") or lower.endswith(".xsd") or name in hints:
+            names.append(name)
+    return names
+
+
+def _classify_instance(body: bytes, requested_cik: str) -> str:
+    """Classify a candidate: valid / malformed / non_conventional / structurally_invalid / wrong_cik."""
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError:
+        return "malformed"
+    if root.tag != f"{{{_XBRLI_NS}}}xbrl":
+        return "non_conventional"
+    parsed = parse_consolidated_facts(body)
+    if parsed.issues:
+        return "structurally_invalid"
+    facts = parsed.facts
+    if not facts:
+        return "structurally_invalid"
+    numeric = [
+        f for f in facts
+        if f.numeric and f.value is not None and f.unit is not None
+        and f.concept is not None and f.concept.local_name and f.concept.namespace
+    ]
+    if not numeric:
+        return "structurally_invalid"
+    entities = set()
+    for f in facts:
+        ident = f.context.entity_identifier
+        norm = SecEdgarClient.normalize_cik(ident) if ident else None
+        if norm is None:
+            return "structurally_invalid"
+        entities.add(norm)
+    if entities != {requested_cik}:
+        return "wrong_cik"
+    return "valid"
+
+
+def _instance_refusal(examined, *, cik, accession):
+    if len(examined) == 1:
+        name, kind = examined[0]
+        code = {
+            "malformed": RefusalCode.MALFORMED_XML,
+            "non_conventional": RefusalCode.NON_CONVENTIONAL_XML,
+            "structurally_invalid": RefusalCode.STRUCTURALLY_INVALID_INSTANCE,
+            "wrong_cik": RefusalCode.ENTITY_CIK_MISMATCH,
+        }.get(kind, RefusalCode.MISSING_XBRL_INSTANCE)
+        return _refuse(code, f"candidate {name!r}: {kind}", cik=cik, accession=accession,
+                       role=ArtifactRole.XBRL_INSTANCE)
+    summary = ", ".join(f"{n}:{k}" for n, k in examined)
+    return _refuse(RefusalCode.MISSING_XBRL_INSTANCE,
+                   f"no valid conventional instance among {len(examined)} candidates ({summary})",
+                   cik=cik, accession=accession, role=ArtifactRole.XBRL_INSTANCE)
+
+
+# ---------------------------------------------------------------------------
 # Validation helpers
 # ---------------------------------------------------------------------------
 def _validate_bundle(bundle: "FilingArtifactBundle") -> None:
@@ -483,6 +763,7 @@ def _opt_str(value: Any) -> Optional[str]:
 def _fetch_failed_code(role: ArtifactRole) -> str:
     return {
         ArtifactRole.INDEX: RefusalCode.INDEX_FETCH_FAILED,
+        ArtifactRole.FILING_INDEX: RefusalCode.FILING_INDEX_FETCH_FAILED,
         ArtifactRole.PRIMARY_DOCUMENT: RefusalCode.PRIMARY_FETCH_FAILED,
         ArtifactRole.XBRL_INSTANCE: RefusalCode.INSTANCE_FETCH_FAILED,
     }[role]
@@ -491,6 +772,7 @@ def _fetch_failed_code(role: ArtifactRole) -> str:
 def _empty_code(role: ArtifactRole) -> str:
     return {
         ArtifactRole.INDEX: RefusalCode.INDEX_EMPTY_BODY,
+        ArtifactRole.FILING_INDEX: RefusalCode.FILING_INDEX_EMPTY_BODY,
         ArtifactRole.PRIMARY_DOCUMENT: RefusalCode.PRIMARY_EMPTY_BODY,
         ArtifactRole.XBRL_INSTANCE: RefusalCode.INSTANCE_EMPTY_BODY,
     }[role]
