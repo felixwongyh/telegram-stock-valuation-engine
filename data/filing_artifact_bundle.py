@@ -254,15 +254,19 @@ def fetch_filing_artifact_bundle(
                        cik=norm_cik, accession=acc, role=ArtifactRole.INDEX)
 
     dir_name = directory.get("name")
-    if dir_name is not None and str(dir_name).strip() != acc:
-        return _refuse(RefusalCode.ACCESSION_MISMATCH,
-                       f"index directory name {dir_name!r} != requested accession {acc!r}",
-                       cik=norm_cik, accession=acc, role=ArtifactRole.INDEX)
+    if dir_name is not None:
+        refusal = _validate_index_path(
+            dir_name, kind="directory", cik_int=cik_int, acc_nodash=acc_nodash,
+            cik=norm_cik, accession=acc)
+        if refusal is not None:
+            return FilingArtifactBundleResult(refusal=refusal)
     parent = directory.get("parent-dir")
-    if parent is not None and str(parent).strip() not in (cik_int, norm_cik):
-        return _refuse(RefusalCode.ACCESSION_CIK_MISMATCH,
-                       f"index parent-dir {parent!r} != CIK {cik_int!r}",
-                       cik=norm_cik, accession=acc, role=ArtifactRole.INDEX)
+    if parent is not None:
+        refusal = _validate_index_path(
+            parent, kind="parent", cik_int=cik_int, acc_nodash=acc_nodash,
+            cik=norm_cik, accession=acc)
+        if refusal is not None:
+            return FilingArtifactBundleResult(refusal=refusal)
 
     items = directory.get("item")
     if not isinstance(items, list):
@@ -734,6 +738,46 @@ def _is_expected_archive_url(url: str, cik_int: str, acc_nodash: str) -> bool:
     if parts.scheme != "https" or parts.netloc != _SEC_ARCHIVE_HOST:
         return False
     return parts.path.startswith(f"/Archives/edgar/data/{cik_int}/{acc_nodash}/")
+
+
+def _validate_index_path(value: Any, *, kind: str, cik_int: str, acc_nodash: str,
+                         cik: str, accession: str) -> Optional[ArtifactBundleRefusal]:
+    """Strictly validate a real SEC archive directory/parent path.
+
+    ``kind='directory'`` expects ``/Archives/edgar/data/{cik_int}/{acc_nodash}``;
+    ``kind='parent'`` expects ``/Archives/edgar/data/{cik_int}``. Only exact
+    structure is accepted (no substring/suffix matching, no traversal, no URL or
+    percent-encoding tricks). A present-but-malformed field is refused; absence is
+    handled by the caller. This establishes path consistency only, not SEC origin.
+    """
+    structural_code = (RefusalCode.ACCESSION_MISMATCH if kind == "directory"
+                       else RefusalCode.ACCESSION_CIK_MISMATCH)
+
+    def _bad(detail: str, code: Optional[str] = None) -> ArtifactBundleRefusal:
+        return _refusal(code or structural_code, detail,
+                        cik=cik, accession=accession, role=ArtifactRole.INDEX)
+
+    if not isinstance(value, str):
+        return _bad(f"index {kind} path is not a string: {value!r}")
+    text = value.strip()
+    if not text:
+        return _bad(f"index {kind} path is empty")
+    if any(ch.isspace() for ch in text):
+        return _bad(f"index {kind} path contains whitespace: {value!r}")
+    if "\\" in text or "%" in text or "?" in text or "#" in text or "://" in text:
+        return _bad(f"index {kind} path is not a plain archive path: {value!r}")
+    parts = text.split("/")
+    expected_len = 6 if kind == "directory" else 5
+    if (len(parts) != expected_len
+            or parts[:4] != ["", "Archives", "edgar", "data"]
+            or any(p in ("", ".", "..") for p in parts[1:])):
+        return _bad(f"index {kind} path has unexpected structure: {value!r}")
+    if parts[4] != cik_int:
+        return _bad(f"index {kind} path CIK {parts[4]!r} != {cik_int!r}",
+                    code=RefusalCode.ACCESSION_CIK_MISMATCH)
+    if kind == "directory" and parts[5] != acc_nodash:
+        return _bad(f"index directory accession {parts[5]!r} != {acc_nodash!r}")
+    return None
 
 
 def _safe_name(name: Any) -> Optional[str]:

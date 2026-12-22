@@ -31,6 +31,8 @@ ACC_NODASH = "000032019323000106"
 FORM = "10-K"
 
 BASE = f"https://www.sec.gov/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}"
+DIRECTORY_PATH = f"/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}"
+PARENT_PATH = f"/Archives/edgar/data/{CIK_INT}"
 INDEX_URL = BASE + "/index.json"
 FILING_INDEX_NAME = f"{ACC}-index.htm"
 FILING_INDEX_URL = BASE + "/" + FILING_INDEX_NAME
@@ -100,7 +102,7 @@ def _items(*, primary=PRIMARY_NAME, instance=INSTANCE_NAME, include_cal=True, ex
     return items
 
 
-def _index_bytes(*, name=ACC, parent=CIK_INT, items=None):
+def _index_bytes(*, name=DIRECTORY_PATH, parent=PARENT_PATH, items=None):
     if items is None:
         items = _items()
     return json.dumps({"directory": {"name": name, "parent-dir": parent, "item": items}}).encode("utf-8")
@@ -495,13 +497,113 @@ def test_amendment_form_rejected():
 
 
 def test_accession_cik_mismatch_via_parent_dir():
-    res = _fetch(_routes(index_body=_index_bytes(parent="999999")))
+    res = _fetch(_routes(index_body=_index_bytes(parent="/Archives/edgar/data/999999")))
     assert res.refusal.code == fab.RefusalCode.ACCESSION_CIK_MISMATCH
 
 
 def test_index_directory_name_mismatch():
-    res = _fetch(_routes(index_body=_index_bytes(name="0000320193-22-000001")))
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="/Archives/edgar/data/320193/000032019322000001")))
     assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+# ---------------------------------------------------------------------------
+# T236 — real SEC directory/parent path validation
+# ---------------------------------------------------------------------------
+def test_real_sec_directory_and_parent_paths_accepted():
+    assert DIRECTORY_PATH == f"/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}"
+    assert PARENT_PATH == f"/Archives/edgar/data/{CIK_INT}"
+    res = _fetch(_routes())
+    assert res.ok, res.refusal
+
+
+def test_directory_path_wrong_accession_refused():
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="/Archives/edgar/data/320193/000032019322000001")))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+def test_directory_path_wrong_cik_refused():
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="/Archives/edgar/data/999999/000032019326000026")))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_CIK_MISMATCH
+
+
+def test_directory_path_wrong_prefix_refused():
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="/Archives/edgar/dataX/320193/000032019326000026")))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+def test_directory_path_extra_segment_refused():
+    res = _fetch(_routes(index_body=_index_bytes(name=DIRECTORY_PATH + "/extra")))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+def test_directory_path_missing_accession_refused():
+    res = _fetch(_routes(index_body=_index_bytes(name=PARENT_PATH)))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+def test_directory_path_dashed_accession_refused():
+    res = _fetch(_routes(index_body=_index_bytes(name=ACC)))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+def test_parent_path_bare_cik_refused():
+    res = _fetch(_routes(index_body=_index_bytes(parent=CIK_INT)))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_CIK_MISMATCH
+
+
+def test_directory_path_trailing_slash_refused():
+    res = _fetch(_routes(index_body=_index_bytes(name=DIRECTORY_PATH + "/")))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+@pytest.mark.parametrize("bad", [
+    "/Archives/edgar/data/320193/../000032019326000026",
+    "/Archives/edgar/data/320193/./000032019326000026",
+    "/Archives\\edgar\\data\\320193\\000032019326000026",
+    "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026",
+    DIRECTORY_PATH + "?x=1",
+    DIRECTORY_PATH + "#frag",
+    "/Archives/edgar/data/320193/%2e%2e/000032019326000026",
+    "",
+    123,
+])
+def test_directory_path_malformed_refused(bad):
+    res = _fetch(_routes(index_body=_index_bytes(name=bad)))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+
+
+@pytest.mark.parametrize("bad", [
+    "/Archives/edgar/data/../320193",
+    "https://www.sec.gov/Archives/edgar/data/320193",
+    "/Archives/edgar/data/320193?x=1",
+    "",
+    123,
+])
+def test_parent_path_malformed_refused(bad):
+    res = _fetch(_routes(index_body=_index_bytes(parent=bad)))
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_CIK_MISMATCH
+
+
+def test_directory_path_surrounding_whitespace_tolerated():
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="  " + DIRECTORY_PATH + "  ", parent="\t" + PARENT_PATH + "\n")))
+    assert res.ok, res.refusal
+
+
+def test_invalid_directory_path_stops_before_document_table():
+    routes = _routes(index_body=_index_bytes(name=ACC))
+    http = _FakeHTTP(routes)
+    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+                            client=http, min_interval_seconds=0, backoff_seconds=0.0,
+                            now_fn=lambda: FIXED_AT)
+    res = fab.fetch_filing_artifact_bundle(client, cik=CIK, accession=ACC, form=FORM)
+    assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
+    # Only index.json was fetched; no document table or artifact acquisition.
+    assert [url for url, _ in http.stream_calls] == [INDEX_URL]
 
 
 # ---------------------------------------------------------------------------
@@ -649,7 +751,8 @@ def test_caller_cannot_supply_digest_or_source_id():
 
 
 def test_index_from_other_accession_cannot_be_combined():
-    res = _fetch(_routes(index_body=_index_bytes(name="0000320193-21-000010")))
+    res = _fetch(_routes(index_body=_index_bytes(
+        name="/Archives/edgar/data/320193/000032019321000010")))
     assert res.ok is False
     assert res.refusal.code == fab.RefusalCode.ACCESSION_MISMATCH
     assert res.bundle is None

@@ -279,7 +279,11 @@ def _index_bytes():
         {"name": "aapl-20230930_htm.xml", "type": "application/xml", "size": "1",
          "last-modified": "2023-11-03"},
     ]
-    return json.dumps({"directory": {"name": ACC, "parent-dir": CIK_INT, "item": items}}).encode()
+    return json.dumps({"directory": {
+        "name": f"/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}",
+        "parent-dir": f"/Archives/edgar/data/{CIK_INT}",
+        "item": items,
+    }}).encode()
 
 
 def _index_htm():
