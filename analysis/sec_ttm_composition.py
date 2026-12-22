@@ -1,0 +1,465 @@
+"""T246 — isolated, fail-closed SEC TTM composer.
+
+One composition method only::
+
+    TTM = current_fiscal_YTD + prior_fiscal_year - prior_comparable_YTD
+
+This module is a **pure, deterministic** computation over already-extracted
+:class:`data.filing_facts.FilingFactObservation` values. It performs **no** I/O,
+reads no environment or clock, and holds no mutable global state.
+
+It is deliberately *not* wired into any production caller. It grants no
+qualification, signer, attestation or SOLVED authority, and it makes no claim
+that the SEC filing identity was independently bound to Submissions: accession /
+form / filed are validated for internal consistency only (see
+:class:`TtmRefusalCode`). A source digest proves identity, never SEC origin.
+
+Design rules (all fail closed):
+
+* Only ``AmendmentRole.ORIGINAL`` constituents are accepted.
+* Only consolidated (un-dimensioned) duration facts are accepted.
+* The prior fiscal year must be a complete annual duration (10-K/20-F, 300-400
+  days). The prior comparable YTD must start exactly at the prior FY start; the
+  current YTD must start exactly one day after the prior FY end; the two YTDs
+  must have exactly equal duration lengths. No arbitrary date tolerance.
+* Distinct accessions describing the same period are refused (ambiguous), even
+  when their values are identical; conflicting values are refused.
+* The output value is recomputed from the retained constituents — a
+  caller-supplied precomputed value is never trusted.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from enum import Enum
+from typing import Any
+
+from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS, CanonicalMetric
+from data.filing_facts import AmendmentRole, FilingFactObservation
+
+#: Annual filing form prefixes (mirror ``analysis.sec_evidence_ingestion``).
+_ANNUAL_FORM_PREFIXES: tuple[str, ...] = ("10-K", "20-F")
+#: Annual duration bounds in days (mirror ``analysis.sec_evidence_ingestion``).
+_MIN_ANNUAL_DAYS = 300
+_MAX_ANNUAL_DAYS = 400
+
+#: The single supported composition method.
+METHOD_YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD = "YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD"
+
+
+class TtmCompositionStatus(str, Enum):
+    """Explicit success/failure discriminator (never inferred from a field)."""
+
+    COMPOSED = "COMPOSED"
+    REFUSED = "REFUSED"
+
+
+class TtmRefusalCode(str, Enum):
+    """Stable refusal codes (one per failed invariant)."""
+
+    CUTOFF_INVALID = "CUTOFF_INVALID"
+    OBSERVATION_INVALID = "OBSERVATION_INVALID"
+    BOOLEAN_VALUE = "BOOLEAN_VALUE"
+    NON_FINITE_VALUE = "NON_FINITE_VALUE"
+    INSTANT_OBSERVATION = "INSTANT_OBSERVATION"
+    MALFORMED_DURATION = "MALFORMED_DURATION"
+    UNIT_MISMATCH = "UNIT_MISMATCH"
+    METRIC_MISMATCH = "METRIC_MISMATCH"
+    CONCEPT_MISMATCH = "CONCEPT_MISMATCH"
+    CIK_MISMATCH = "CIK_MISMATCH"
+    DIMENSIONS_UNSUPPORTED = "DIMENSIONS_UNSUPPORTED"
+    AMENDMENT_NOT_ORIGINAL = "AMENDMENT_NOT_ORIGINAL"
+    AMENDMENT_UNKNOWN = "AMENDMENT_UNKNOWN"
+    NOT_AVAILABLE_AT_CUTOFF = "NOT_AVAILABLE_AT_CUTOFF"
+    MISSING_CURRENT_YTD = "MISSING_CURRENT_YTD"
+    MISSING_PRIOR_FY = "MISSING_PRIOR_FY"
+    MISSING_PRIOR_YTD = "MISSING_PRIOR_YTD"
+    AMBIGUOUS_DUPLICATE = "AMBIGUOUS_DUPLICATE"
+    CONFLICTING_VALUES = "CONFLICTING_VALUES"
+    PRIOR_FY_NOT_ANNUAL = "PRIOR_FY_NOT_ANNUAL"
+    FISCAL_ALIGNMENT_FAILED = "FISCAL_ALIGNMENT_FAILED"
+    NON_POSITIVE_WINDOW = "NON_POSITIVE_WINDOW"
+    UNSUPPORTED_METHOD = "UNSUPPORTED_METHOD"
+
+
+@dataclass(frozen=True)
+class TtmRefusal:
+    code: TtmRefusalCode
+    detail: str
+
+
+@dataclass(frozen=True)
+class TtmConstituent:
+    """One retained constituent observation (immutable audit record)."""
+
+    role: str  # "current_ytd" | "prior_fy" | "prior_ytd"
+    accession_number: str
+    form: str
+    filed: date
+    period_start: date
+    period_end: date
+    value: float
+    unit: str
+    cik: str
+    source_sha256: str
+    availability: datetime | None
+
+
+@dataclass(frozen=True)
+class TtmComposition:
+    """A composed TTM result (immutable; no qualification authority)."""
+
+    metric: CanonicalMetric
+    value: float
+    unit: str
+    currency: str | None
+    ttm_start: date
+    ttm_end: date
+    method: str
+    constituents: tuple[TtmConstituent, ...]
+    cutoff: datetime
+    alignment_evidence: tuple[str, ...] = ()
+
+    def recompute(self) -> float:
+        """Independently recompute the value from the retained constituents.
+
+        Constituents are ordered current_ytd, prior_fy, prior_ytd.
+        """
+        by_role = {c.role: c for c in self.constituents}
+        return (
+            by_role["current_ytd"].value
+            + by_role["prior_fy"].value
+            - by_role["prior_ytd"].value
+        )
+
+
+@dataclass(frozen=True)
+class TtmCompositionResult:
+    status: TtmCompositionStatus
+    composition: TtmComposition | None = None
+    refusal: TtmRefusal | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status is TtmCompositionStatus.COMPOSED
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+def _is_aware(value: Any) -> bool:
+    return (
+        isinstance(value, datetime)
+        and value.tzinfo is not None
+        and value.tzinfo.utcoffset(value) is not None
+    )
+
+
+def _refuse(code: TtmRefusalCode, detail: str) -> TtmCompositionResult:
+    return TtmCompositionResult(
+        status=TtmCompositionStatus.REFUSED,
+        composition=None,
+        refusal=TtmRefusal(code=code, detail=detail),
+    )
+
+
+def _local_name(concept: Any) -> str:
+    text = str(concept or "").strip()
+    return text.split(":")[-1]
+
+
+def _concept_key(obs: FilingFactObservation) -> tuple[str, str]:
+    prov = obs.provenance
+    return (str(getattr(prov, "taxonomy", "") or ""), _local_name(prov.concept))
+
+
+def _shift_year(d: date, years: int) -> date:
+    """Calendar-year shift, Feb-29 safe (falls back to Feb 28 in a non-leap year)."""
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:
+        return d.replace(year=d.year + years, day=28)
+
+
+def _is_annual_duration(obs: FilingFactObservation) -> bool:
+    prov = obs.provenance
+    form = str(getattr(prov, "form", "") or "")
+    if not form.upper().startswith(_ANNUAL_FORM_PREFIXES):
+        return False
+    start = getattr(prov, "period_start", None)
+    end = getattr(prov, "period_end", None)
+    if not isinstance(start, date) or not isinstance(end, date):
+        return False
+    return _MIN_ANNUAL_DAYS <= (end - start).days <= _MAX_ANNUAL_DAYS
+
+
+def _identity(obs: FilingFactObservation) -> tuple[Any, ...]:
+    """Complete relevant observation identity (for exact-duplicate detection)."""
+    prov = obs.provenance
+    return (
+        prov.cik,
+        prov.accession_number,
+        _concept_key(obs),
+        prov.period_start,
+        prov.period_end,
+        prov.unit,
+        tuple(getattr(prov, "dimensions", ()) or ()),
+        float(obs.value),
+        prov.source_sha256,
+    )
+
+
+def _currency_from_unit(unit: str) -> str | None:
+    """Return the ISO-4217-like currency only when the unit is a bare code.
+
+    ``USD`` -> ``"USD"``; ``USD/shares`` -> ``None`` (a ratio is not a currency).
+    This never infers currency from a ticker or company identity.
+    """
+    text = str(unit or "").strip()
+    if len(text) == 3 and text.isalpha() and text.isupper():
+        return text
+    return None
+
+
+def _constituent(role: str, obs: FilingFactObservation) -> TtmConstituent:
+    prov = obs.provenance
+    return TtmConstituent(
+        role=role,
+        accession_number=prov.accession_number,
+        form=prov.form,
+        filed=prov.filed,
+        period_start=prov.period_start,  # type: ignore[arg-type]
+        period_end=prov.period_end,
+        value=float(obs.value),
+        unit=prov.unit,
+        cik=prov.cik,
+        source_sha256=prov.source_sha256,
+        availability=obs.availability,
+    )
+
+
+# ---------------------------------------------------------------------------
+# public API
+# ---------------------------------------------------------------------------
+def compose_ttm(
+    observations: Sequence[FilingFactObservation],
+    *,
+    metric: CanonicalMetric,
+    cutoff: datetime,
+) -> TtmCompositionResult:
+    """Compose TTM = current YTD + prior FY - prior comparable YTD.
+
+    Pure and deterministic. Returns a :class:`TtmCompositionResult` whose
+    ``status`` is the sole success/failure discriminator; a refused result never
+    carries a usable numeric value (``composition is None``).
+    """
+    if not _is_aware(cutoff):
+        return _refuse(TtmRefusalCode.CUTOFF_INVALID, "cutoff must be a timezone-aware datetime")
+    if not isinstance(metric, CanonicalMetric):
+        return _refuse(TtmRefusalCode.METRIC_MISMATCH, f"metric is not a CanonicalMetric: {metric!r}")
+    allowed = ALLOWED_SEC_CONCEPTS.get(metric)
+    if not allowed:
+        return _refuse(TtmRefusalCode.METRIC_MISMATCH, f"metric {metric.value!r} has no SEC concept family")
+
+    if observations is None:
+        return _refuse(TtmRefusalCode.MISSING_CURRENT_YTD, "no observations supplied")
+
+    # ---- A. per-observation integrity --------------------------------
+    valid: list = []
+    for obs in observations:
+        if not isinstance(obs, FilingFactObservation):
+            return _refuse(TtmRefusalCode.OBSERVATION_INVALID,
+                           f"not a FilingFactObservation: {type(obs).__name__}")
+        value = getattr(obs, "value", None)
+        if isinstance(value, bool):
+            return _refuse(TtmRefusalCode.BOOLEAN_VALUE, "boolean value is not a financial quantity")
+        try:
+            fvalue = float(value)
+        except (TypeError, ValueError):
+            return _refuse(TtmRefusalCode.OBSERVATION_INVALID, "non-numeric value")
+        if not math.isfinite(fvalue):
+            return _refuse(TtmRefusalCode.NON_FINITE_VALUE, f"non-finite value {fvalue!r}")
+        issues = obs.issues()
+        if issues:
+            first = issues[0]
+            return _refuse(TtmRefusalCode.OBSERVATION_INVALID,
+                           f"observation failed integrity: {getattr(first, 'code', 'unknown')}")
+        prov = obs.provenance
+        start = getattr(prov, "period_start", None)
+        end = getattr(prov, "period_end", None)
+        if start is None:
+            return _refuse(TtmRefusalCode.INSTANT_OBSERVATION,
+                           f"instant fact (no period_start) accession={prov.accession_number!r}")
+        if not isinstance(start, date) or not isinstance(end, date) or start >= end:
+            return _refuse(TtmRefusalCode.MALFORMED_DURATION,
+                           f"reversed/invalid duration {start!r}..{end!r}")
+        valid.append(obs)
+
+    # ---- cutoff: drop facts not yet available ------------------------
+    available = []
+    for obs in valid:
+        avail = obs.availability
+        if _is_aware(avail) and avail <= cutoff:  # type: ignore[operator]
+            available.append(obs)
+    if not available:
+        return _refuse(TtmRefusalCode.NOT_AVAILABLE_AT_CUTOFF,
+                       "no observation is available at the cutoff")
+
+    # ---- B. common identity checks -----------------------------------
+    units = {obs.provenance.unit for obs in available}
+    if len(units) > 1:
+        return _refuse(TtmRefusalCode.UNIT_MISMATCH, f"mixed units {sorted(map(str, units))!r}")
+    ciks = {obs.provenance.cik for obs in available}
+    if len(ciks) > 1:
+        return _refuse(TtmRefusalCode.CIK_MISMATCH, f"mixed CIKs {sorted(map(str, ciks))!r}")
+    concepts = {_concept_key(obs) for obs in available}
+    if len(concepts) > 1:
+        return _refuse(TtmRefusalCode.CONCEPT_MISMATCH,
+                       f"mixed concepts {sorted(concepts)!r}")
+    local_concept = next(iter(concepts))[1]
+    if local_concept not in allowed:
+        return _refuse(TtmRefusalCode.METRIC_MISMATCH,
+                       f"concept {local_concept!r} is not admissible for metric {metric.value!r}")
+    for obs in available:
+        if tuple(getattr(obs.provenance, "dimensions", ()) or ()):
+            return _refuse(TtmRefusalCode.DIMENSIONS_UNSUPPORTED,
+                           f"dimensional fact accession={obs.provenance.accession_number!r}")
+    for obs in available:
+        role = obs.provenance.amendment_role
+        if role is AmendmentRole.UNKNOWN:
+            return _refuse(TtmRefusalCode.AMENDMENT_UNKNOWN,
+                           f"unknown amendment role accession={obs.provenance.accession_number!r}")
+        if role is not AmendmentRole.ORIGINAL:
+            return _refuse(TtmRefusalCode.AMENDMENT_NOT_ORIGINAL,
+                           f"non-original filing accession={obs.provenance.accession_number!r}")
+
+    # ---- C. exact-duplicate collapse; refuse ambiguous/conflicting ----
+    # Group by (period_start, period_end). Exact duplicates (full identity) collapse;
+    # >1 distinct observation for one period is refused.
+    by_period: dict = {}
+    for obs in available:
+        key = (obs.provenance.period_start, obs.provenance.period_end)
+        by_period.setdefault(key, {})
+        by_period[key][_identity(obs)] = obs
+    deduped = []
+    for key, identities in by_period.items():
+        if len(identities) == 1:
+            deduped.append(next(iter(identities.values())))
+            continue
+        values = {round(float(o.value), 9) for o in identities.values()}
+        if len(values) == 1:
+            return _refuse(TtmRefusalCode.AMBIGUOUS_DUPLICATE,
+                           f"{len(identities)} distinct filings for period {key[0]}..{key[1]}")
+        return _refuse(TtmRefusalCode.CONFLICTING_VALUES,
+                       f"conflicting values for period {key[0]}..{key[1]}")
+
+    # ---- D. fiscal-period alignment ----------------------------------
+    annual = [o for o in deduped if _is_annual_duration(o)]
+    partial = [o for o in deduped if not _is_annual_duration(o)]
+    if not annual:
+        return _refuse(TtmRefusalCode.MISSING_PRIOR_FY, "no complete annual (10-K/20-F) fact")
+
+    aligned: tuple[Any, Any, Any, tuple[str, ...]] | None = None
+    for prior_fy in sorted(annual, key=lambda o: o.provenance.period_end, reverse=True):
+        fy_start = prior_fy.provenance.period_start
+        fy_end = prior_fy.provenance.period_end
+        # current YTD starts exactly one day after prior FY end
+        current = [o for o in partial if o.provenance.period_start == fy_end + timedelta(days=1)]
+        if not current:
+            continue
+        # prior comparable YTD: same start as prior FY, same fiscal progression as
+        # the current YTD one calendar year earlier (Feb-29 safe; exact, not a
+        # day-count tolerance), and ending inside the prior fiscal year.
+        for cur in current:
+            expected_prior_end = _shift_year(cur.provenance.period_end, -1)
+            prior_ytd = [
+                o for o in partial
+                if o.provenance.period_start == fy_start
+                and o.provenance.period_end == expected_prior_end
+                and o.provenance.period_end < fy_end
+            ]
+            if len(prior_ytd) == 1:
+                p_ytd = prior_ytd[0]
+                ttm_start = p_ytd.provenance.period_end + timedelta(days=1)
+                ttm_end = cur.provenance.period_end
+                if ttm_start > ttm_end:
+                    continue
+                evidence = (
+                    f"prior_ytd.start == prior_fy.start ({fy_start})",
+                    f"current_ytd.start == prior_fy.end + 1d ({fy_end + timedelta(days=1)})",
+                    f"prior_ytd.end == current_ytd.end - 1 calendar year ({expected_prior_end})",
+                    f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
+                    f"ttm_end = current_ytd.end ({ttm_end})",
+                )
+                aligned = (cur, prior_fy, p_ytd, evidence)
+                break
+            if len(prior_ytd) > 1:
+                return _refuse(TtmRefusalCode.AMBIGUOUS_DUPLICATE,
+                               "multiple prior comparable YTD facts")
+        if aligned is not None:
+            break
+
+    if aligned is None:
+        # Distinguish the specific missing/misaligned component.
+        if not partial:
+            return _refuse(TtmRefusalCode.MISSING_CURRENT_YTD, "no current YTD duration fact")
+        if not any(o.provenance.period_start is not None for o in partial):
+            return _refuse(TtmRefusalCode.FISCAL_ALIGNMENT_FAILED, "no aligned YTD facts")
+        return _refuse(
+            TtmRefusalCode.FISCAL_ALIGNMENT_FAILED,
+            "no (current_ytd, prior_fy, prior_ytd) triple satisfies exact alignment",
+        )
+
+    current_ytd, prior_fy, prior_ytd, evidence = aligned
+
+    # ---- E. recompute + immutable result -----------------------------
+    value = (
+        float(current_ytd.value)
+        + float(prior_fy.value)
+        - float(prior_ytd.value)
+    )
+    if not math.isfinite(value):
+        return _refuse(TtmRefusalCode.NON_FINITE_VALUE, "composed value is non-finite")
+
+    ttm_start = prior_ytd.provenance.period_end + timedelta(days=1)
+    ttm_end = current_ytd.provenance.period_end
+    if ttm_start > ttm_end:
+        return _refuse(TtmRefusalCode.NON_POSITIVE_WINDOW,
+                       f"ttm window not positive: {ttm_start}..{ttm_end}")
+
+    composition = TtmComposition(
+        metric=metric,
+        value=value,
+        unit=str(current_ytd.provenance.unit),
+        currency=_currency_from_unit(str(current_ytd.provenance.unit)),
+        ttm_start=ttm_start,
+        ttm_end=ttm_end,
+        method=METHOD_YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD,
+        constituents=(
+            _constituent("current_ytd", current_ytd),
+            _constituent("prior_fy", prior_fy),
+            _constituent("prior_ytd", prior_ytd),
+        ),
+        cutoff=cutoff,
+        alignment_evidence=evidence,
+    )
+    # Validate the retained result recomputes to the same value.
+    if not math.isclose(composition.recompute(), composition.value, rel_tol=0.0, abs_tol=0.0):
+        return _refuse(TtmRefusalCode.OBSERVATION_INVALID,
+                       "composed value does not recompute from constituents")
+    return TtmCompositionResult(status=TtmCompositionStatus.COMPOSED, composition=composition)
+
+
+__all__ = [
+    "METHOD_YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD",
+    "TtmComposition",
+    "TtmCompositionResult",
+    "TtmCompositionStatus",
+    "TtmConstituent",
+    "TtmRefusal",
+    "TtmRefusalCode",
+    "compose_ttm",
+]
