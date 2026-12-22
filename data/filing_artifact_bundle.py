@@ -149,6 +149,24 @@ class RetrievedFilingArtifact:
 
 
 @dataclass(frozen=True)
+class InstanceDiagnostic:
+    """One bounded parser diagnostic retained on a structurally accepted instance."""
+
+    code: str
+    context_id: Optional[str] = None
+    concept: Optional[str] = None
+    detail: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class InstanceClassification:
+    """Classification outcome plus immutable, bounded diagnostics."""
+
+    status: str
+    diagnostics: Tuple[InstanceDiagnostic, ...] = ()
+
+
+@dataclass(frozen=True)
 class FilingArtifactBundle:
     """The complete, immutable original-filing artifact chain."""
 
@@ -159,6 +177,7 @@ class FilingArtifactBundle:
     primary_document: RetrievedFilingArtifact
     xbrl_instance: RetrievedFilingArtifact
     retrieved_at: Optional[datetime]
+    instance_diagnostics: Tuple[InstanceDiagnostic, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_bundle(self)
@@ -353,7 +372,7 @@ def fetch_filing_artifact_bundle(
                        "no eligible instance candidate in accession inventory",
                        cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
 
-    valid: List[Tuple[str, RetrievedFilingArtifact]] = []
+    valid: List[Tuple[str, RetrievedFilingArtifact, Tuple[InstanceDiagnostic, ...]]] = []
     examined: List[Tuple[str, str]] = []
     for name in candidate_names:
         i_url = _FILE_URL.format(cik=cik_int, accession=acc_nodash, name=name)
@@ -370,18 +389,18 @@ def fetch_filing_artifact_bundle(
         if refusal is not None:
             # A candidate we could not safely acquire leaves uniqueness unproven.
             return FilingArtifactBundleResult(refusal=refusal)
-        kind = _classify_instance(art.body, norm_cik)
-        examined.append((name, kind))
-        if kind == "valid":
-            valid.append((name, art))
+        classification = _classify_instance_detail(art.body, norm_cik)
+        examined.append((name, classification.status))
+        if classification.status in ("valid", "valid_with_diagnostics"):
+            valid.append((name, art, classification.diagnostics))
 
     if not valid:
         return _instance_refusal(examined, cik=norm_cik, accession=acc)
     if len(valid) > 1:
         return _refuse(RefusalCode.AMBIGUOUS_XBRL_INSTANCE,
-                       f"{len(valid)} valid conventional instances: {[n for n, _ in valid]!r}",
+                       f"{len(valid)} valid conventional instances: {[n for n, _, _ in valid]!r}",
                        cik=norm_cik, accession=acc, role=ArtifactRole.XBRL_INSTANCE)
-    _i_name, instance_art = valid[0]
+    _i_name, instance_art, instance_diagnostics = valid[0]
 
     bundle = FilingArtifactBundle(
         cik=norm_cik,
@@ -391,6 +410,7 @@ def fetch_filing_artifact_bundle(
         primary_document=primary_art,
         xbrl_instance=instance_art,
         retrieved_at=index_art.identity.retrieved_at,
+        instance_diagnostics=instance_diagnostics,
     )
     return FilingArtifactBundleResult(bundle=bundle)
 
@@ -727,37 +747,89 @@ def _instance_candidates(inventory, primary_name, hint_names):
     return names
 
 
-def _classify_instance(body: bytes, requested_cik: str) -> str:
-    """Classify a candidate: valid / malformed / non_conventional / structurally_invalid / wrong_cik."""
+_DIAGNOSTIC_ALLOWLIST = frozenset({
+    "MALFORMED_PERIOD",
+    "INVALID_CONTEXT_REFERENCE",
+    "CONFLICTING_DUPLICATE_FACT",
+})
+_DIAGNOSTIC_DETAIL_MAX = 200
+
+
+def _normalize_diagnostics(issues) -> Tuple[InstanceDiagnostic, ...]:
+    out = []
+    for issue in issues:
+        detail = str(issue.detail) if issue.detail is not None else None
+        if detail is not None and len(detail) > _DIAGNOSTIC_DETAIL_MAX:
+            detail = detail[:_DIAGNOSTIC_DETAIL_MAX]
+        concept = issue.concept.canonical() if issue.concept is not None else None
+        out.append(InstanceDiagnostic(code=str(issue.code), context_id=issue.context_id,
+                                      concept=concept, detail=detail))
+    return tuple(out)
+
+
+def _retained_fact_signature(fact) -> tuple:
+    return (fact.lexical_value, fact.value, fact.is_nil, fact.decimals)
+
+
+def _classify_instance_detail(body: bytes, requested_cik: str) -> InstanceClassification:
+    """Classify a candidate and retain bounded diagnostics for accepted instances.
+
+    Document-level XML failures, wrong roots, wrong/absent entity identity, empty
+    or non-numeric fact populations, unknown issue codes, and any case where an
+    affected fact survived parser exclusion are fatal. The three T238-observed
+    fact/context-level codes may coexist with a structurally identifiable instance.
+    """
     try:
         root = ET.fromstring(body)
     except ET.ParseError:
-        return "malformed"
+        return InstanceClassification("malformed")
     if root.tag != f"{{{_XBRLI_NS}}}xbrl":
-        return "non_conventional"
+        return InstanceClassification("non_conventional")
     parsed = parse_consolidated_facts(body)
-    if parsed.issues:
-        return "structurally_invalid"
+    diagnostics = _normalize_diagnostics(parsed.issues)
+    if any(issue.code not in _DIAGNOSTIC_ALLOWLIST for issue in parsed.issues):
+        return InstanceClassification("structurally_invalid", diagnostics)
     facts = parsed.facts
     if not facts:
-        return "structurally_invalid"
+        return InstanceClassification("structurally_invalid", diagnostics)
     numeric = [
         f for f in facts
         if f.numeric and f.value is not None and f.unit is not None
         and f.concept is not None and f.concept.local_name and f.concept.namespace
     ]
     if not numeric:
-        return "structurally_invalid"
+        return InstanceClassification("structurally_invalid", diagnostics)
     entities = set()
     for f in facts:
         ident = f.context.entity_identifier
         norm = SecEdgarClient.normalize_cik(ident) if ident else None
         if norm is None:
-            return "structurally_invalid"
+            return InstanceClassification("structurally_invalid", diagnostics)
         entities.add(norm)
     if entities != {requested_cik}:
-        return "wrong_cik"
-    return "valid"
+        return InstanceClassification("wrong_cik", diagnostics)
+    # Defense-in-depth: affected facts must already be excluded by the parser.
+    affected_contexts = {
+        issue.context_id for issue in parsed.issues
+        if issue.code in ("MALFORMED_PERIOD", "INVALID_CONTEXT_REFERENCE") and issue.context_id
+    }
+    if any(f.context_id in affected_contexts for f in facts):
+        return InstanceClassification("structurally_invalid", diagnostics)
+    groups = {}
+    for f in facts:
+        key = (f.concept.namespace, f.concept.local_name, f.context_id, f.unit_ref)
+        groups.setdefault(key, []).append(f)
+    if any(len({_retained_fact_signature(f) for f in group}) > 1 for group in groups.values()):
+        return InstanceClassification("structurally_invalid", diagnostics)
+    if diagnostics:
+        return InstanceClassification("valid_with_diagnostics", diagnostics)
+    return InstanceClassification("valid")
+
+
+def _classify_instance(body: bytes, requested_cik: str) -> str:
+    """Classify a candidate: valid / valid_with_diagnostics / malformed /
+    non_conventional / structurally_invalid / wrong_cik."""
+    return _classify_instance_detail(body, requested_cik).status
 
 
 def _instance_refusal(examined, *, cik, accession):
@@ -802,6 +874,11 @@ def _validate_bundle(bundle: "FilingArtifactBundle") -> None:
         raise ValueError("primary document and instance share a filename")
     if bundle.primary_document.identity.url == bundle.xbrl_instance.identity.url:
         raise ValueError("primary document and instance share a URL")
+    if not isinstance(bundle.instance_diagnostics, tuple):
+        raise ValueError("instance_diagnostics must be an immutable tuple")
+    for diag in bundle.instance_diagnostics:
+        if not isinstance(diag, InstanceDiagnostic):
+            raise ValueError("instance_diagnostics must contain InstanceDiagnostic records")
 
 
 def _is_expected_archive_url(url: str, cik_int: str, acc_nodash: str) -> bool:

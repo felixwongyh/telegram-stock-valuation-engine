@@ -13,6 +13,7 @@ import hashlib
 import inspect
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -676,6 +677,144 @@ def test_ix_doc_href_must_match_anchor_and_filing(bad_href):
     res = _fetch(_routes(filing_index_body=_index_htm(
         rows=[], raw_rows=_modern_row(name=PRIMARY_NAME, href=bad_href))))
     assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
+
+
+# ---------------------------------------------------------------------------
+# T240 — diagnostics-aware conventional instance classification
+# ---------------------------------------------------------------------------
+def _diag_instance(contexts, facts):
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+        'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" '
+        'xmlns:us-gaap="http://fasb.org/us-gaap/2023">'
+        f"{contexts}"
+        '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+        f"{facts}"
+        "</xbrli:xbrl>"
+    ).encode()
+
+
+def _ctx(cid, start="2022-10-01", end="2023-09-30"):
+    return (f'<xbrli:context id="{cid}"><xbrli:entity>'
+            f'<xbrli:identifier scheme="http://www.sec.gov/CIK">{CIK}</xbrli:identifier>'
+            f'</xbrli:entity><xbrli:period>'
+            f'<xbrli:startDate>{start}</xbrli:startDate>'
+            f'<xbrli:endDate>{end}</xbrli:endDate>'
+            f'</xbrli:period></xbrli:context>')
+
+
+def _fact(concept, cid, value, *, unit="usd", decimals="-6"):
+    unit_attr = f' unitRef="{unit}"' if unit else ""
+    dec_attr = f' decimals="{decimals}"' if decimals else ""
+    return (f'<us-gaap:{concept} contextRef="{cid}"{unit_attr}{dec_attr}>'
+            f"{value}</us-gaap:{concept}>")
+
+
+def test_zero_length_duration_yields_valid_with_diagnostics():
+    body = _diag_instance(
+        _ctx("c1") + _ctx("c_bad", "2016-08-30", "2016-08-30"),
+        _fact("Revenues", "c1", "100")
+        + _fact("IncomeTaxContingencyNumberOfSubsidiaries", "c_bad", "2"),
+    )
+    result = fab._classify_instance_detail(body, CIK)
+    assert result.status == "valid_with_diagnostics"
+    codes = {d.code for d in result.diagnostics}
+    assert "MALFORMED_PERIOD" in codes and "INVALID_CONTEXT_REFERENCE" in codes
+    parsed = fab.parse_consolidated_facts(body)
+    assert {f.context_id for f in parsed.facts} == {"c1"}
+    assert all(f.context_id != "c_bad" for f in parsed.facts)
+
+
+def test_invalid_context_reference_is_excluded_and_retained():
+    body = _diag_instance(
+        _ctx("c1") + _ctx("c_bad", "2016-08-30", "2016-08-30"),
+        _fact("Revenues", "c1", "100") + _fact("OtherLiabilities", "c_bad", "5"),
+    )
+    parsed = fab.parse_consolidated_facts(body)
+    assert any(i.code == "INVALID_CONTEXT_REFERENCE" for i in parsed.issues)
+    assert [f.concept.local_name for f in parsed.facts] == ["Revenues"]
+    assert fab._classify_instance_detail(body, CIK).status == "valid_with_diagnostics"
+
+
+def test_conflicting_duplicate_group_excluded_no_winner():
+    body = _diag_instance(
+        _ctx("c1"),
+        _fact("Revenues", "c1", "100")
+        + _fact("Goodwill", "c1", "200")
+        + _fact("Goodwill", "c1", "201"),
+    )
+    parsed = fab.parse_consolidated_facts(body)
+    assert any(i.code == "CONFLICTING_DUPLICATE_FACT" for i in parsed.issues)
+    assert [f.concept.local_name for f in parsed.facts] == ["Revenues"]
+    result = fab._classify_instance_detail(body, CIK)
+    assert result.status == "valid_with_diagnostics"
+    assert {d.code for d in result.diagnostics} == {"CONFLICTING_DUPLICATE_FACT"}
+
+
+def test_bundle_retains_diagnostics_immutably():
+    body = _diag_instance(
+        _ctx("c1") + _ctx("c_bad", "2016-08-30", "2016-08-30"),
+        _fact("Revenues", "c1", "100") + _fact("OtherLiabilities", "c_bad", "5"),
+    )
+    res = _fetch(_routes(instance_body=body))
+    assert res.ok, res.refusal
+    assert isinstance(res.bundle.instance_diagnostics, tuple)
+    codes = [d.code for d in res.bundle.instance_diagnostics]
+    assert "MALFORMED_PERIOD" in codes and "INVALID_CONTEXT_REFERENCE" in codes
+    assert dataclasses.is_dataclass(res.bundle.instance_diagnostics[0])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        res.bundle.instance_diagnostics[0].code = "X"
+
+
+def test_no_numeric_facts_rejected():
+    body = _diag_instance(
+        _ctx("c1"),
+        _fact("EntityRegistrantName", "c1", "Acme", unit=None, decimals=None),
+    )
+    assert fab._classify_instance_detail(body, CIK).status == "structurally_invalid"
+
+
+def test_all_numeric_facts_dropped_rejected():
+    body = _diag_instance(
+        _ctx("c_bad", "2016-08-30", "2016-08-30"),
+        _fact("Revenues", "c_bad", "100"),
+    )
+    parsed = fab.parse_consolidated_facts(body)
+    assert not parsed.facts
+    assert fab._classify_instance_detail(body, CIK).status == "structurally_invalid"
+
+
+def test_unknown_issue_code_rejected():
+    no_period = (f'<xbrli:context id="c_np"><xbrli:entity>'
+                 f'<xbrli:identifier scheme="http://www.sec.gov/CIK">{CIK}</xbrli:identifier>'
+                 f'</xbrli:entity></xbrli:context>')
+    body = _diag_instance(
+        _ctx("c1") + no_period,
+        _fact("Revenues", "c1", "100") + _fact("OtherLiabilities", "c_np", "5"),
+    )
+    result = fab._classify_instance_detail(body, CIK)
+    assert result.status == "structurally_invalid"
+    assert any(d.code == "CONTEXT_MISSING_PERIOD" for d in result.diagnostics)
+
+
+def test_unexcluded_affected_fact_is_rejected(monkeypatch):
+    issue = SimpleNamespace(code="MALFORMED_PERIOD", detail="bad", concept=None, context_id="c1")
+    fact = SimpleNamespace(
+        context_id="c1", numeric=True, value=1, unit=object(),
+        concept=SimpleNamespace(namespace="ns", local_name="X"),
+        context=SimpleNamespace(entity_identifier=CIK),
+        unit_ref="usd", lexical_value="1", is_nil=False, decimals="0",
+    )
+    monkeypatch.setattr(fab, "parse_consolidated_facts",
+                        lambda body: SimpleNamespace(issues=(issue,), facts=(fact,)))
+    assert fab._classify_instance_detail(INSTANCE_BODY, CIK).status == "structurally_invalid"
+
+
+def test_clean_instance_is_valid_without_diagnostics():
+    result = fab._classify_instance_detail(INSTANCE_BODY, CIK)
+    assert result.status == "valid"
+    assert result.diagnostics == ()
 
 
 # ---------------------------------------------------------------------------
