@@ -607,6 +607,78 @@ def test_invalid_directory_path_stops_before_document_table():
 
 
 # ---------------------------------------------------------------------------
+# T239 — iXBRL Document-cell anchor-text extraction
+# ---------------------------------------------------------------------------
+def _modern_row(*, name=PRIMARY_NAME, href=None, annotation="iXBRL", inner=None):
+    if href is None:
+        href = f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/{name}"
+    text = name if inner is None else inner
+    return (f'<tr><td>1</td><td>{FORM}</td>'
+            f'<td><a href="{href}">{text}</a> &nbsp;&nbsp;'
+            f'<span style="color: green">{annotation}</span></td>'
+            f'<td>{FORM}</td><td>1</td></tr>')
+
+
+def test_ixbrl_span_is_not_part_of_filename():
+    body = _index_htm(rows=[], raw_rows=_modern_row())
+    parser = fab._DocumentTableParser()
+    parser.feed(body.decode("utf-8"))
+    parser.close()
+    row = [r for r in parser.rows if any(c.get("text") == FORM for c in r)][0]
+    assert row[2]["anchor_text"] == PRIMARY_NAME
+    assert "iXBRL" not in row[2]["anchor_text"]
+    res = _fetch(_routes(filing_index_body=body))
+    assert res.ok, res.refusal
+    assert res.bundle.primary_document.identity.filename == PRIMARY_NAME
+
+
+def test_historical_plain_anchor_still_resolves():
+    res = _fetch(_routes())
+    assert res.ok, res.refusal
+    assert res.bundle.primary_document.identity.filename == PRIMARY_NAME
+
+
+def test_nested_inline_markup_inside_anchor():
+    inner = f"<b>{PRIMARY_NAME}</b>"
+    res = _fetch(_routes(filing_index_body=_index_htm(rows=[], raw_rows=_modern_row(inner=inner))))
+    assert res.ok, res.refusal
+    assert res.bundle.primary_document.identity.filename == PRIMARY_NAME
+
+
+def test_empty_anchor_text_does_not_use_sibling_annotation():
+    res = _fetch(_routes(filing_index_body=_index_htm(
+        rows=[], raw_rows=_modern_row(inner=""))))
+    assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
+
+
+@pytest.mark.parametrize("bad_text", [
+    "../evil.htm", "a/b.htm", "a\\b.htm", "https://evil/x.htm",
+    "x.htm?y=1", "x.htm#z", "x%2ehtm",
+])
+def test_unsafe_anchor_text_refused_even_with_safe_href(bad_text):
+    href = f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/{PRIMARY_NAME}"
+    res = _fetch(_routes(filing_index_body=_index_htm(
+        rows=[], raw_rows=_modern_row(name=PRIMARY_NAME, href=href, inner=bad_text))))
+    assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
+
+
+@pytest.mark.parametrize("bad_href", [
+    f"/ix?doc=/Archives/edgar/data/999999/{ACC_NODASH}/{PRIMARY_NAME}",
+    f"/ix?doc=/Archives/edgar/data/{CIK_INT}/000032019300000000/{PRIMARY_NAME}",
+    f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/other.htm",
+    (f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/{PRIMARY_NAME}"
+     f"&amp;doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/{PRIMARY_NAME}"),
+    f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/%2e%2e/{PRIMARY_NAME}",
+    f"/ix?doc=/Archives/edgar/data/{CIK_INT}/{ACC_NODASH}/../{PRIMARY_NAME}",
+    f"/ix?doc=/Archives\\edgar\\data\\{CIK_INT}\\{ACC_NODASH}\\{PRIMARY_NAME}",
+])
+def test_ix_doc_href_must_match_anchor_and_filing(bad_href):
+    res = _fetch(_routes(filing_index_body=_index_htm(
+        rows=[], raw_rows=_modern_row(name=PRIMARY_NAME, href=bad_href))))
+    assert res.refusal.code == fab.RefusalCode.UNSAFE_ARCHIVE_PATH
+
+
+# ---------------------------------------------------------------------------
 # Index acquisition refusals
 # ---------------------------------------------------------------------------
 def test_non_ok_index_response():

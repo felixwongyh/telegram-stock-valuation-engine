@@ -34,7 +34,7 @@ from datetime import datetime
 from enum import Enum
 from html.parser import HTMLParser
 from typing import Any, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from data.filing_instance_facts import parse_consolidated_facts
 from data.sec_edgar_client import SecEdgarClient
@@ -509,24 +509,42 @@ class _DocumentTableParser(HTMLParser):
         self.rows: List[List[dict]] = []
         self._row: Optional[List[dict]] = None
         self._cell: Optional[dict] = None
+        self._in_anchor = False
 
     def handle_starttag(self, tag, attrs):
         t = tag.lower()
         if t == "tr":
             self._row = []
         elif t in ("td", "th") and self._row is not None:
-            self._cell = {"text": [], "href": None}
+            self._cell = {"text": [], "href": None, "anchor_text": [],
+                          "anchor_href": None, "anchor_seen": False}
+            self._in_anchor = False
         elif t == "a" and self._cell is not None:
             href = dict(attrs).get("href")
-            if href and self._cell["href"] is None:
-                self._cell["href"] = href
+            if not self._cell["anchor_seen"]:
+                self._cell["anchor_seen"] = True
+                self._cell["anchor_href"] = href
+                if self._cell["href"] is None:
+                    self._cell["href"] = href
+                self._in_anchor = True
+            else:
+                # Only the first anchor's text is the document filename.
+                self._in_anchor = False
 
     def handle_endtag(self, tag):
         t = tag.lower()
-        if t in ("td", "th") and self._cell is not None and self._row is not None:
-            self._row.append({"text": "".join(self._cell["text"]).strip(),
-                              "href": self._cell["href"]})
+        if t == "a":
+            self._in_anchor = False
+        elif t in ("td", "th") and self._cell is not None and self._row is not None:
+            self._row.append({
+                "text": "".join(self._cell["text"]).strip(),
+                "href": self._cell["href"],
+                "anchor_text": "".join(self._cell["anchor_text"]).strip(),
+                "anchor_href": self._cell["anchor_href"],
+                "anchor_seen": self._cell["anchor_seen"],
+            })
             self._cell = None
+            self._in_anchor = False
         elif t == "tr" and self._row is not None:
             if self._row:
                 self.rows.append(self._row)
@@ -535,13 +553,66 @@ class _DocumentTableParser(HTMLParser):
     def handle_data(self, data):
         if self._cell is not None:
             self._cell["text"].append(data)
+            if self._in_anchor:
+                self._cell["anchor_text"].append(data)
 
 
-def _doc_filename(cell: dict) -> Optional[str]:
+def _is_direct_archive_path(path: str, name: str, cik_int: str, acc_nodash: str) -> bool:
+    if not path or "\\" in path or "%" in path or "?" in path or "#" in path:
+        return False
+    return path.split("/") == ["", "Archives", "edgar", "data", cik_int, acc_nodash, name]
+
+
+def _anchor_href_matches(href: str, name: str, cik_int: str, acc_nodash: str) -> bool:
+    """True only for a recognized archive link whose basename is exactly ``name``.
+
+    Recognized forms: direct archive paths (root-relative or SEC https) and the
+    modern ``/ix?doc=<archive path>`` viewer. Anything else is refused.
+    """
+    try:
+        parts = urlsplit(href)
+    except ValueError:
+        return False
+    if parts.fragment:
+        return False
+    if parts.scheme:
+        if parts.scheme != "https" or parts.netloc != _SEC_ARCHIVE_HOST:
+            return False
+    elif parts.netloc:
+        return False
+    if parts.path == "/ix":
+        if not parts.query or "%" in parts.query:
+            return False
+        try:
+            params = parse_qs(parts.query, keep_blank_values=True, strict_parsing=True)
+        except ValueError:
+            return False
+        if set(params) != {"doc"} or len(params["doc"]) != 1:
+            return False
+        return _is_direct_archive_path(params["doc"][0], name, cik_int, acc_nodash)
+    return _is_direct_archive_path(parts.path, name, cik_int, acc_nodash)
+
+
+def _doc_filename(cell: dict, *, cik_int: Optional[str] = None,
+                  acc_nodash: Optional[str] = None) -> Optional[str]:
+    anchor_seen = bool(cell.get("anchor_seen"))
+    anchor_text = (cell.get("anchor_text") or "").strip()
+    if anchor_seen:
+        # The first anchor's text is the filename; sibling annotations (e.g. the
+        # SEC "iXBRL" <span>) are outside the anchor and must never be appended.
+        if not anchor_text:
+            return None
+        name = _safe_name(anchor_text)
+        if name is None:
+            return None
+        href = cell.get("anchor_href")
+        if href and cik_int and acc_nodash:
+            if not _anchor_href_matches(href, name, cik_int, acc_nodash):
+                return None
+        return name
+    # Legacy: no anchor element in the cell.
     text = (cell.get("text") or "").strip()
     if text:
-        # A non-empty but unsafe document cell is refused; never fall back to a
-        # (potentially different) href basename for an unsafe label.
         return _safe_name(text)
     href = cell.get("href")
     if href:
@@ -550,7 +621,8 @@ def _doc_filename(cell: dict) -> Optional[str]:
     return None
 
 
-def _parse_document_table(body: bytes) -> Optional[List[_DocRow]]:
+def _parse_document_table(body: bytes, *, cik_int: Optional[str] = None,
+                          acc_nodash: Optional[str] = None) -> Optional[List[_DocRow]]:
     try:
         text = body.decode("utf-8", errors="replace")
     except Exception:  # noqa: BLE001 - decode is defensive only
@@ -582,7 +654,9 @@ def _parse_document_table(body: bytes) -> Optional[List[_DocRow]]:
         if not doc_type:
             continue
         doc_cell = row[doc_idx]
-        out.append(_DocRow(doc_type=doc_type, filename=_doc_filename(doc_cell),
+        out.append(_DocRow(doc_type=doc_type,
+                           filename=_doc_filename(doc_cell, cik_int=cik_int,
+                                                  acc_nodash=acc_nodash),
                            raw_document=str(doc_cell.get("text") or "")))
     return out or None
 
@@ -607,7 +681,7 @@ def _fetch_document_table(client, *, cik, accession, cik_int, acc_nodash, max_by
                 return None, refusal
             last_refusal = refusal
             continue
-        rows = _parse_document_table(art.body)
+        rows = _parse_document_table(art.body, cik_int=cik_int, acc_nodash=acc_nodash)
         if rows is None:
             last_refusal = _refusal(RefusalCode.FILING_INDEX_MALFORMED,
                                     f"no document table in {name!r}",
