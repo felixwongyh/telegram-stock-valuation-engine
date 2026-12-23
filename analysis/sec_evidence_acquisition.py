@@ -8,6 +8,11 @@ digests, and mints T267 bindings through the private issuance capability.
 
 What this establishes / does NOT establish
 ------------------------------------------
+* It binds the **primary filing document and the XBRL instance document**. It
+  does NOT authenticate the ``companyfacts`` JSON fact values that the TTM
+  observations are actually derived from: a primary-document/instance binding
+  does not establish that the companyfacts payload is complete, authentic, or
+  semantically equivalent to the bound instance. This limitation is NOT solved.
 * It establishes a **controlled, fail-closed acquisition-to-attestation path**
   inside this process. It does NOT establish SEC-origin cryptographic
   authentication, does NOT make a successful HTTP request proof of authenticity,
@@ -50,6 +55,7 @@ class AcquisitionRefusal(str, Enum):
     SHARD_UNAVAILABLE = "SHARD_UNAVAILABLE"
     PRIMARY_DOCUMENT_UNAVAILABLE = "PRIMARY_DOCUMENT_UNAVAILABLE"
     INSTANCE_NOT_IN_INDEX = "INSTANCE_NOT_IN_INDEX"
+    AMBIGUOUS_INSTANCE = "AMBIGUOUS_INSTANCE"
     INSTANCE_UNAVAILABLE = "INSTANCE_UNAVAILABLE"
     FORM_MISMATCH = "FORM_MISMATCH"
     FILING_DATE_MISMATCH = "FILING_DATE_MISMATCH"
@@ -121,18 +127,23 @@ def _find_in_shard(shard: dict, accession: str) -> Optional[dict]:
     return None
 
 
-def _instance_from_index(index: dict) -> Optional[str]:
-    items = (index.get("directory") or {}).get("item") or []
-    for it in items:
-        if not isinstance(it, dict):
-            continue
-        name = str(it.get("name", ""))
-        if str(it.get("type", "")).upper() == "EX-101.INS":
-            return name
-    for it in items:
-        if isinstance(it, dict) and str(it.get("name", "")).endswith("_htm.xml"):
-            return str(it.get("name"))
-    return None
+def _select_instance(index: dict) -> tuple[Optional[str], Optional[str]]:
+    """Return ``(instance_name, refusal_reason)``; refuse on ambiguity."""
+    items = [it for it in ((index.get("directory") or {}).get("item") or [])
+             if isinstance(it, dict)]
+    ins = [str(it.get("name", "")) for it in items
+           if str(it.get("type", "")).upper() == "EX-101.INS" and it.get("name")]
+    if len(ins) == 1:
+        return ins[0], None
+    if len(ins) > 1:
+        return None, "multiple EX-101.INS instance documents"
+    htm = [str(it.get("name", "")) for it in items
+           if str(it.get("name", "")).endswith("_htm.xml")]
+    if len(htm) == 1:
+        return htm[0], None
+    if len(htm) > 1:
+        return None, "multiple *_htm.xml instance documents"
+    return None, "no XBRL instance listed in the filing index"
 
 
 class SecEvidenceAcquirer:
@@ -231,10 +242,12 @@ class SecEvidenceAcquirer:
         except Exception:
             return _refuse(AcquisitionRefusal.INSTANCE_NOT_IN_INDEX,
                            "filing index is not valid JSON", primary_binding=primary.binding)
-        instance_name = _instance_from_index(index)
+        instance_name, instance_refusal = _select_instance(index)
         if not instance_name:
-            return _refuse(AcquisitionRefusal.INSTANCE_NOT_IN_INDEX,
-                           "no XBRL instance listed in the filing index",
+            code = (AcquisitionRefusal.AMBIGUOUS_INSTANCE
+                    if "multiple" in (instance_refusal or "")
+                    else AcquisitionRefusal.INSTANCE_NOT_IN_INDEX)
+            return _refuse(code, instance_refusal or "no XBRL instance listed in the filing index",
                            primary_binding=primary.binding)
         instance_bytes = self._get(_FILE_URL.format(cik=cik_path, accession=nodash, name=instance_name))
         if instance_bytes is None:

@@ -53,6 +53,7 @@ class BindingRefusal(str, Enum):
     PRIMARY_DOCUMENT_MISMATCH = "PRIMARY_DOCUMENT_MISMATCH"
     DIGEST_MISMATCH = "DIGEST_MISMATCH"
     MISSING_FIELD = "MISSING_FIELD"
+    AMBIGUOUS_SUBMISSION = "AMBIGUOUS_SUBMISSION"
     SIGNER_UNAVAILABLE = "SIGNER_UNAVAILABLE"
 
 
@@ -65,6 +66,27 @@ class ObservationAuthenticityStatus(str, Enum):
     AUTHENTICATED = "AUTHENTICATED"
     UNAUTHENTICATED = "UNAUTHENTICATED"
     MISMATCH = "MISMATCH"
+
+
+def _canonical_payload(binding: "SubmissionArtifactBinding") -> bytes:
+    """Canonical payload built from the exact stored fields (module-level).
+
+    Never calls an overridable method/property: callers must first confirm
+    ``type(binding) is SubmissionArtifactBinding``.
+    """
+    fields = (
+        _PAYLOAD_VERSION,
+        binding.cik,
+        binding.accession,
+        binding.form,
+        binding.filing_date,
+        binding.primary_document,
+        binding.artifact_sha256,
+        binding.submissions_sha256,
+        binding.signer_generation,
+        binding.artifact_kind,
+    )
+    return "|".join(fields).encode("utf-8")
 
 
 @dataclass(frozen=True)
@@ -84,19 +106,7 @@ class SubmissionArtifactBinding:
     artifact_kind: str = "primary"
 
     def canonical_payload(self) -> bytes:
-        fields = (
-            _PAYLOAD_VERSION,
-            self.cik,
-            self.accession,
-            self.form,
-            self.filing_date,
-            self.primary_document,
-            self.artifact_sha256,
-            self.submissions_sha256,
-            self.signer_generation,
-            self.artifact_kind,
-        )
-        return "|".join(fields).encode("utf-8")
+        return _canonical_payload(self)
 
     def is_authentic(self) -> bool:
         return _authentic(self)
@@ -119,18 +129,25 @@ def _sha256(data: bytes) -> str:
 
 
 def _authentic(binding: Any) -> bool:
-    """Module-level authenticity check (immune to subclass ``is_authentic``)."""
-    if not isinstance(binding, SubmissionArtifactBinding):
+    """Module-level authenticity check.
+
+    Rejects non-exact types (no ``isinstance``) so a subclass cannot override
+    ``canonical_payload`` or identity properties, and computes the payload from
+    the stored fields via the module-level canonicalizer.
+    """
+    if type(binding) is not SubmissionArtifactBinding:
         return False
     if not signer.signer_available():
         return False
-    if binding.signer_epoch != signer.process_epoch():
-        return False
     try:
-        payload = binding.canonical_payload()
+        if binding.signer_epoch != signer.process_epoch():
+            return False
+        payload = _canonical_payload(binding)
+        mac = binding.mac
+        epoch = binding.signer_epoch
     except Exception:
         return False
-    return signer.verify_payload(payload, binding.mac, binding.signer_epoch)
+    return signer.verify_payload(payload, mac, epoch)
 
 
 def _refuse(code: BindingRefusal, reason: str) -> BindingResult:
@@ -172,7 +189,9 @@ def _shard_rows(submissions_shards: Any, expected_cik: str) -> list[dict[str, An
     rows: list[dict[str, Any]] = []
     if not isinstance(submissions_shards, dict):
         return rows
-    for _name, payload in submissions_shards.items():
+    # Deterministic: never depend on caller-supplied dict iteration order.
+    for _name in sorted(submissions_shards):
+        payload = submissions_shards[_name]
         try:
             shard = json.loads(payload)
         except Exception:
@@ -185,15 +204,24 @@ def _shard_rows(submissions_shards: Any, expected_cik: str) -> list[dict[str, An
     return rows
 
 
+def _row_key(r: dict[str, Any]) -> tuple[str, str, str]:
+    return (str(r.get("form")), str(r.get("filingDate")), str(r.get("primaryDocument")))
+
+
 def _lookup_row(submissions: dict[str, Any], accession: str,
-                submissions_shards: Any) -> Optional[dict[str, Any]]:
-    row = next((r for r in _recent_rows(submissions)
-                if str(r.get("accessionNumber")) == accession), None)
-    if row is not None:
-        return row
-    cik = str(submissions.get("cik", ""))
-    return next((r for r in _shard_rows(submissions_shards, cik)
-                 if str(r.get("accessionNumber")) == accession), None)
+                submissions_shards: Any) -> tuple[Optional[dict[str, Any]], bool]:
+    """Return ``(row, ambiguous)``. Ambiguous = multiple contradictory matches."""
+    matches = [r for r in _recent_rows(submissions)
+               if str(r.get("accessionNumber")) == accession]
+    if not matches:
+        cik = str(submissions.get("cik", ""))
+        matches = [r for r in _shard_rows(submissions_shards, cik)
+                   if str(r.get("accessionNumber")) == accession]
+    if not matches:
+        return None, False
+    if len({_row_key(r) for r in matches}) > 1:
+        return None, True
+    return matches[0], False
 
 
 def bind_submission_artifact(
@@ -231,7 +259,10 @@ def bind_submission_artifact(
     if str(submissions.get("cik", "")).zfill(10) != str(cik).zfill(10):
         return _refuse(BindingRefusal.CIK_MISMATCH, "submissions CIK does not match the claimed CIK")
 
-    row = _lookup_row(submissions, accession, submissions_shards)
+    row, ambiguous = _lookup_row(submissions, accession, submissions_shards)
+    if ambiguous:
+        return _refuse(BindingRefusal.AMBIGUOUS_SUBMISSION,
+                       "multiple contradictory submissions match the accession")
     if row is None:
         return _refuse(BindingRefusal.ACCESSION_NOT_FOUND,
                        "accession is not present in SEC Submissions metadata")
@@ -381,7 +412,10 @@ def bind_xbrl_instance(
         return _refuse(BindingRefusal.MALFORMED_SUBMISSIONS, "submissions payload is not an object")
     if str(submissions.get("cik", "")).zfill(10) != str(cik).zfill(10):
         return _refuse(BindingRefusal.CIK_MISMATCH, "submissions CIK does not match the claimed CIK")
-    row = _lookup_row(submissions, accession, submissions_shards)
+    row, ambiguous = _lookup_row(submissions, accession, submissions_shards)
+    if ambiguous:
+        return _refuse(BindingRefusal.AMBIGUOUS_SUBMISSION,
+                       "multiple contradictory submissions match the accession")
     if row is None:
         return _refuse(BindingRefusal.ACCESSION_NOT_FOUND, "accession is not present in SEC Submissions metadata")
     if str(row.get("form")) != form:

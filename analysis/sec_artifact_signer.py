@@ -12,9 +12,14 @@ This module provides a *process-local* keyed attestation for
   to the signer **generation**. Rebinding to a new secret (``reset_signer``)
   or invalidating the signer (``invalidate_signer``) makes previously issued
   attestations fail verification.
-* Only internal ingestion code in ``analysis.sec_submission_binding`` imports
-  the private issuer capability (``_ISSUER``). Public callers can *verify* a
-  binding but cannot *mint* a valid one through the public API.
+* The underscore naming convention and ``__all__`` do **not** create a security
+  boundary. Module-level names such as ``_sign`` and ``_ISSUER`` remain
+  accessible to any Python importer in this process. This module is a
+  **process-local capability mechanism, not a hardened secret-isolation
+  mechanism**, and it is not an external SEC signature or proof of SEC origin.
+  Verification additionally rejects non-exact binding types and never calls
+  overridable methods, so a subclass cannot forge a binding without reaching
+  the secret itself (which remains the documented capability boundary).
 
 What this does NOT establish
 ----------------------------

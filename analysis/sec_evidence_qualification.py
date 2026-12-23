@@ -110,9 +110,9 @@ def qualify_sec_evidence(
             reason_codes=(SecEvidenceRefusal.MISSING_BINDING.value,),
         )
 
-    if not isinstance(binding, _binding.SubmissionArtifactBinding):
+    if type(binding) is not _binding.SubmissionArtifactBinding:
         return _reject(SecEvidenceRefusal.INVALID_BINDING,
-                       "binding is not a SubmissionArtifactBinding",
+                       "binding is not an exact SubmissionArtifactBinding",
                        fiscal=bool(fiscal_progression_ok), bound=False, attested=False)
 
     # Process attestation re-verified now (stale/rotated/invalidated -> reject).
@@ -155,7 +155,7 @@ def qualify_sec_evidence(
             return _reject(SecEvidenceRefusal.MISSING_XBRL_INSTANCE_BINDING,
                            "no XBRL instance binding supplied",
                            fiscal=bool(fiscal_progression_ok), bound=True, attested=True)
-        if not isinstance(instance_binding, _binding.SubmissionArtifactBinding) or getattr(
+        if type(instance_binding) is not _binding.SubmissionArtifactBinding or getattr(
                 instance_binding, "artifact_kind", "") != "xbrl_instance":
             return _reject(SecEvidenceRefusal.INVALID_BINDING,
                            "instance binding is not an XBRL instance binding",
