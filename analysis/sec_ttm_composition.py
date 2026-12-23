@@ -96,6 +96,7 @@ class TtmRefusalCode(str, Enum):
     CONFLICTING_VALUES = "CONFLICTING_VALUES"
     PRIOR_FY_NOT_ANNUAL = "PRIOR_FY_NOT_ANNUAL"
     FISCAL_ALIGNMENT_FAILED = "FISCAL_ALIGNMENT_FAILED"
+    FISCAL_PROGRESSION_PROOF_REJECTED = "FISCAL_PROGRESSION_PROOF_REJECTED"
     NON_POSITIVE_WINDOW = "NON_POSITIVE_WINDOW"
     UNSUPPORTED_METHOD = "UNSUPPORTED_METHOD"
 
@@ -115,6 +116,16 @@ class FiscalProgressionProof:
     independent own-filing observation for the prior YTD period; the current
     filing's comparative observation cannot prove the prior period's FY/FP
     identity by itself.
+
+    Input-authenticity boundary (explicit, by design): this proof establishes
+    *internal fiscal-progression consistency among the supplied observations*.
+    It does NOT independently prove SEC-origin authenticity, accession-to-filing
+    document authenticity, that an observation actually appeared in an SEC
+    submission, cryptographic integrity of the source filing, or independent
+    verification of the original filing's FY/FP labels. ``source_sha256`` alone
+    is a content digest, not proof of SEC origin. A fabricated but internally
+    self-consistent observation may therefore satisfy the isolated helper's
+    public API; callers must not treat a proof as an authenticity assertion.
     """
 
     prior_fy_start: date
@@ -326,6 +337,10 @@ def validate_fiscal_progression(
     Returns ``(ok, refusal_detail, evidence)``. The exact calendar path does not
     call this function; it is only used for an endpoint-different 52/53-week
     candidate.
+
+    The refusal detail is a static, value-free diagnostic safe to surface. This
+    validator checks internal consistency only; it does not authenticate SEC
+    origin (see :class:`FiscalProgressionProof` for the explicit boundary).
     """
     if proof is None:
         return False, "no fiscal-progression proof supplied", ()
@@ -435,6 +450,15 @@ def compose_ttm(
     Eligibility precedes financial integrity: a valid observation whose
     availability is demonstrably after ``cutoff`` is excluded without inspection,
     while missing/naive/malformed availability is validated and then excluded.
+
+    Input-authenticity boundary: ``compose_ttm`` trusts the supplied
+    ``FilingFactObservation`` objects. It verifies internal fiscal-progression
+    consistency (via ``fiscal_progression_proof``) but does not authenticate SEC
+    origin or filing-document identity. When a supplied proof is rejected, the
+    specific validator reason is surfaced under
+    :attr:`TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED` (deterministically
+    the lexicographically smallest reason when several apply); it is never an
+    acceptance signal, and a refused result carries no numeric TTM.
     """
     if not _is_aware(cutoff):
         return _refuse(TtmRefusalCode.CUTOFF_INVALID, "cutoff must be a timezone-aware datetime")
@@ -552,6 +576,9 @@ def compose_ttm(
         tuple[Any, ...],
         tuple[Any, Any, Any, tuple[str, ...], FiscalProgressionProof | None],
     ] = {}
+    # Specific fiscal-progression proof rejections, retained so the refusal can
+    # report the real cause instead of a generic alignment failure.
+    proof_failures: set[str] = set()
     for prior_fy in sorted(annual, key=lambda o: o.provenance.period_end, reverse=True):
         fy_start = prior_fy.provenance.period_start
         fy_end = prior_fy.provenance.period_end
@@ -578,13 +605,15 @@ def compose_ttm(
                         or candidate.provenance.period_end >= fy_end
                     ):
                         continue
-                    ok, _detail, _proof_evidence = validate_fiscal_progression(
+                    ok, detail, _proof_evidence = validate_fiscal_progression(
                         prior_fy, cur, candidate, fiscal_progression_proof,
                         cutoff=cutoff,
                     )
                     if ok:
                         prior_ytd = [candidate]
                         proof_used = fiscal_progression_proof
+                    elif detail:
+                        proof_failures.add(detail)
                     break
             if len(prior_ytd) == 1:
                 p_ytd = prior_ytd[0]
@@ -617,10 +646,12 @@ def compose_ttm(
                         f"ttm_end = current_ytd.end ({ttm_end})",
                     )
                 else:
-                    ok, _detail, proof_evidence = validate_fiscal_progression(
+                    ok, detail, proof_evidence = validate_fiscal_progression(
                         prior_fy, cur, p_ytd, proof_used, cutoff=cutoff,
                     )
                     if not ok:
+                        if detail:
+                            proof_failures.add(detail)
                         continue
                     evidence = (
                         f"prior_ytd.start == prior_fy.start ({fy_start})",
@@ -654,6 +685,15 @@ def compose_ttm(
             return _refuse(TtmRefusalCode.MISSING_CURRENT_YTD, "no current YTD duration fact")
         if not any(o.provenance.period_start is not None for o in partial):
             return _refuse(TtmRefusalCode.FISCAL_ALIGNMENT_FAILED, "no aligned YTD facts")
+        if proof_failures:
+            # A fiscal-progression proof was supplied and rejected: surface the
+            # specific reason (deterministic: lexicographically smallest) rather
+            # than a generic alignment failure. This is diagnostic only; it can
+            # never turn a rejection into an acceptance.
+            return _refuse(
+                TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED,
+                min(proof_failures),
+            )
         return _refuse(
             TtmRefusalCode.FISCAL_ALIGNMENT_FAILED,
             "no (current_ytd, prior_fy, prior_ytd) triple satisfies exact alignment",

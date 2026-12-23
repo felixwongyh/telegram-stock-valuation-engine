@@ -6,6 +6,7 @@ claim; ``source_sha256`` is a fixed 64-hex placeholder.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime, timedelta
 from itertools import permutations
@@ -811,7 +812,7 @@ def test_equal_duration_different_fiscal_periods_refuses():
     obs, proof = _proof_case(prior_fp="Q2")
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_equal_fy_fp_labels_but_incompatible_anchor_refuses():
@@ -829,7 +830,7 @@ def test_equal_fy_fp_labels_but_incompatible_anchor_refuses():
     obs[2] = shifted
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_unequal_durations_with_matching_metadata_refuses():
@@ -860,35 +861,35 @@ def test_comparative_only_proof_is_refused():
     )
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_amended_prior_own_filing_cannot_substitute():
     obs, proof = _proof_case(prior_own_form="10-Q/A")
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_malformed_fiscal_metadata_refuses():
     obs, proof = _proof_case(prior_own_metadata=False)
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_non_consecutive_fiscal_years_refuse():
     obs, proof = _proof_case(prior_own_fy=2024)
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_current_endpoint_outside_verified_fy_refuses():
     obs, proof = _proof_case(current_end=date(2026, 9, 28))
     r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
                     fiscal_progression_proof=proof)
-    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+    _assert_refused(r, TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED)
 
 
 def test_exact_endpoint_fast_path_does_not_require_metadata():
@@ -897,3 +898,113 @@ def test_exact_endpoint_fast_path_does_not_require_metadata():
     assert r.status is TtmCompositionStatus.COMPOSED
     assert r.composition is not None
     assert r.composition.fiscal_progression_proof is None
+
+
+class TestT266ProofRefusalDiagnostics:
+    """T266: specific fiscal-progression proof rejection reasons are preserved.
+
+    These tests are isolated-helper diagnostics. They do NOT assert SEC-origin
+    authenticity (see ``FiscalProgressionProof`` input-authenticity boundary).
+    """
+
+    def _refuse(self, proof):
+        obs, _ = _proof_case()
+        return compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                           fiscal_progression_proof=proof)
+
+    def _assert_specific(self, r, *needles):
+        assert r.status is TtmCompositionStatus.REFUSED
+        assert r.composition is None  # L: no numeric TTM on refusal
+        assert r.refusal is not None
+        assert r.refusal.code is TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED
+        assert "no (current_ytd, prior_fy, prior_ytd) triple" not in r.refusal.detail
+        for n in needles:
+            assert n in r.refusal.detail
+
+    def test_a_exact_endpoint_composes_without_proof(self):
+        fy, cy, py = _calendar_triple()
+        r = compose_ttm([fy, cy, py], metric=CanonicalMetric.REVENUE, cutoff=CUTOFF)
+        assert r.status is TtmCompositionStatus.COMPOSED and r.composition is not None
+
+    def test_b_endpoint_different_valid_proof_composes(self):
+        obs, proof = _proof_case()
+        r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                        fiscal_progression_proof=proof)
+        assert r.status is TtmCompositionStatus.COMPOSED and r.composition is not None
+
+    def test_c_no_proof_supplied_stays_generic_alignment(self):
+        obs, _ = _proof_case(include_proof=False)
+        r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF)
+        assert r.status is TtmCompositionStatus.REFUSED and r.composition is None
+        assert r.refusal.code is TtmRefusalCode.FISCAL_ALIGNMENT_FAILED
+
+    def test_d_wrong_fiscal_year_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, provenance=dataclasses.replace(own.provenance,
+                                                fiscal_year=own.provenance.fiscal_year + 5)))
+        self._assert_specific(self._refuse(bad), "fiscal year")
+
+    def test_e_wrong_fiscal_period_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, provenance=dataclasses.replace(own.provenance, fiscal_period="Q2")))
+        self._assert_specific(self._refuse(bad), "fiscal-period")
+
+    def test_f_own_period_mismatch_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, provenance=dataclasses.replace(own.provenance,
+                                                period_start=own.provenance.period_start + timedelta(days=1))))
+        self._assert_specific(self._refuse(bad), "period")
+
+    def test_g_own_value_mismatch_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, value=own.value + 1))
+        self._assert_specific(self._refuse(bad), "value")
+
+    def test_h_cross_cik_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, provenance=dataclasses.replace(own.provenance, cik="999999")))
+        r = self._refuse(bad)
+        assert r.status is TtmCompositionStatus.REFUSED and r.composition is None
+        assert r.refusal.code is TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED
+
+    def test_i_comparative_only_reason(self):
+        obs, proof = _proof_case()
+        # Substitute the current filing's own comparative as the "own" evidence.
+        bad = dataclasses.replace(proof, prior_original_observation=obs[1])
+        r = self._refuse(bad)
+        assert r.status is TtmCompositionStatus.REFUSED and r.composition is None
+        assert r.refusal.code is TtmRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED
+        assert "own-filing" in r.refusal.detail
+
+    def test_k_malformed_metadata_reason(self):
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        bad = dataclasses.replace(proof, prior_original_observation=dataclasses.replace(
+            own, provenance=dataclasses.replace(own.provenance, fiscal_year=None)))
+        self._assert_specific(self._refuse(bad), "metadata")
+
+    def test_m_fabricated_self_consistent_observation_composes_boundary(self):
+        # INPUT-TRUST BOUNDARY (isolated helper): a fabricated but internally
+        # self-consistent observation satisfies the helper. This is NOT an
+        # assertion of SEC authenticity; see FiscalProgressionProof docstring.
+        _, proof = _proof_case()
+        own = proof.prior_original_observation
+        fake = dataclasses.replace(own, provenance=dataclasses.replace(
+            own.provenance, accession_number="0000320193-25-999999",
+            source_sha256="b" * 64))
+        r = compose_ttm(*[_proof_case()[0]], metric=CanonicalMetric.REVENUE,
+                        cutoff=PROOF_CUTOFF,
+                        fiscal_progression_proof=dataclasses.replace(
+                            proof, prior_original_observation=fake))
+        assert r.status is TtmCompositionStatus.COMPOSED
+        assert r.composition is not None

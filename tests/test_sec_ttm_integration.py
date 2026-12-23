@@ -807,10 +807,11 @@ def test_nvda_like_52_53_week_proof_composes():
 
 
 def test_proof_missing_prior_own_filing_refuses():
+    # T266: discovery now surfaces the specific proof rejection, not NO_TRIPLE.
     result = _run(_proof_observations(omit_prior_own=True))
     assert result.status is TtmIntegrationStatus.REFUSED
     assert result.composition is None
-    assert result.refusal_code == TtmIntegrationRefusalCode.NO_TRIPLE.value
+    assert result.refusal_code == TtmIntegrationRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED.value
 
 
 def test_proof_comparative_only_metadata_refuses():
@@ -872,3 +873,54 @@ def test_exact_endpoint_fast_path_remains_without_metadata():
     assert result.status is TtmIntegrationStatus.COMPOSED
     assert result.composition is not None
     assert result.composition.composition.fiscal_progression_proof is None
+
+
+class TestT266DiscoveryProofDiagnostics:
+    """T266: discovery surfaces the specific proof rejection, not NO_TRIPLE.
+
+    Isolated-helper diagnostics only; no SEC-origin authenticity is asserted.
+    """
+
+    _CUT = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def _aapl_like(self, *, own=True, extra_own=False):
+        fy = _obs(start=date(2024, 9, 29), end=date(2025, 9, 27), value=1000,
+                  accession="0000320193-25-000079", form="10-K", filed=date(2025, 10, 31),
+                  cik="320193", fiscal_year=2025, fiscal_period="FY", availability=self._CUT)
+        cy = _obs(start=date(2025, 9, 28), end=date(2026, 6, 27), value=800,
+                  accession="0000320193-26-000020", form="10-Q", filed=date(2026, 7, 31),
+                  cik="320193", fiscal_year=2026, fiscal_period="Q3", availability=self._CUT)
+        py = _obs(start=date(2024, 9, 29), end=date(2025, 6, 28), value=700,
+                  accession="0000320193-26-000020", form="10-Q", filed=date(2026, 7, 31),
+                  cik="320193", fiscal_year=2026, fiscal_period="Q3", availability=self._CUT)
+        obs = [fy, cy, py]
+        if own:
+            obs.append(_obs(start=date(2024, 9, 29), end=date(2025, 6, 28), value=700,
+                            accession="0000320193-25-000073", form="10-Q",
+                            filed=date(2025, 7, 31), cik="320193",
+                            fiscal_year=2025, fiscal_period="Q3", availability=self._CUT))
+        if extra_own:
+            obs.append(_obs(start=date(2024, 9, 29), end=date(2025, 6, 28), value=700,
+                            accession="0000320193-25-000074", form="10-Q",
+                            filed=date(2025, 8, 1), cik="320193",
+                            fiscal_year=2025, fiscal_period="Q3", availability=self._CUT))
+        return obs
+
+    def test_c_missing_own_filing_specific_reason(self):
+        r = _run(self._aapl_like(own=False), cutoff=self._CUT)
+        assert r.status is TtmIntegrationStatus.REFUSED
+        assert r.composition is None
+        assert r.refusal_code == TtmIntegrationRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED.value
+        assert "own-filing" in r.refusal_reason
+
+    def test_j_conflicting_own_accessions_refused(self):
+        r = _run(self._aapl_like(extra_own=True), cutoff=self._CUT)
+        assert r.status is TtmIntegrationStatus.REFUSED
+        assert r.composition is None
+        assert r.refusal_code == TtmIntegrationRefusalCode.FISCAL_PROGRESSION_PROOF_REJECTED.value
+        assert "accession" in r.refusal_reason
+
+    def test_valid_own_filing_composes(self):
+        r = _run(self._aapl_like(), cutoff=self._CUT)
+        assert r.status is TtmIntegrationStatus.COMPOSED
+        assert r.composition is not None
