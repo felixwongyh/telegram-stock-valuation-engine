@@ -40,6 +40,7 @@ What this module does NOT do
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -103,6 +104,9 @@ class InputQualification:
     #: For a derived metric, the per-source verdicts, so a consumer can bind each
     #: component's qualified value to the statement field the model will read.
     components: Tuple["InputQualification", ...] = ()
+    #: T268 SEC evidence trust dimension (fiscal progression vs submission
+    #: binding vs process attestation vs qualification). ``None`` = not assessed.
+    sec_evidence: Optional[Any] = None
 
     @property
     def qualified(self) -> bool:
@@ -119,6 +123,8 @@ class InputQualification:
         }
         if self.components:
             d["components"] = [c.as_dict() for c in self.components]
+        if self.sec_evidence is not None:
+            d["sec_evidence"] = getattr(self.sec_evidence, "status", None)
         return d
 
     def note(self) -> str:
@@ -847,3 +853,59 @@ __all__ = [
     "qualify_ttm_fcf_evidence",
     "qualify_valuation_inputs",
 ]
+
+
+def qualify_fact_with_sec_evidence(
+    *,
+    input_name: str,
+    observation: Any,
+    cutoff: Any,
+    mapping_decision: Any,
+    sec_binding: Any,
+    fiscal_progression_ok: bool,
+    artifact_bytes: Optional[bytes] = None,
+    instance_binding: Any = None,
+    instance_bytes: Optional[bytes] = None,
+    require_instance: bool = False,
+    require_concept_mapping: bool = True,
+    policy: Any = _ff.FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
+) -> InputQualification:
+    """T268: qualify a fact with the existing M2/M3/M4 gate **and** SEC evidence.
+
+    Composes :func:`qualify_fact` (unchanged) with the T268 SEC-evidence trust
+    qualification. The fact is ``QUALIFIED`` only when *both* the existing
+    evidence gate and the SEC-evidence gate pass (``PROCESS_ATTESTED`` and
+    ``fiscal_progression_ok``). SEC evidence never bypasses the accounting gate,
+    and fiscal progression alone never grants SEC provenance. Opt-in: callers
+    that use :func:`qualify_fact` directly see no change.
+    """
+    from analysis.sec_evidence_qualification import qualify_sec_evidence
+
+    base = qualify_fact(
+        input_name=input_name,
+        observation=observation,
+        cutoff=cutoff,
+        mapping_decision=mapping_decision,
+        require_concept_mapping=require_concept_mapping,
+        policy=policy,
+    )
+    sec = qualify_sec_evidence(
+        observation,
+        binding=sec_binding,
+        artifact_bytes=artifact_bytes,
+        fiscal_progression_ok=fiscal_progression_ok,
+        instance_binding=instance_binding,
+        instance_bytes=instance_bytes,
+        require_instance=require_instance,
+    )
+    if not base.qualified:
+        return dataclasses.replace(base, sec_evidence=sec)
+    if not sec.qualified:
+        return InputQualification(
+            input_name,
+            QualificationStatus.REJECTED,
+            reason_codes=sec.reason_codes or (sec.refusal_code.value if sec.refusal_code else "SEC_EVIDENCE_UNQUALIFIED",),
+            detail=f"SEC evidence not qualified: {sec.reason}",
+            sec_evidence=sec,
+        )
+    return dataclasses.replace(base, sec_evidence=sec)

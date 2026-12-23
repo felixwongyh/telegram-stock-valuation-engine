@@ -32,6 +32,7 @@ What this does NOT establish
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from dataclasses import dataclass
@@ -80,6 +81,7 @@ class SubmissionArtifactBinding:
     signer_epoch: str
     signer_generation: str
     mac: str
+    artifact_kind: str = "primary"
 
     def canonical_payload(self) -> bytes:
         fields = (
@@ -92,6 +94,7 @@ class SubmissionArtifactBinding:
             self.artifact_sha256,
             self.submissions_sha256,
             self.signer_generation,
+            self.artifact_kind,
         )
         return "|".join(fields).encode("utf-8")
 
@@ -134,6 +137,17 @@ def _refuse(code: BindingRefusal, reason: str) -> BindingResult:
     return BindingResult(status=BindingStatus.REFUSED, refusal_code=code, reason=reason)
 
 
+def _parallel_rows(obj: Any) -> list[dict[str, Any]]:
+    if not isinstance(obj, dict):
+        return []
+    keys = ("accessionNumber", "form", "filingDate", "primaryDocument")
+    cols = [obj.get(k) for k in keys]
+    if not all(isinstance(c, list) for c in cols):
+        return []
+    n = min(len(c) for c in cols)
+    return [{k: cols[j][i] for j, k in enumerate(keys)} for i in range(n)]
+
+
 def _recent_rows(submissions: Any) -> list[dict[str, Any]]:
     if not isinstance(submissions, dict):
         return []
@@ -154,6 +168,34 @@ def _recent_rows(submissions: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _shard_rows(submissions_shards: Any, expected_cik: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if not isinstance(submissions_shards, dict):
+        return rows
+    for _name, payload in submissions_shards.items():
+        try:
+            shard = json.loads(payload)
+        except Exception:
+            continue
+        if not isinstance(shard, dict):
+            continue
+        if str(shard.get("cik", expected_cik)).zfill(10) != str(expected_cik).zfill(10):
+            continue
+        rows.extend(_parallel_rows(shard))
+    return rows
+
+
+def _lookup_row(submissions: dict[str, Any], accession: str,
+                submissions_shards: Any) -> Optional[dict[str, Any]]:
+    row = next((r for r in _recent_rows(submissions)
+                if str(r.get("accessionNumber")) == accession), None)
+    if row is not None:
+        return row
+    cik = str(submissions.get("cik", ""))
+    return next((r for r in _shard_rows(submissions_shards, cik)
+                 if str(r.get("accessionNumber")) == accession), None)
+
+
 def bind_submission_artifact(
     *,
     cik: str,
@@ -164,6 +206,8 @@ def bind_submission_artifact(
     artifact_sha256: str,
     artifact_bytes: bytes,
     submissions_bytes: bytes,
+    submissions_shards: Any = None,
+    artifact_kind: str = "primary",
 ) -> BindingResult:
     """Validate a submission artifact against SEC Submissions metadata and sign.
 
@@ -187,8 +231,7 @@ def bind_submission_artifact(
     if str(submissions.get("cik", "")).zfill(10) != str(cik).zfill(10):
         return _refuse(BindingRefusal.CIK_MISMATCH, "submissions CIK does not match the claimed CIK")
 
-    row = next((r for r in _recent_rows(submissions)
-                if str(r.get("accessionNumber")) == accession), None)
+    row = _lookup_row(submissions, accession, submissions_shards)
     if row is None:
         return _refuse(BindingRefusal.ACCESSION_NOT_FOUND,
                        "accession is not present in SEC Submissions metadata")
@@ -216,6 +259,7 @@ def bind_submission_artifact(
         signer_epoch=signer.process_epoch(),
         signer_generation=signer.signer_generation(),
         mac="",
+        artifact_kind=artifact_kind,
     )
     mac, epoch = signer._sign(unsigned.canonical_payload())
     binding = SubmissionArtifactBinding(
@@ -229,6 +273,7 @@ def bind_submission_artifact(
         signer_epoch=epoch,
         signer_generation=unsigned.signer_generation,
         mac=mac,
+        artifact_kind=unsigned.artifact_kind,
     )
     return BindingResult(status=BindingStatus.BOUND, binding=binding)
 
@@ -272,6 +317,90 @@ __all__ = [
     "ObservationAuthenticityStatus",
     "SubmissionArtifactBinding",
     "bind_submission_artifact",
+    "bind_xbrl_instance",
     "observation_authenticity",
     "verify_submission_artifact_binding",
 ]
+
+
+def _index_lists_instance(index_bytes: bytes, instance_document: str) -> bool:
+    try:
+        index = json.loads(index_bytes)
+    except Exception:
+        return False
+    if not isinstance(index, dict):
+        return False
+    directory = index.get("directory")
+    if not isinstance(directory, dict):
+        return False
+    items = directory.get("item")
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("name")) != instance_document:
+            continue
+        if str(item.get("type", "")).upper() == "EX-101.INS":
+            return True
+        # The public index.json carries icon "type" values, not exhibit types;
+        # the conventional XBRL instance is named ``*_htm.xml``.
+        if instance_document.endswith("_htm.xml"):
+            return True
+    return False
+
+
+def bind_xbrl_instance(
+    *,
+    cik: str,
+    accession: str,
+    form: str,
+    filing_date: str,
+    instance_document: str,
+    instance_sha256: str,
+    instance_bytes: bytes,
+    submissions_bytes: bytes,
+    index_bytes: bytes,
+    submissions_shards: Any = None,
+) -> BindingResult:
+    """Bind the XBRL instance document used for fact extraction.
+
+    Distinct from the primary document. Validates the submission identity and
+    that the filing index lists ``instance_document`` as ``EX-101.INS``, then
+    attests the instance content digest. Does NOT validate XBRL semantics.
+    """
+    if not all((cik, accession, form, filing_date, instance_document, instance_sha256)):
+        return _refuse(BindingRefusal.MISSING_FIELD, "a required instance-binding field is empty")
+    if not signer.signer_available():
+        return _refuse(BindingRefusal.SIGNER_UNAVAILABLE, "process-local signer is unavailable")
+    try:
+        submissions = json.loads(submissions_bytes)
+    except Exception:
+        return _refuse(BindingRefusal.MALFORMED_SUBMISSIONS, "submissions payload is not valid JSON")
+    if not isinstance(submissions, dict):
+        return _refuse(BindingRefusal.MALFORMED_SUBMISSIONS, "submissions payload is not an object")
+    if str(submissions.get("cik", "")).zfill(10) != str(cik).zfill(10):
+        return _refuse(BindingRefusal.CIK_MISMATCH, "submissions CIK does not match the claimed CIK")
+    row = _lookup_row(submissions, accession, submissions_shards)
+    if row is None:
+        return _refuse(BindingRefusal.ACCESSION_NOT_FOUND, "accession is not present in SEC Submissions metadata")
+    if str(row.get("form")) != form:
+        return _refuse(BindingRefusal.FORM_MISMATCH, "submission form does not match")
+    if str(row.get("filingDate")) != filing_date:
+        return _refuse(BindingRefusal.FILING_DATE_MISMATCH, "submission filing date does not match")
+    if not _index_lists_instance(index_bytes, instance_document):
+        return _refuse(BindingRefusal.PRIMARY_DOCUMENT_MISMATCH,
+                       "filing index does not list the instance document as EX-101.INS")
+    recomputed = _sha256(instance_bytes)
+    if recomputed != instance_sha256:
+        return _refuse(BindingRefusal.DIGEST_MISMATCH, "instance content digest does not match")
+    unsigned = SubmissionArtifactBinding(
+        cik=str(cik).zfill(10), accession=accession, form=form, filing_date=filing_date,
+        primary_document=instance_document, artifact_sha256=recomputed,
+        submissions_sha256=_sha256(submissions_bytes),
+        signer_epoch=signer.process_epoch(), signer_generation=signer.signer_generation(),
+        mac="", artifact_kind="xbrl_instance",
+    )
+    mac, epoch = signer._sign(unsigned.canonical_payload())
+    return BindingResult(status=BindingStatus.BOUND, binding=dataclasses.replace(
+        unsigned, signer_epoch=epoch, mac=mac))
