@@ -27,6 +27,10 @@ What this does NOT establish
 * SEC-origin authentication (a 200 + digest is not proof SEC served it).
 * That the artifact bytes are the *complete* filing (only the fetched artifact).
 * Parsed-fact correctness, valuation linkage, or SOLVED authority.
+* Authentication of the ``companyfacts`` JSON values the TTM observations derive
+  from: a primary-document/instance binding does not prove the companyfacts
+  payload is complete, authentic, or semantically equivalent to the bound
+  instance (F-3, unresolved — do not label companyfacts values authenticated).
 * Production readiness. There is no production caller and no qualification.
 """
 

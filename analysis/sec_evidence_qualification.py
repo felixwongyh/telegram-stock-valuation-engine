@@ -23,6 +23,11 @@ Status meanings (no implicit upgrades, no silent fallback):
 A valid fiscal-progression proof never grants SEC provenance; a valid binding
 never bypasses fiscal progression. A caller-created observation cannot reach
 ``PROCESS_ATTESTED`` by supplying metadata alone.
+
+``PROCESS_ATTESTED`` authenticates the bound primary/instance documents, not the
+``companyfacts`` JSON values the TTM observations derive from (F-3, unresolved).
+It is process-local (F-2): it is not protection against malicious code in this
+process and is not an SEC digital signature or SEC-origin proof.
 """
 
 from __future__ import annotations
