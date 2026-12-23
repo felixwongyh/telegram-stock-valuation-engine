@@ -60,6 +60,7 @@ class ModelRouter:
         valuation_cutoff: Any = None,
         qualification_context: Any = None,
         qualified_snapshot: Any = None,
+        sec_evidence: Any = None,
     ) -> Dict[str, ValuationResult]:
         results: Dict[str, ValuationResult] = {}
         names = model_names or profile.applicable_models
@@ -76,6 +77,8 @@ class ModelRouter:
                         model_kwargs["qualification_context"] = qualification_context
                     if qualified_snapshot is not None:
                         model_kwargs["qualified_snapshot"] = qualified_snapshot
+                    if sec_evidence is not None:
+                        model_kwargs["sec_evidence"] = sec_evidence
                 r = mdl.run(data, profile, **model_kwargs)
                 results[name] = r
             except Exception as e:
@@ -89,9 +92,10 @@ class ModelRouter:
         return results
 
     def run_single(
-        self, data: FinancialData, profile: CompanyProfile, model_name: str
+        self, data: FinancialData, profile: CompanyProfile, model_name: str,
+        *, sec_evidence: Any = None,
     ) -> Optional[ValuationResult]:
-        r = self.run_all(data, profile, model_names=[model_name])
+        r = self.run_all(data, profile, model_names=[model_name], sec_evidence=sec_evidence)
         return r.get(model_name)
 
 

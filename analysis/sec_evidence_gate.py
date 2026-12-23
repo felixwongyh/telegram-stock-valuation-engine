@@ -159,8 +159,104 @@ def _obs(constituent: Any) -> Any:
 
 __all__ = [
     "ConstituentSecStatus",
+    "ProductionPolicyMissing",
+    "ProductionSecDecision",
+    "SecEvidenceRequirement",
+    "enforce_production_sec_evidence",
     "OverallSecStatus",
     "SecEvidencePolicy",
     "SecQualificationReport",
     "evaluate_ttm_sec_evidence",
 ]
+
+
+class ProductionPolicyMissing(RuntimeError):
+    """Production SEC-evidence policy was not supplied (fail-closed)."""
+
+
+@dataclass(frozen=True)
+class SecEvidenceRequirement:
+    """Explicit production SEC-evidence policy + evidence for one Reverse DCF run.
+
+    ``policy`` is required for enforcement; ``None`` is treated as a missing
+    policy at the production boundary. ``qualified``-style fields are deliberately
+    absent: the gate recomputes the verdict and never trusts a caller flag.
+    """
+
+    policy: Optional[SecEvidencePolicy] = None
+    composition_with_selection: Any = None
+    acquirer: Any = None
+    fiscal_progression_ok: bool = False
+
+
+@dataclass(frozen=True)
+class ProductionSecDecision:
+    enforced: bool
+    status: str
+    qualified: bool
+    ttm_value: Optional[float] = None
+    refusal: str = ""
+    report: Any = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "sec_enforced": self.enforced,
+            "status": self.status,
+            "qualified": self.qualified,
+            "refusal": self.refusal,
+            "process_local_attestation": True,
+            "sec_origin_authenticated": False,
+            "companyfacts_authenticated": False,
+        }
+
+
+def enforce_production_sec_evidence(
+    requirement: Optional[SecEvidenceRequirement],
+    *,
+    expected_ttm_value: Optional[float] = None,
+    ttm_rel_tol: float = 1e-6,
+) -> ProductionSecDecision:
+    """Recompute the SEC-evidence verdict for a production Reverse DCF run.
+
+    Never trusts a caller-supplied status/qualified flag. Missing policy on an
+    explicitly-enforcing request fails closed; an explicit DISABLED policy is
+    legacy (labelled non-enforced). ENABLED never falls back to legacy.
+    """
+    if requirement is None:
+        return ProductionSecDecision(
+            enforced=False, status="LEGACY_NOT_ENFORCED", qualified=False,
+            refusal="NO_SEC_EVIDENCE_REQUIREMENT")
+    if requirement.policy is None:
+        return ProductionSecDecision(
+            enforced=True, status="POLICY_MISSING", qualified=False,
+            refusal="MISSING_POLICY")
+    if requirement.policy is SecEvidencePolicy.DISABLED:
+        return ProductionSecDecision(
+            enforced=False, status="LEGACY_NOT_ENFORCED", qualified=False,
+            refusal="EXPLICIT_LEGACY")
+    if requirement.composition_with_selection is None or requirement.acquirer is None:
+        return ProductionSecDecision(
+            enforced=True, status="SEC_EVIDENCE_REJECTED", qualified=False,
+            refusal="MISSING_EVIDENCE")
+
+    report = evaluate_ttm_sec_evidence(
+        requirement.composition_with_selection,
+        policy=SecEvidencePolicy.ENABLED,
+        acquirer=requirement.acquirer,
+        fiscal_progression_ok=requirement.fiscal_progression_ok,
+    )
+    if not report.qualified:
+        return ProductionSecDecision(
+            enforced=True, status=report.overall.value, qualified=False,
+            refusal="SEC_EVIDENCE_REJECTED", report=report)
+
+    if (expected_ttm_value is not None and report.ttm_value is not None
+            and abs(report.ttm_value - expected_ttm_value)
+            > ttm_rel_tol * max(1.0, abs(expected_ttm_value))):
+        return ProductionSecDecision(
+            enforced=True, status="CONFLICTING_EVIDENCE", qualified=False,
+            refusal="TTM_VALUE_MISMATCH", report=report)
+
+    return ProductionSecDecision(
+        enforced=True, status=report.overall.value, qualified=True,
+        ttm_value=report.ttm_value, report=report)
