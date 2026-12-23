@@ -107,6 +107,30 @@ class TtmRefusal:
 
 
 @dataclass(frozen=True)
+class FiscalProgressionProof:
+    """Evidence that two YTD windows represent the same fiscal progression.
+
+    This proof is required only when the prior YTD endpoint differs from the
+    strict calendar-year-shifted endpoint. It must be constructed from an
+    independent own-filing observation for the prior YTD period; the current
+    filing's comparative observation cannot prove the prior period's FY/FP
+    identity by itself.
+    """
+
+    prior_fy_start: date
+    prior_fy_end: date
+    current_ytd_start: date
+    current_ytd_end: date
+    prior_ytd_start: date
+    prior_ytd_end: date
+    prior_fiscal_year: int
+    current_fiscal_year: int
+    fiscal_period: str
+    prior_original_observation: FilingFactObservation
+    evidence: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class TtmConstituent:
     """One retained constituent observation (immutable audit record)."""
 
@@ -137,6 +161,7 @@ class TtmComposition:
     constituents: tuple[TtmConstituent, ...]
     cutoff: datetime
     alignment_evidence: tuple[str, ...] = ()
+    fiscal_progression_proof: FiscalProgressionProof | None = None
 
     def recompute(self) -> float:
         """Independently recompute the value from the retained constituents.
@@ -278,6 +303,119 @@ def _constituent(role: str, obs: FilingFactObservation) -> TtmConstituent:
     )
 
 
+def _same_fiscal_semantics(a: FilingFactObservation, b: FilingFactObservation) -> bool:
+    return (
+        str(a.provenance.cik) == str(b.provenance.cik)
+        and _concept_key(a) == _concept_key(b)
+        and str(a.provenance.unit) == str(b.provenance.unit)
+        and tuple(getattr(a.provenance, "dimensions", ()) or ())
+        == tuple(getattr(b.provenance, "dimensions", ()) or ())
+    )
+
+
+def validate_fiscal_progression(
+    prior_fy: FilingFactObservation,
+    current_ytd: FilingFactObservation,
+    prior_ytd: FilingFactObservation,
+    proof: FiscalProgressionProof | None,
+    *,
+    cutoff: datetime,
+) -> tuple[bool, str | None, tuple[str, ...]]:
+    """Validate the strict own-filing fiscal-progression proof.
+
+    Returns ``(ok, refusal_detail, evidence)``. The exact calendar path does not
+    call this function; it is only used for an endpoint-different 52/53-week
+    candidate.
+    """
+    if proof is None:
+        return False, "no fiscal-progression proof supplied", ()
+    if not isinstance(proof.prior_original_observation, FilingFactObservation):
+        return False, "proof prior original observation is not a FilingFactObservation", ()
+
+    fy = prior_fy.provenance
+    cur = current_ytd.provenance
+    py = prior_ytd.provenance
+    own = proof.prior_original_observation.provenance
+
+    expected = (
+        (proof.prior_fy_start, fy.period_start),
+        (proof.prior_fy_end, fy.period_end),
+        (proof.current_ytd_start, cur.period_start),
+        (proof.current_ytd_end, cur.period_end),
+        (proof.prior_ytd_start, py.period_start),
+        (proof.prior_ytd_end, py.period_end),
+    )
+    if any(a != b for a, b in expected):
+        return False, "proof dates do not match the supplied constituents", ()
+
+    if py.period_start != fy.period_start:
+        return False, "prior YTD does not start at prior FY start", ()
+    if cur.period_start != fy.period_end + timedelta(days=1):
+        return False, "current YTD does not start immediately after prior FY end", ()
+    if py.period_end >= fy.period_end:
+        return False, "prior YTD does not end strictly inside prior FY", ()
+    current_duration = cur.period_end - cur.period_start
+    prior_duration = py.period_end - py.period_start
+    if current_duration != prior_duration:
+        return False, "current and prior YTD durations differ", ()
+    if cur.period_end >= _shift_year(fy.period_end, 1):
+        return False, "current YTD does not end strictly inside the next fiscal year", ()
+
+    if fy.fiscal_year is None or fy.fiscal_period != "FY":
+        return False, "prior FY fiscal-year/period metadata is missing or malformed", ()
+    if cur.fiscal_year is None or not cur.fiscal_period:
+        return False, "current YTD fiscal-year/period metadata is missing or malformed", ()
+    if own.fiscal_year is None or not own.fiscal_period:
+        return False, "prior own-filing fiscal-year/period metadata is missing or malformed", ()
+    if own.fiscal_year != fy.fiscal_year:
+        return False, "prior own-filing fiscal year does not match prior FY", ()
+    if cur.fiscal_year != own.fiscal_year + 1:
+        return False, "current and prior fiscal years are not consecutive", ()
+    if cur.fiscal_period != own.fiscal_period:
+        return False, "current and prior fiscal-period labels do not match", ()
+    if proof.fiscal_period != cur.fiscal_period:
+        return False, "proof fiscal-period label does not match current YTD", ()
+    if proof.prior_fiscal_year != own.fiscal_year or proof.current_fiscal_year != cur.fiscal_year:
+        return False, "proof fiscal-year fields do not match constituent metadata", ()
+
+    if not str(own.form or "").upper().startswith("10-Q"):
+        return False, "prior own filing is not a 10-Q", ()
+    if proof.prior_original_observation.amendment_role is not AmendmentRole.ORIGINAL:
+        return False, "prior own filing is not an original", ()
+    if prior_fy.amendment_role is not AmendmentRole.ORIGINAL:
+        return False, "prior FY is not an original filing", ()
+    if prior_ytd.amendment_role is AmendmentRole.AMENDMENT:
+        return False, "prior YTD is an amendment", ()
+    if prior_fy.provenance.accession_number == cur.accession_number:
+        return False, "prior FY and current YTD accession are identical", ()
+    if own.accession_number == cur.accession_number:
+        return False, "prior own-filing observation is the current filing comparative", ()
+    if own.filed > cur.filed:
+        return False, "prior own-filing was filed after the current filing", ()
+    if own.period_start != py.period_start or own.period_end != py.period_end:
+        return False, "prior own-filing period does not exactly match prior YTD", ()
+    if float(proof.prior_original_observation.value) != float(prior_ytd.value):
+        return False, "prior own-filing value does not exactly match prior YTD", ()
+    if not _same_fiscal_semantics(proof.prior_original_observation, prior_ytd):
+        return False, "prior own-filing identity does not match prior YTD", ()
+    if proof.prior_original_observation.issues():
+        return False, "prior own-filing observation has integrity issues", ()
+    if _availability_band(proof.prior_original_observation, cutoff) != "eligible":
+        return False, "prior own-filing observation is not eligible at cutoff", ()
+
+    evidence = proof.evidence + (
+        "fiscal_progression_proof: prior_ytd.start == prior_fy.start",
+        "fiscal_progression_proof: current_ytd.start == prior_fy.end + 1d",
+        "fiscal_progression_proof: current_ytd.duration == prior_ytd.duration "
+        f"({current_duration.days} days)",
+        "fiscal_progression_proof: prior own-filing period/value/identity matches",
+        "fiscal_progression_proof: prior FY/FP and current FY/FP are consecutive/matching",
+        f"fiscal_progression_proof: current_ytd.end < prior_fy.end + 1 calendar year "
+        f"({cur.period_end} < {_shift_year(fy.period_end, 1)})",
+    )
+    return True, None, evidence
+
+
 # ---------------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------------
@@ -286,6 +424,7 @@ def compose_ttm(
     *,
     metric: CanonicalMetric,
     cutoff: datetime,
+    fiscal_progression_proof: FiscalProgressionProof | None = None,
 ) -> TtmCompositionResult:
     """Compose TTM = current YTD + prior FY - prior comparable YTD.
 
@@ -409,7 +548,10 @@ def compose_ttm(
     if not annual:
         return _refuse(TtmRefusalCode.MISSING_PRIOR_FY, "no complete annual (10-K/20-F) fact")
 
-    viable: dict[tuple[Any, ...], tuple[Any, Any, Any, tuple[str, ...]]] = {}
+    viable: dict[
+        tuple[Any, ...],
+        tuple[Any, Any, Any, tuple[str, ...], FiscalProgressionProof | None],
+    ] = {}
     for prior_fy in sorted(annual, key=lambda o: o.provenance.period_end, reverse=True):
         fy_start = prior_fy.provenance.period_start
         fy_end = prior_fy.provenance.period_end
@@ -417,9 +559,8 @@ def compose_ttm(
         current = [o for o in partial if o.provenance.period_start == fy_end + timedelta(days=1)]
         if not current:
             continue
-        # prior comparable YTD: same start as prior FY, same fiscal progression as
-        # the current YTD one calendar year earlier (Feb-29 safe; exact, not a
-        # day-count tolerance), and ending inside the prior fiscal year.
+        # prior comparable YTD: either the strict calendar-year-shifted endpoint
+        # (Policy A) or an explicit own-filing fiscal-progression proof (Policy B).
         for cur in current:
             expected_prior_end = _shift_year(cur.provenance.period_end, -1)
             prior_ytd = [
@@ -428,6 +569,23 @@ def compose_ttm(
                 and o.provenance.period_end == expected_prior_end
                 and o.provenance.period_end < fy_end
             ]
+            proof_used: FiscalProgressionProof | None = None
+            if not prior_ytd and fiscal_progression_proof is not None:
+                for candidate in partial:
+                    if (
+                        candidate.provenance.period_start != fiscal_progression_proof.prior_ytd_start
+                        or candidate.provenance.period_end != fiscal_progression_proof.prior_ytd_end
+                        or candidate.provenance.period_end >= fy_end
+                    ):
+                        continue
+                    ok, _detail, _proof_evidence = validate_fiscal_progression(
+                        prior_fy, cur, candidate, fiscal_progression_proof,
+                        cutoff=cutoff,
+                    )
+                    if ok:
+                        prior_ytd = [candidate]
+                        proof_used = fiscal_progression_proof
+                    break
             if len(prior_ytd) == 1:
                 p_ytd = prior_ytd[0]
                 current_duration = (
@@ -447,21 +605,39 @@ def compose_ttm(
                 ttm_end = cur.provenance.period_end
                 if ttm_start > ttm_end:
                     continue
-                evidence = (
-                    f"prior_ytd.start == prior_fy.start ({fy_start})",
-                    f"current_ytd.start == prior_fy.end + 1d ({fy_end + timedelta(days=1)})",
-                    f"prior_ytd.end == current_ytd.end - 1 calendar year ({expected_prior_end})",
-                    f"prior_ytd.end < prior_fy.end ({p_ytd.provenance.period_end} < {fy_end})",
-                    "current_ytd.duration == prior_ytd.duration "
-                    f"({current_duration.days} days)",
-                    f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
-                    f"ttm_end = current_ytd.end ({ttm_end})",
-                )
+                if p_ytd.provenance.period_end == expected_prior_end:
+                    evidence = (
+                        f"prior_ytd.start == prior_fy.start ({fy_start})",
+                        f"current_ytd.start == prior_fy.end + 1d ({fy_end + timedelta(days=1)})",
+                        f"prior_ytd.end == current_ytd.end - 1 calendar year ({expected_prior_end})",
+                        f"prior_ytd.end < prior_fy.end ({p_ytd.provenance.period_end} < {fy_end})",
+                        "current_ytd.duration == prior_ytd.duration "
+                        f"({current_duration.days} days)",
+                        f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
+                        f"ttm_end = current_ytd.end ({ttm_end})",
+                    )
+                else:
+                    ok, _detail, proof_evidence = validate_fiscal_progression(
+                        prior_fy, cur, p_ytd, proof_used, cutoff=cutoff,
+                    )
+                    if not ok:
+                        continue
+                    evidence = (
+                        f"prior_ytd.start == prior_fy.start ({fy_start})",
+                        f"current_ytd.start == prior_fy.end + 1d ({fy_end + timedelta(days=1)})",
+                        f"prior_ytd.end != calendar-shifted endpoint ({expected_prior_end}); "
+                        f"own-filing fiscal progression proof accepted ({p_ytd.provenance.period_end})",
+                        f"prior_ytd.end < prior_fy.end ({p_ytd.provenance.period_end} < {fy_end})",
+                        "current_ytd.duration == prior_ytd.duration "
+                        f"({current_duration.days} days)",
+                        f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
+                        f"ttm_end = current_ytd.end ({ttm_end})",
+                    ) + proof_evidence
                 # A distinct observation set may support more than one viable
                 # triple (e.g. a Q1 and a Q3 current YTD). Collect every one;
                 # never pick by input order.
                 key = (_identity(cur), _identity(prior_fy), _identity(p_ytd))
-                viable[key] = (cur, prior_fy, p_ytd, evidence)
+                viable[key] = (cur, prior_fy, p_ytd, evidence, proof_used)
             if len(prior_ytd) > 1:
                 return _refuse(TtmRefusalCode.AMBIGUOUS_DUPLICATE,
                                "multiple prior comparable YTD facts")
@@ -483,7 +659,7 @@ def compose_ttm(
             "no (current_ytd, prior_fy, prior_ytd) triple satisfies exact alignment",
         )
 
-    current_ytd, prior_fy, prior_ytd, evidence = next(iter(viable.values()))
+    current_ytd, prior_fy, prior_ytd, evidence, proof_used = next(iter(viable.values()))
 
     # ---- E. recompute + immutable result -----------------------------
     value = (
@@ -515,6 +691,7 @@ def compose_ttm(
         ),
         cutoff=cutoff,
         alignment_evidence=evidence,
+        fiscal_progression_proof=proof_used,
     )
     # Validate the retained result recomputes to the same value.
     if not math.isclose(composition.recompute(), composition.value, rel_tol=0.0, abs_tol=0.0):
@@ -531,5 +708,7 @@ __all__ = [
     "TtmConstituent",
     "TtmRefusal",
     "TtmRefusalCode",
+    "FiscalProgressionProof",
+    "validate_fiscal_progression",
     "compose_ttm",
 ]

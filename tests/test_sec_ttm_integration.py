@@ -48,6 +48,8 @@ def _obs(
     taxonomy="us-gaap",
     dimensions=(),
     availability=_UNSET,
+    fiscal_year=None,
+    fiscal_period=None,
 ):
     if availability is _UNSET:
         availability = datetime(filed.year, filed.month, filed.day, tzinfo=UTC) + timedelta(days=3)
@@ -62,8 +64,8 @@ def _obs(
         source_evidence_id="sec-companyfacts-example",
         source_sha256=SHA,
         taxonomy=taxonomy,
-        fiscal_year=None,
-        fiscal_period=None,
+        fiscal_year=fiscal_year,
+        fiscal_period=fiscal_period,
         period_start=start,
         dimensions=tuple(dimensions),
     )
@@ -719,3 +721,154 @@ def test_new_fy_py_cases_are_input_order_invariant():
         baseline = _run(observations)
         for order in permutations(observations):
             assert _run(list(order)) == baseline
+
+# ---------------------------------------------------------------------------
+# T264: own-filing fiscal-progression proof through the integration path
+# ---------------------------------------------------------------------------
+def _proof_observations(*, aapl_like=True, prior_own_form="10-Q",
+                        prior_own_fy=None, prior_own_fp=None,
+                        omit_prior_own=False, conflicting_prior_own=False,
+                        prior_start_override=None, prior_end_override=None,
+                        current_end_override=None, current_filed_override=None,
+                        prior_own_metadata=True):
+    if aapl_like:
+        fy_start, fy_end = date(2024, 9, 29), date(2025, 9, 27)
+        cy_start, cy_end = date(2025, 9, 28), date(2026, 6, 27)
+        py_start, py_end = date(2024, 9, 29), date(2025, 6, 28)
+        fy_filed, cy_filed, prior_own_filed = date(2025, 10, 31), date(2026, 7, 31), date(2025, 8, 1)
+        fy_year, current_year, own_year = 2025, 2026, 2025
+        fy_acc, cy_acc, own_acc = "0000320193-25-000079", "0000320193-26-000020", "0000320193-25-000073"
+    else:
+        fy_start, fy_end = date(2025, 1, 27), date(2026, 1, 25)
+        cy_start, cy_end = date(2026, 1, 26), date(2026, 10, 25)
+        py_start, py_end = date(2025, 1, 27), date(2025, 10, 26)
+        fy_filed, cy_filed, prior_own_filed = date(2026, 2, 25), date(2026, 12, 9), date(2025, 11, 19)
+        fy_year, current_year, own_year = 2026, 2027, 2026
+        fy_acc, cy_acc, own_acc = "0001045810-26-000021", "0001045810-26-000101", "0001045810-25-000230"
+    if current_end_override is not None:
+        cy_end = current_end_override
+        if cy_filed <= cy_end:
+            cy_filed = current_filed_override or (cy_end + timedelta(days=10))
+    if current_filed_override is not None:
+        cy_filed = current_filed_override
+    if prior_start_override is not None:
+        py_start = prior_start_override
+    if prior_end_override is not None:
+        py_end = prior_end_override
+    if prior_own_fy is not None:
+        own_year = prior_own_fy
+    if prior_own_fp is None:
+        prior_own_fp = "Q3"
+    fy = _obs(start=fy_start, end=fy_end, value=1000, accession=fy_acc,
+              form="10-K", filed=fy_filed, cik="320193" if aapl_like else "1045810",
+              fiscal_year=fy_year, fiscal_period="FY", availability=CUTOFF)
+    cy = _obs(start=cy_start, end=cy_end, value=800, accession=cy_acc,
+              form="10-Q", filed=cy_filed, cik="320193" if aapl_like else "1045810",
+              fiscal_year=current_year, fiscal_period="Q3", availability=CUTOFF)
+    py = _obs(start=py_start, end=py_end, value=700, accession=cy_acc,
+              form="10-Q", filed=cy_filed, cik="320193" if aapl_like else "1045810",
+              fiscal_year=current_year, fiscal_period="Q3", availability=CUTOFF)
+    observations = [fy, cy, py]
+    if not omit_prior_own:
+        own = _obs(start=py_start, end=py_end, value=700, accession=own_acc,
+                   form=prior_own_form, filed=prior_own_filed,
+                   cik="320193" if aapl_like else "1045810",
+                   fiscal_year=own_year if prior_own_metadata else None,
+                   fiscal_period=prior_own_fp if prior_own_metadata else None,
+                   availability=CUTOFF)
+        observations.append(own)
+    if conflicting_prior_own:
+        observations.append(_obs(start=py_start, end=py_end, value=700,
+                                 accession="0000320193-25-000074",
+                                 form="10-Q", filed=prior_own_filed, cik="320193",
+                                 fiscal_year=own_year, fiscal_period=prior_own_fp,
+                                 availability=CUTOFF))
+    return observations
+
+
+def test_aapl_like_52_53_week_proof_composes():
+    result = _run(_proof_observations(aapl_like=True))
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.value == pytest.approx(1100.0)
+    assert result.composition.composition.fiscal_progression_proof is not None
+    assert result.composition.composition.ttm_start == date(2025, 6, 29)
+    assert result.composition.composition.ttm_end == date(2026, 6, 27)
+
+
+def test_nvda_like_52_53_week_proof_composes():
+    result = _run(_proof_observations(aapl_like=False))
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.value == pytest.approx(1100.0)
+    assert result.composition.composition.fiscal_progression_proof is not None
+    assert result.composition.composition.ttm_start == date(2025, 10, 27)
+    assert result.composition.composition.ttm_end == date(2026, 10, 25)
+
+
+def test_proof_missing_prior_own_filing_refuses():
+    result = _run(_proof_observations(omit_prior_own=True))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == TtmIntegrationRefusalCode.NO_TRIPLE.value
+
+
+def test_proof_comparative_only_metadata_refuses():
+    result = _run(_proof_observations(omit_prior_own=True))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_conflicting_prior_original_refuses():
+    result = _run(_proof_observations(conflicting_prior_own=True))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_amended_prior_filing_refuses():
+    result = _run(_proof_observations(prior_own_form="10-Q/A"))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_equal_duration_different_fiscal_period_refuses():
+    result = _run(_proof_observations(prior_own_fp="Q2"))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_malformed_prior_metadata_refuses():
+    result = _run(_proof_observations(prior_own_metadata=False))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_non_consecutive_fiscal_years_refuse():
+    result = _run(_proof_observations(prior_own_fy=2024))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_incompatible_anchor_refuses():
+    result = _run(_proof_observations(prior_start_override=date(2024, 9, 30)))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_unequal_duration_refuses():
+    result = _run(_proof_observations(prior_end_override=date(2025, 6, 27)))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_proof_current_endpoint_outside_verified_fy_refuses():
+    result = _run(_proof_observations(current_end_override=date(2026, 9, 28)))
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+
+
+def test_exact_endpoint_fast_path_remains_without_metadata():
+    result = _run(_minimal_triple())
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.fiscal_progression_proof is None

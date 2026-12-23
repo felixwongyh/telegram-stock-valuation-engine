@@ -46,13 +46,15 @@ from analysis.sec_accession_selector import (
     select_accession_per_period,
 )
 from analysis.sec_ttm_composition import (
+    FiscalProgressionProof,
     TtmCompositionResult,
     TtmCompositionStatus,
     _is_annual_duration,
     _shift_year,
     compose_ttm,
+    validate_fiscal_progression,
 )
-from data.filing_facts import FilingFactObservation
+from data.filing_facts import AmendmentRole, FilingFactObservation
 
 
 class TtmIntegrationMode(str, Enum):
@@ -309,6 +311,95 @@ def _refused(
 # ---------------------------------------------------------------------------
 # discovery
 # ---------------------------------------------------------------------------
+def _build_fiscal_progression_proof(
+    observations: Sequence[FilingFactObservation],
+    prior_fy: FilingFactObservation,
+    current_ytd: FilingFactObservation,
+    prior_ytd: FilingFactObservation,
+    cutoff: datetime,
+) -> FiscalProgressionProof | None:
+    """Build a proof only from an independent original prior-YTD filing.
+
+    The current filing's comparative is never accepted as proof of the prior
+    period's own FY/FP identity.
+    """
+    if prior_ytd.provenance.period_end == _shift_year(
+        current_ytd.provenance.period_end, -1
+    ):
+        return None
+    candidates: list[FilingFactObservation] = []
+    for obs in observations:
+        if not isinstance(obs, FilingFactObservation):
+            continue
+        prov = obs.provenance
+        if prov.accession_number == current_ytd.provenance.accession_number:
+            continue
+        if not _same_identity(prior_ytd, obs):
+            continue
+        if (
+            prov.period_start != prior_ytd.provenance.period_start
+            or prov.period_end != prior_ytd.provenance.period_end
+        ):
+            continue
+        if float(obs.value) != float(prior_ytd.value):
+            continue
+        if not str(prov.form or "").upper().startswith("10-Q"):
+            continue
+        if obs.amendment_role is not AmendmentRole.ORIGINAL:
+            continue
+        if not _valid_eligible(obs):
+            continue
+        if _availability_band(obs, cutoff) != "eligible":
+            continue
+        candidates.append(obs)
+    if len({o.provenance.accession_number for o in candidates}) != 1:
+        return None
+    own = candidates[0]
+    current_fy = current_ytd.provenance.fiscal_year
+    prior_fy_year = own.provenance.fiscal_year
+    current_fp = current_ytd.provenance.fiscal_period
+    prior_fp = own.provenance.fiscal_period
+    if current_fy is None or prior_fy_year is None or not current_fp or not prior_fp:
+        return None
+    proof = FiscalProgressionProof(
+        prior_fy_start=prior_fy.provenance.period_start,
+        prior_fy_end=prior_fy.provenance.period_end,
+        current_ytd_start=current_ytd.provenance.period_start,
+        current_ytd_end=current_ytd.provenance.period_end,
+        prior_ytd_start=prior_ytd.provenance.period_start,
+        prior_ytd_end=prior_ytd.provenance.period_end,
+        prior_fiscal_year=prior_fy_year,
+        current_fiscal_year=current_fy,
+        fiscal_period=current_fp,
+        prior_original_observation=own,
+        evidence=(
+            f"prior own-filing accession {own.provenance.accession_number}",
+            f"prior own-filing FY/FP {prior_fy_year}/{prior_fp}",
+            f"current own-filing FY/FP {current_fy}/{current_fp}",
+        ),
+    )
+    ok, _detail, evidence = validate_fiscal_progression(
+        prior_fy, current_ytd, prior_ytd, proof, cutoff=cutoff
+    )
+    if not ok:
+        return None
+    if evidence != proof.evidence:
+        proof = FiscalProgressionProof(
+            prior_fy_start=proof.prior_fy_start,
+            prior_fy_end=proof.prior_fy_end,
+            current_ytd_start=proof.current_ytd_start,
+            current_ytd_end=proof.current_ytd_end,
+            prior_ytd_start=proof.prior_ytd_start,
+            prior_ytd_end=proof.prior_ytd_end,
+            prior_fiscal_year=proof.prior_fiscal_year,
+            current_fiscal_year=proof.current_fiscal_year,
+            fiscal_period=proof.fiscal_period,
+            prior_original_observation=proof.prior_original_observation,
+            evidence=evidence,
+        )
+    return proof
+
+
 def _discover_triple(
     observations: Sequence[FilingFactObservation],
     *,
@@ -342,8 +433,6 @@ def _discover_triple(
             for py in partial:
                 if py.provenance.period_start != fy_start:
                     continue
-                if py.provenance.period_end != expected_py_end:
-                    continue
                 if py.provenance.period_end >= fy_end:
                     continue
                 if (cur.provenance.period_end - cur.provenance.period_start) != (
@@ -351,6 +440,11 @@ def _discover_triple(
                 ):
                     continue
                 if not (_same_identity(fy, cur) and _same_identity(fy, py)):
+                    continue
+                endpoint_exact = py.provenance.period_end == expected_py_end
+                if not endpoint_exact and _build_fiscal_progression_proof(
+                    observations, fy, cur, py, cutoff
+                ) is None:
                     continue
                 triples.add(_TriplePeriods(
                     cik=str(fy.provenance.cik),
@@ -654,6 +748,7 @@ def select_triple_and_compose(
     cur_obs = cur_sel.selected
     py_obs = py_sel.selected
     assert fy_obs is not None and cur_obs is not None and py_obs is not None
+    fiscal_proof: FiscalProgressionProof | None = None
 
     if mode_enum is TtmIntegrationMode.CURRENT:
         if not _is_annual_duration(fy_obs):
@@ -699,13 +794,19 @@ def select_triple_and_compose(
                 reason="selected PY does not start with the selected FY",
                 selections=selections,
             )
-        if py_obs.provenance.period_end != _shift_year(cur_obs.provenance.period_end, -1):
-            return _refused(
-                mode=mode_enum, cutoff=cutoff, policy=policy.value, vintage=vintage,
-                code=TtmIntegrationRefusalCode.INCOMPATIBLE_VINTAGE,
-                reason="selected PY is not the prior comparable YTD of selected CUR",
-                selections=selections,
+        expected_py_end = _shift_year(cur_obs.provenance.period_end, -1)
+        if py_obs.provenance.period_end != expected_py_end:
+            fiscal_proof = _build_fiscal_progression_proof(
+                supplied, fy_obs, cur_obs, py_obs, cutoff
             )
+            if fiscal_proof is None:
+                return _refused(
+                    mode=mode_enum, cutoff=cutoff, policy=policy.value, vintage=vintage,
+                    code=TtmIntegrationRefusalCode.INCOMPATIBLE_VINTAGE,
+                    reason="selected PY endpoint differs from the calendar-shifted "
+                           "endpoint and no validated own-filing fiscal progression proof exists",
+                    selections=selections,
+                )
         if (cur_obs.provenance.period_end - cur_obs.provenance.period_start) != (
             py_obs.provenance.period_end - py_obs.provenance.period_start
         ):
@@ -737,7 +838,12 @@ def select_triple_and_compose(
                     selections=selections,
                 )
 
-    composition = compose_ttm([fy_obs, cur_obs, py_obs], metric=metric, cutoff=cutoff)
+    composition = compose_ttm(
+        [fy_obs, cur_obs, py_obs],
+        metric=metric,
+        cutoff=cutoff,
+        fiscal_progression_proof=fiscal_proof,
+    )
     if composition.status is not TtmCompositionStatus.COMPOSED:
         refusal = composition.refusal
         code = (

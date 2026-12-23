@@ -15,6 +15,7 @@ import pytest
 from analysis.metric_reconciliation import CanonicalMetric
 from analysis.sec_ttm_composition import (
     METHOD_YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD,
+    FiscalProgressionProof,
     TtmCompositionStatus,
     TtmRefusalCode,
     compose_ttm,
@@ -39,6 +40,8 @@ def _obs(
     dims=(),
     sha=SHA,
     availability=None,
+    fiscal_year=None,
+    fiscal_period=None,
 ):
     if filed is None:
         # A plausible filing date strictly after the period end.
@@ -57,6 +60,8 @@ def _obs(
         source_evidence_id="synthetic-evidence",
         source_sha256=sha,
         taxonomy="us-gaap",
+        fiscal_year=fiscal_year,
+        fiscal_period=fiscal_period,
         period_start=start,
         dimensions=tuple(dims),
     )
@@ -709,3 +714,186 @@ def test_composed_recompute_matches_value():
         constituents=c.constituents, cutoff=c.cutoff, alignment_evidence=c.alignment_evidence,
     )
     assert tampered.recompute() != pytest.approx(tampered.value)
+
+# ---------------------------------------------------------------------------
+# T264: own-filing fiscal-progression proof
+# ---------------------------------------------------------------------------
+PROOF_CUTOFF = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def _proof_case(*, aapl_like=True, current_fp="Q3", prior_fp="Q3",
+                current_fy=None, prior_fy=None, current_end=None,
+                prior_own_form="10-Q", prior_own_fy=None, prior_own_fp=None,
+                prior_own_value=700, prior_own_acc="0000320193-25-000073",
+                prior_own_metadata=True, include_proof=True):
+    if aapl_like:
+        fy_start, fy_end = date(2024, 9, 29), date(2025, 9, 27)
+        cy_start, cy_end = date(2025, 9, 28), date(2026, 6, 27)
+        py_start, py_end = date(2024, 9, 29), date(2025, 6, 28)
+        fy_filed, cy_filed, py_filed = date(2025, 10, 31), date(2026, 7, 31), date(2026, 7, 31)
+        prior_own_filed = date(2025, 8, 1)
+        prior_fy_year, current_fy_year = 2025, 2026
+        prior_own_year = 2025
+    else:
+        fy_start, fy_end = date(2025, 1, 27), date(2026, 1, 25)
+        cy_start, cy_end = date(2026, 1, 26), date(2026, 10, 25)
+        py_start, py_end = date(2025, 1, 27), date(2025, 10, 26)
+        fy_filed, cy_filed, py_filed = date(2026, 2, 25), date(2026, 12, 9), date(2026, 12, 9)
+        prior_own_filed = date(2025, 11, 19)
+        prior_fy_year, current_fy_year = 2026, 2027
+        prior_own_year = 2026
+    if current_end is not None:
+        cy_end = current_end
+        if cy_filed <= cy_end:
+            cy_filed = cy_end + timedelta(days=10)
+    if current_fy is not None:
+        current_fy_year = current_fy
+    if prior_fy is not None:
+        prior_fy_year = prior_fy
+    if prior_own_fy is not None:
+        prior_own_year = prior_own_fy
+    if prior_own_fp is None:
+        prior_own_fp = prior_fp
+
+    fy = _obs(start=fy_start, end=fy_end, value=1000, form="10-K",
+              filed=fy_filed, acc="0000320193-25-000079", fiscal_year=prior_fy_year,
+              fiscal_period="FY", availability=PROOF_CUTOFF)
+    cy = _obs(start=cy_start, end=cy_end, value=800, filed=cy_filed,
+              acc="0000320193-26-000020", fiscal_year=current_fy_year,
+              fiscal_period=current_fp, availability=PROOF_CUTOFF)
+    py = _obs(start=py_start, end=py_end, value=700, filed=py_filed,
+              acc="0000320193-26-000020", fiscal_year=current_fy_year,
+              fiscal_period=current_fp, availability=PROOF_CUTOFF)
+    own = _obs(start=py_start, end=py_end, value=prior_own_value,
+               filed=prior_own_filed, acc=prior_own_acc, form=prior_own_form,
+               fiscal_year=prior_own_year if prior_own_metadata else None,
+               fiscal_period=prior_own_fp if prior_own_metadata else None,
+               availability=PROOF_CUTOFF)
+    proof = None
+    if include_proof:
+        proof = FiscalProgressionProof(
+            prior_fy_start=fy_start, prior_fy_end=fy_end,
+            current_ytd_start=cy_start, current_ytd_end=cy_end,
+            prior_ytd_start=py_start, prior_ytd_end=py_end,
+            prior_fiscal_year=prior_own_year, current_fiscal_year=current_fy_year,
+            fiscal_period=current_fp, prior_original_observation=own,
+        )
+    return [fy, cy, py], proof
+
+
+def test_aapl_like_52_53_week_proof_composes():
+    obs, proof = _proof_case(aapl_like=True)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.value == pytest.approx(1100.0)
+    assert r.composition.fiscal_progression_proof is proof
+    assert (r.composition.ttm_start, r.composition.ttm_end) == (
+        date(2025, 6, 29), date(2026, 6, 27)
+    )
+    assert any("own-filing" in x for x in r.composition.alignment_evidence)
+
+
+def test_nvda_like_52_53_week_proof_composes():
+    obs, proof = _proof_case(aapl_like=False)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.value == pytest.approx(1100.0)
+    assert (r.composition.ttm_start, r.composition.ttm_end) == (
+        date(2025, 10, 27), date(2026, 10, 25)
+    )
+
+
+def test_equal_duration_different_fiscal_periods_refuses():
+    obs, proof = _proof_case(prior_fp="Q2")
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_equal_fy_fp_labels_but_incompatible_anchor_refuses():
+    obs, proof = _proof_case()
+    shifted = _obs(start=date(2024, 9, 30), end=date(2025, 6, 28), value=700,
+                   filed=date(2025, 8, 1), acc="0000320193-25-000073",
+                   fiscal_year=2025, fiscal_period="Q3", availability=PROOF_CUTOFF)
+    proof = FiscalProgressionProof(
+        prior_fy_start=date(2024, 9, 29), prior_fy_end=date(2025, 9, 27),
+        current_ytd_start=date(2025, 9, 28), current_ytd_end=date(2026, 6, 27),
+        prior_ytd_start=date(2024, 9, 30), prior_ytd_end=date(2025, 6, 28),
+        prior_fiscal_year=2025, current_fiscal_year=2026,
+        fiscal_period="Q3", prior_original_observation=shifted,
+    )
+    obs[2] = shifted
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_unequal_durations_with_matching_metadata_refuses():
+    obs, _proof = _proof_case()
+    obs[2] = _obs(start=date(2024, 9, 29), end=date(2025, 6, 27), value=700,
+                  filed=date(2026, 7, 31), acc="0000320193-26-000020",
+                  fiscal_year=2026, fiscal_period="Q3", availability=PROOF_CUTOFF)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_missing_prior_own_filing_refuses_endpoint_different_case():
+    obs, proof = _proof_case(include_proof=False)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_comparative_only_proof_is_refused():
+    obs, proof = _proof_case()
+    comparative = obs[1]
+    proof = FiscalProgressionProof(
+        prior_fy_start=date(2024, 9, 29), prior_fy_end=date(2025, 9, 27),
+        current_ytd_start=date(2025, 9, 28), current_ytd_end=date(2026, 6, 27),
+        prior_ytd_start=date(2024, 9, 29), prior_ytd_end=date(2025, 6, 28),
+        prior_fiscal_year=2025, current_fiscal_year=2026,
+        fiscal_period="Q3", prior_original_observation=comparative,
+    )
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_amended_prior_own_filing_cannot_substitute():
+    obs, proof = _proof_case(prior_own_form="10-Q/A")
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_malformed_fiscal_metadata_refuses():
+    obs, proof = _proof_case(prior_own_metadata=False)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_non_consecutive_fiscal_years_refuse():
+    obs, proof = _proof_case(prior_own_fy=2024)
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_current_endpoint_outside_verified_fy_refuses():
+    obs, proof = _proof_case(current_end=date(2026, 9, 28))
+    r = compose_ttm(obs, metric=CanonicalMetric.REVENUE, cutoff=PROOF_CUTOFF,
+                    fiscal_progression_proof=proof)
+    _assert_refused(r, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_exact_endpoint_fast_path_does_not_require_metadata():
+    fy, cy, py = _calendar_triple()
+    r = compose_ttm([fy, cy, py], metric=CanonicalMetric.REVENUE, cutoff=CUTOFF)
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.fiscal_progression_proof is None
