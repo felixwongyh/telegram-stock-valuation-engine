@@ -283,7 +283,7 @@ def test_same_value_duplicates_are_repeated_not_conflicting():
     assert result.restatement_status is RestatementStatus.KNOWN_UNCHANGED
 
 
-def test_same_value_same_ordering_metadata_are_equivalent():
+def test_case_b_same_value_same_ordering_metadata():
     start, end = date(2026, 1, 1), date(2026, 9, 30)
     first = _obs(start=start, end=end, value=100,
                  accession="0000320193-27-000022", form="10-Q", filed=date(2026, 10, 1),
@@ -294,14 +294,144 @@ def test_same_value_same_ordering_metadata_are_equivalent():
     latest = _select([first, second], policy=AccessionPolicy.LATEST_ELIGIBLE)
     assert latest.status is AccessionSelectionStatus.SELECTED
     assert latest.selected is not None
-    assert latest.repeated_in_later_filings is True
+    assert latest.repeated_in_later_filings is False
     assert latest.changed_value_observed is False
-    assert latest.restatement_status is RestatementStatus.KNOWN_UNCHANGED
+    assert latest.restatement_status is RestatementStatus.UNKNOWN
     assert len(latest.inspected) == 2
 
     earliest = _select([first, second], policy=AccessionPolicy.EARLIEST_ORIGINAL)
     assert earliest.status is AccessionSelectionStatus.SELECTED
     assert earliest.selected is not None
+    assert earliest.repeated_in_later_filings is False
+    assert earliest.restatement_status is RestatementStatus.UNKNOWN
+
+
+def test_case_a_original_and_amendment_same_ordering_different_values():
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    original = _obs(start=start, end=end, value=100,
+                    accession="0000320193-27-000200", form="10-Q",
+                    filed=date(2026, 10, 1), cik="320193", availability=CUTOFF)
+    amendment = _obs(start=start, end=end, value=200,
+                     accession="0000320193-27-000201", form="10-Q/A",
+                     filed=date(2026, 10, 1), cik="320193", availability=CUTOFF)
+    result = _select([original, amendment], policy=AccessionPolicy.EARLIEST_ORIGINAL)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000200"
+    assert result.changed_value_observed is False
+    assert result.restatement_status is RestatementStatus.UNKNOWN
+    assert result.restatement_status is not RestatementStatus.KNOWN_UNCHANGED
+
+    latest = _select([original, amendment], policy=AccessionPolicy.LATEST_ELIGIBLE)
+    assert latest.status is AccessionSelectionStatus.REFUSED
+    assert latest.refusal_code is AccessionRefusalCode.AMBIGUOUS_LATEST
+
+
+def test_case_c_strictly_later_same_value():
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    first = _obs(start=start, end=end, value=100,
+                 accession="0000320193-27-000202", form="10-Q",
+                 filed=date(2026, 10, 1), cik="320193")
+    second = _obs(start=start, end=end, value=100,
+                  accession="0000320193-27-000203", form="10-Q",
+                  filed=date(2026, 11, 1), cik="320193")
+    result = _select([first, second], policy=AccessionPolicy.LATEST_ELIGIBLE)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000203"
+    assert result.repeated_in_later_filings is True
+    assert result.changed_value_observed is False
+    assert result.restatement_status is RestatementStatus.KNOWN_UNCHANGED
+
+
+def test_case_d_strictly_later_different_value():
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    first = _obs(start=start, end=end, value=100,
+                 accession="0000320193-27-000204", form="10-Q",
+                 filed=date(2026, 10, 1), cik="320193")
+    second = _obs(start=start, end=end, value=200,
+                  accession="0000320193-27-000205", form="10-Q",
+                  filed=date(2026, 11, 1), cik="320193")
+    result = _select([first, second], policy=AccessionPolicy.LATEST_ELIGIBLE)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000205"
+    assert result.changed_value_observed is True
+    assert result.restatement_status is RestatementStatus.CHANGED_OBSERVED
+
+
+def test_case_e_unresolved_middle_history_conflict():
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    earliest_original = _obs(start=start, end=end, value=100,
+                              accession="0000320193-27-000206", form="10-Q",
+                              filed=date(2026, 10, 1), cik="320193")
+    later_a = _obs(start=start, end=end, value=200,
+                   accession="0000320193-27-000207", form="10-Q/A",
+                   filed=date(2026, 12, 1), cik="320193", availability=CUTOFF)
+    later_b = _obs(start=start, end=end, value=300,
+                   accession="0000320193-27-000208", form="10-Q/A",
+                   filed=date(2026, 12, 1), cik="320193", availability=CUTOFF)
+    result = _select([earliest_original, later_a, later_b],
+                     policy=AccessionPolicy.EARLIEST_ORIGINAL)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000206"
+    assert result.changed_value_observed is False
+    assert result.repeated_in_later_filings is False
+    assert result.restatement_status is RestatementStatus.UNKNOWN
+    assert result.restatement_status is not RestatementStatus.KNOWN_UNCHANGED
+    assert len(result.inspected) == 3
+    inspected_accessions = {e.accession_number for e in result.inspected}
+    assert {"0000320193-27-000207", "0000320193-27-000208"} <= inspected_accessions
+
+
+def test_case_f_new_history_cases_are_permutation_invariant():
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    case_a = [
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000210",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193", availability=CUTOFF),
+        _obs(start=start, end=end, value=200, accession="0000320193-27-000211",
+             form="10-Q/A", filed=date(2026, 10, 1), cik="320193", availability=CUTOFF),
+    ]
+    case_b = [
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000212",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193", availability=CUTOFF),
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000213",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193", availability=CUTOFF),
+    ]
+    case_c = [
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000214",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193"),
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000215",
+             form="10-Q", filed=date(2026, 11, 1), cik="320193"),
+    ]
+    case_d = [
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000216",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193"),
+        _obs(start=start, end=end, value=200, accession="0000320193-27-000217",
+             form="10-Q", filed=date(2026, 11, 1), cik="320193"),
+    ]
+    case_e = [
+        _obs(start=start, end=end, value=100, accession="0000320193-27-000218",
+             form="10-Q", filed=date(2026, 10, 1), cik="320193"),
+        _obs(start=start, end=end, value=200, accession="0000320193-27-000219",
+             form="10-Q/A", filed=date(2026, 12, 1), cik="320193", availability=CUTOFF),
+        _obs(start=start, end=end, value=300, accession="0000320193-27-000220",
+             form="10-Q/A", filed=date(2026, 12, 1), cik="320193", availability=CUTOFF),
+    ]
+    cases = [
+        (case_a, AccessionPolicy.EARLIEST_ORIGINAL),
+        (case_b, AccessionPolicy.LATEST_ELIGIBLE),
+        (case_c, AccessionPolicy.LATEST_ELIGIBLE),
+        (case_d, AccessionPolicy.LATEST_ELIGIBLE),
+        (case_e, AccessionPolicy.EARLIEST_ORIGINAL),
+    ]
+    for observations, policy in cases:
+        baseline = _select(observations, policy=policy)
+        orders = list(permutations(observations))
+        for order in orders:
+            assert _select(list(order), policy=policy) == baseline
+        assert len(orders) > 0
 
 
 def test_filed_tie_breaks_equal_availability():

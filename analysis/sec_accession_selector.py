@@ -34,6 +34,12 @@ Grouping never merges different issuers, taxonomies, concepts, units, economic
 periods or dimensional contexts. ``fy``/``fp`` are preserved as evidence but are
 not economic-period identity. The result is immutable and refuses rather than
 selecting arbitrarily.
+
+History flags never infer chronology from accession order. A distinct-accession
+pair with identical ``(availability, filed)`` is chronologically unresolved:
+same values are not proof of repetition, and differing values are an unresolved
+conflict that forces ``UNKNOWN``. ``KNOWN_UNCHANGED`` additionally requires at
+least two distinct accessions and no unresolved equal-ordering pair.
 """
 
 from __future__ import annotations
@@ -377,35 +383,68 @@ def _order_key(obs: FilingFactObservation) -> tuple[datetime, date]:
     return (obs.availability, obs.provenance.filed)  # type: ignore[return-value]
 
 
-def _history_flags(candidates: Sequence[FilingFactObservation]) -> tuple[bool, bool]:
-    """Return (repeated_in_later_filings, changed_value_observed).
+@dataclass(frozen=True)
+class _HistoryAssessment:
+    repeated: bool
+    changed: bool
+    chronology_sufficient: bool
+    unresolved_conflict: bool
 
-    ``repeated`` means the same value appears in more than one distinct
-    accession. ``changed`` means a strictly later eligible accession reports a
-    different value. Same-ordering conflicting values are handled by refusal,
-    not by pretending one is later.
+
+def _history_assessment(candidates: Sequence[FilingFactObservation]) -> _HistoryAssessment:
+    """Assess chronology without inventing an order for tied accessions.
+
+    A pair contributes to ``repeated``/``changed`` only when one accession has a
+    strictly greater ``(availability, filed)`` ordering key. A distinct-accession
+    pair with identical ordering metadata is chronologically unresolved: same
+    values do not prove repetition, and different values are an unresolved
+    conflict that forces ``UNKNOWN`` and suppresses confirmed repeated/changed
+    claims. Accession lexical order is never used as chronology.
     """
     ordered = sorted(candidates, key=_order_key)
-    repeated = False
-    changed = False
+    strict_same = False
+    strict_different = False
+    equal_order_same = False
+    equal_order_different = False
+
     for i, earlier in enumerate(ordered):
         for later in ordered[i + 1:]:
             same_value = _safe_float(earlier.value) == _safe_float(later.value)
+            earlier_key = _order_key(earlier)
+            later_key = _order_key(later)
+            if earlier_key < later_key:
+                if same_value:
+                    strict_same = True
+                else:
+                    strict_different = True
+                continue
+            if later.provenance.accession_number == earlier.provenance.accession_number:
+                # Same accession is not a distinct-accession comparison.
+                continue
             if same_value:
-                if earlier.provenance.accession_number != later.provenance.accession_number:
-                    repeated = True
-            elif _order_key(earlier) < _order_key(later):
-                changed = True
-    return repeated, changed
+                equal_order_same = True
+            else:
+                equal_order_different = True
+
+    unresolved_conflict = equal_order_different
+    chronology_sufficient = not (equal_order_same or equal_order_different)
+    return _HistoryAssessment(
+        repeated=strict_same and not unresolved_conflict,
+        changed=strict_different and not unresolved_conflict,
+        chronology_sufficient=chronology_sufficient,
+        unresolved_conflict=unresolved_conflict,
+    )
 
 
 def _restatement_status(
-    changed: bool, candidates: Sequence[FilingFactObservation]
+    assessment: _HistoryAssessment, candidates: Sequence[FilingFactObservation]
 ) -> RestatementStatus:
-    if changed:
+    if assessment.unresolved_conflict:
+        return RestatementStatus.UNKNOWN
+    if assessment.changed:
         return RestatementStatus.CHANGED_OBSERVED
     accessions = {c.provenance.accession_number for c in candidates}
-    if len(accessions) >= 2:
+    if assessment.chronology_sufficient and len(accessions) >= 2:
         return RestatementStatus.KNOWN_UNCHANGED
     return RestatementStatus.UNKNOWN
 
@@ -661,7 +700,7 @@ def select_accession_per_period(
     for obs in group:
         unique.setdefault(_identity(obs), obs)
     candidates = tuple(unique.values())
-    repeated, changed = _history_flags(candidates)
+    history = _history_assessment(candidates)
 
     if policy_enum is AccessionPolicy.LATEST_ELIGIBLE:
         ordered = sorted(candidates, key=_order_key)
@@ -680,8 +719,8 @@ def select_accession_per_period(
                 period_end=period_end,
                 inspected=inspected,
                 rejected=rejected,
-                repeated=repeated,
-                changed=changed,
+                repeated=history.repeated,
+                changed=history.changed,
             )
         # Accession order only picks one representative among already-proven
         # equivalent values; it never resolves a value conflict.
@@ -711,8 +750,8 @@ def select_accession_per_period(
                 period_end=period_end,
                 inspected=inspected,
                 rejected=rejected,
-                repeated=repeated,
-                changed=changed,
+                repeated=history.repeated,
+                changed=history.changed,
             )
         ordered = sorted(originals, key=_order_key)
         earliest_key = _order_key(ordered[0])
@@ -730,8 +769,8 @@ def select_accession_per_period(
                 period_end=period_end,
                 inspected=inspected,
                 rejected=rejected,
-                repeated=repeated,
-                changed=changed,
+                repeated=history.repeated,
+                changed=history.changed,
             )
         # Accession order only picks one representative among already-proven
         # equivalent values; it never resolves a value conflict.
@@ -749,9 +788,9 @@ def select_accession_per_period(
         period_end=period_end,
         selected=selected,
         selected_evidence=_evidence(selected),
-        repeated_in_later_filings=repeated,
-        changed_value_observed=changed,
-        restatement_status=_restatement_status(changed, candidates),
+        repeated_in_later_filings=history.repeated,
+        changed_value_observed=history.changed,
+        restatement_status=_restatement_status(history, candidates),
         inspected=_sorted_evidence(inspected),
         rejected=_dedupe_rejections(rejected),
         refusal_code=None,
