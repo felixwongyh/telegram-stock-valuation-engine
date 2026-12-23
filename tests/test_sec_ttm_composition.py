@@ -66,12 +66,15 @@ def _obs(
 
 
 def _calendar_triple():
-    fy = _obs(start=date(2023, 1, 1), end=date(2023, 12, 31), value=1000, form="10-K",
-              filed=date(2024, 2, 15), acc="0000320193-24-000010")
-    cy = _obs(start=date(2024, 1, 1), end=date(2024, 9, 30), value=800,
-              filed=date(2024, 10, 20), acc="0000320193-24-000020")
-    py = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=700,
-              filed=date(2023, 10, 20), acc="0000320193-23-000030")
+    # Non-leap years keep the current and prior YTD durations exactly equal
+    # (T247). A leap-year current YTD would be one day longer than its prior
+    # comparable YTD and must be refused, not composed.
+    fy = _obs(start=date(2022, 1, 1), end=date(2022, 12, 31), value=1000, form="10-K",
+              filed=date(2023, 2, 15), acc="0000320193-23-000010")
+    cy = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+              filed=date(2023, 10, 20), acc="0000320193-23-000020")
+    py = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=700,
+              filed=date(2022, 10, 20), acc="0000320193-22-000030")
     return fy, cy, py
 
 
@@ -94,8 +97,8 @@ def test_valid_calendar_year_composes():
     assert r.status is TtmCompositionStatus.COMPOSED
     c = r.composition
     assert c.value == pytest.approx(1100.0)  # 800 + 1000 - 700
-    assert c.ttm_start == date(2023, 10, 1)
-    assert c.ttm_end == date(2024, 9, 30)
+    assert c.ttm_start == date(2022, 10, 1)
+    assert c.ttm_end == date(2023, 9, 30)
     assert c.unit == "USD"
     assert c.currency == "USD"
     assert c.method == METHOD_YTD_PLUS_PRIOR_FY_MINUS_PRIOR_YTD
@@ -104,38 +107,38 @@ def test_valid_calendar_year_composes():
 
 
 def test_valid_non_calendar_fiscal_year_composes():
-    fy = _obs(start=date(2022, 7, 1), end=date(2023, 6, 30), value=1200, form="10-K",
-              filed=date(2023, 8, 15), acc="0000320193-23-000100")
-    cy = _obs(start=date(2023, 7, 1), end=date(2024, 3, 31), value=900,
-              filed=date(2024, 5, 10), acc="0000320193-24-000200")
-    py = _obs(start=date(2022, 7, 1), end=date(2023, 3, 31), value=850,
-              filed=date(2023, 5, 10), acc="0000320193-23-000300")
+    fy = _obs(start=date(2021, 7, 1), end=date(2022, 6, 30), value=1200, form="10-K",
+              filed=date(2022, 8, 15), acc="0000320193-22-000100")
+    cy = _obs(start=date(2022, 7, 1), end=date(2023, 3, 31), value=900,
+              filed=date(2023, 5, 10), acc="0000320193-23-000200")
+    py = _obs(start=date(2021, 7, 1), end=date(2022, 3, 31), value=850,
+              filed=date(2022, 5, 10), acc="0000320193-22-000300")
     r = _compose([fy, cy, py])
     assert r.status is TtmCompositionStatus.COMPOSED
     assert r.composition.value == pytest.approx(1250.0)  # 900 + 1200 - 850
-    assert (r.composition.ttm_start, r.composition.ttm_end) == (date(2023, 4, 1), date(2024, 3, 31))
+    assert (r.composition.ttm_start, r.composition.ttm_end) == (date(2022, 4, 1), date(2023, 3, 31))
 
 
 def test_valid_52_53_week_exact_alignment_composes():
-    # FY ends 2023-12-30; current YTD ends 2024-09-28; prior comparable ends 2023-09-28.
-    fy = _obs(start=date(2022, 12, 31), end=date(2023, 12, 30), value=1000, form="10-K",
-              filed=date(2024, 2, 10), acc="0000320193-24-000011")
-    cy = _obs(start=date(2023, 12, 31), end=date(2024, 9, 28), value=810,
-              filed=date(2024, 10, 20), acc="0000320193-24-000021")
-    py = _obs(start=date(2022, 12, 31), end=date(2023, 9, 28), value=705,
-              filed=date(2023, 10, 20), acc="0000320193-23-000031")
+    # FY ends 2022-12-30; current YTD ends 2023-09-28; prior comparable ends 2022-09-28.
+    fy = _obs(start=date(2021, 12, 31), end=date(2022, 12, 30), value=1000, form="10-K",
+              filed=date(2023, 2, 10), acc="0000320193-23-000011")
+    cy = _obs(start=date(2022, 12, 31), end=date(2023, 9, 28), value=810,
+              filed=date(2023, 10, 20), acc="0000320193-23-000021")
+    py = _obs(start=date(2021, 12, 31), end=date(2022, 9, 28), value=705,
+              filed=date(2022, 10, 20), acc="0000320193-22-000031")
     r = _compose([fy, cy, py])
     assert r.status is TtmCompositionStatus.COMPOSED
     assert r.composition.value == pytest.approx(1105.0)
 
 
 def test_52_53_week_misalignment_refused():
-    fy = _obs(start=date(2022, 12, 31), end=date(2023, 12, 30), value=1000, form="10-K",
-              filed=date(2024, 2, 10), acc="0000320193-24-000011")
-    cy = _obs(start=date(2023, 12, 31), end=date(2024, 9, 28), value=810,
-              filed=date(2024, 10, 20), acc="0000320193-24-000021")
-    py = _obs(start=date(2022, 12, 31), end=date(2023, 9, 30), value=705,  # 2 days off
-              filed=date(2023, 10, 20), acc="0000320193-23-000031")
+    fy = _obs(start=date(2021, 12, 31), end=date(2022, 12, 30), value=1000, form="10-K",
+              filed=date(2023, 2, 10), acc="0000320193-23-000011")
+    cy = _obs(start=date(2022, 12, 31), end=date(2023, 9, 28), value=810,
+              filed=date(2023, 10, 20), acc="0000320193-23-000021")
+    py = _obs(start=date(2021, 12, 31), end=date(2022, 9, 30), value=705,  # 2 days off
+              filed=date(2022, 10, 20), acc="0000320193-22-000031")
     _assert_refused(_compose([fy, cy, py]), TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
 
 
@@ -190,15 +193,15 @@ def test_exact_duplicate_collapses_and_composes():
 
 def test_distinct_same_value_same_period_refused():
     fy, cy, py = _calendar_triple()
-    cy2 = _obs(start=date(2024, 1, 1), end=date(2024, 9, 30), value=800,
-               filed=date(2024, 10, 20), acc="0000320193-24-000099")  # different accession, same value
+    cy2 = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+               filed=date(2023, 10, 20), acc="0000320193-23-000099")  # different accession, same value
     _assert_refused(_compose([fy, cy, cy2, py]), TtmRefusalCode.AMBIGUOUS_DUPLICATE)
 
 
 def test_distinct_conflicting_value_refused():
     fy, cy, py = _calendar_triple()
-    cy2 = _obs(start=date(2024, 1, 1), end=date(2024, 9, 30), value=999,
-               filed=date(2024, 10, 20), acc="0000320193-24-000099")
+    cy2 = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=999,
+               filed=date(2023, 10, 20), acc="0000320193-23-000099")
     _assert_refused(_compose([fy, cy, cy2, py]), TtmRefusalCode.CONFLICTING_VALUES)
 
 
@@ -207,15 +210,15 @@ def test_distinct_conflicting_value_refused():
 # ---------------------------------------------------------------------------
 def test_amendment_constituent_refused():
     fy, cy, _py = _calendar_triple()
-    amended = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=700, form="10-Q/A",
-                   filed=date(2023, 10, 20), acc="0000320193-23-000031")
+    amended = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=700, form="10-Q/A",
+                   filed=date(2022, 10, 20), acc="0000320193-22-000031")
     _assert_refused(_compose([fy, cy, amended]), TtmRefusalCode.AMENDMENT_NOT_ORIGINAL)
 
 
 def test_unknown_amendment_role_refused():
     fy, cy, _py = _calendar_triple()
-    unknown = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=700, form="SC 13G",
-                   filed=date(2023, 10, 20), acc="0000320193-23-000031")
+    unknown = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=700, form="SC 13G",
+                   filed=date(2022, 10, 20), acc="0000320193-22-000031")
     _assert_refused(_compose([fy, cy, unknown]),
                     TtmRefusalCode.AMENDMENT_UNKNOWN, TtmRefusalCode.OBSERVATION_INVALID)
 
@@ -226,8 +229,8 @@ def test_unknown_amendment_role_refused():
 def test_post_cutoff_observation_excluded_then_incomplete_refused():
     fy, _cy, py = _calendar_triple()
     # current YTD becomes available only after the cutoff -> dropped -> incomplete
-    late = _obs(start=date(2024, 1, 1), end=date(2024, 9, 30), value=800,
-                filed=date(2024, 10, 20), acc="0000320193-24-000020",
+    late = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+                filed=date(2023, 10, 20), acc="0000320193-23-000020",
                 availability=datetime(2026, 6, 1, tzinfo=UTC))
     _assert_refused(_compose([fy, late, py]), TtmRefusalCode.NOT_AVAILABLE_AT_CUTOFF,
                     TtmRefusalCode.MISSING_CURRENT_YTD, TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
@@ -319,16 +322,82 @@ def test_non_empty_dimensions_refused():
 # ---------------------------------------------------------------------------
 def test_prior_ytd_not_aligned_to_prior_fy_start_refused():
     fy, cy, _ = _calendar_triple()
-    py_shifted = _obs(start=date(2023, 2, 1), end=date(2023, 9, 30), value=700,
-                      filed=date(2023, 10, 20), acc="0000320193-23-000030")
+    py_shifted = _obs(start=date(2022, 2, 1), end=date(2022, 9, 30), value=700,
+                      filed=date(2022, 10, 20), acc="0000320193-22-000030")
     _assert_refused(_compose([fy, cy, py_shifted]), TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
 
 
 def test_current_ytd_not_contiguous_refused():
     fy, _, py = _calendar_triple()
-    cy_gap = _obs(start=date(2024, 1, 5), end=date(2024, 9, 30), value=800,
-                  filed=date(2024, 10, 20), acc="0000320193-24-000020")
+    cy_gap = _obs(start=date(2023, 1, 5), end=date(2023, 9, 30), value=800,
+                  filed=date(2023, 10, 20), acc="0000320193-23-000020")
     _assert_refused(_compose([fy, cy_gap, py]), TtmRefusalCode.FISCAL_ALIGNMENT_FAILED)
+
+
+def test_leap_year_unequal_ytd_duration_refused():
+    """T247 counterexample: every start/end rule holds, only durations differ by 1 day."""
+    fy = _obs(start=date(2023, 1, 1), end=date(2023, 12, 31), value=1000, form="10-K",
+              filed=date(2024, 2, 15), acc="0000320193-24-000010")
+    cy = _obs(start=date(2024, 1, 1), end=date(2024, 2, 29), value=200,
+              filed=date(2024, 3, 15), acc="0000320193-24-000020")
+    py = _obs(start=date(2023, 1, 1), end=date(2023, 2, 28), value=150,
+              filed=date(2023, 3, 15), acc="0000320193-23-000030")
+    # The pre-existing exact start/end alignment conditions all hold.
+    assert cy.provenance.period_start == fy.provenance.period_end + timedelta(days=1)
+    assert py.provenance.period_start == fy.provenance.period_start
+    assert py.provenance.period_end == date(2023, 2, 28)
+    assert (cy.provenance.period_end - cy.provenance.period_start) == timedelta(days=59)
+    assert (py.provenance.period_end - py.provenance.period_start) == timedelta(days=58)
+    # Only the YTD duration equality fails.
+    assert (cy.provenance.period_end - cy.provenance.period_start) != (
+        py.provenance.period_end - py.provenance.period_start
+    )
+    r = _compose([fy, cy, py])
+    assert r.status is TtmCompositionStatus.REFUSED
+    assert r.composition is None
+    assert r.refusal is not None
+    assert r.refusal.code is TtmRefusalCode.FISCAL_ALIGNMENT_FAILED
+    assert "duration" in r.refusal.detail.lower()
+
+
+def test_leap_year_equal_ytd_duration_composes():
+    """A leap-year combination with equal YTD durations still composes."""
+    fy = _obs(start=date(2023, 1, 1), end=date(2023, 12, 31), value=1000, form="10-K",
+              filed=date(2024, 2, 15), acc="0000320193-24-000010")
+    cy = _obs(start=date(2024, 1, 1), end=date(2024, 2, 28), value=200,
+              filed=date(2024, 3, 15), acc="0000320193-24-000020")
+    py = _obs(start=date(2023, 1, 1), end=date(2023, 2, 28), value=150,
+              filed=date(2023, 3, 15), acc="0000320193-23-000030")
+    assert (cy.provenance.period_end - cy.provenance.period_start) == (
+        py.provenance.period_end - py.provenance.period_start
+    )
+    r = _compose([fy, cy, py])
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.value == pytest.approx(1050.0)  # 200 + 1000 - 150
+    assert (r.composition.ttm_start, r.composition.ttm_end) == (
+        date(2023, 3, 1), date(2024, 2, 28)
+    )
+    assert any("duration" in line.lower() for line in r.composition.alignment_evidence)
+
+
+def test_unequal_ytd_duration_is_not_silently_skipped():
+    """A duration-mismatched aligned candidate is refused, not bypassed for another fact."""
+    fy = _obs(start=date(2023, 1, 1), end=date(2023, 12, 31), value=1000, form="10-K",
+              filed=date(2024, 2, 15), acc="0000320193-24-000010")
+    cy = _obs(start=date(2024, 1, 1), end=date(2024, 2, 29), value=200,
+              filed=date(2024, 3, 15), acc="0000320193-24-000020")
+    py_shifted = _obs(start=date(2023, 1, 1), end=date(2023, 2, 28), value=150,
+                      filed=date(2023, 3, 15), acc="0000320193-23-000030")
+    # Same start, equal duration, but the wrong (non-shifted) end: not a candidate.
+    py_other = _obs(start=date(2023, 1, 1), end=date(2023, 3, 1), value=151,
+                    filed=date(2023, 4, 15), acc="0000320193-23-000031")
+    r = _compose([fy, cy, py_shifted, py_other])
+    assert r.status is TtmCompositionStatus.REFUSED
+    assert r.composition is None
+    assert r.refusal is not None
+    assert r.refusal.code is TtmRefusalCode.FISCAL_ALIGNMENT_FAILED
+    assert "duration" in r.refusal.detail.lower()
 
 
 # ---------------------------------------------------------------------------

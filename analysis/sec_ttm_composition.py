@@ -19,9 +19,13 @@ Design rules (all fail closed):
 * Only ``AmendmentRole.ORIGINAL`` constituents are accepted.
 * Only consolidated (un-dimensioned) duration facts are accepted.
 * The prior fiscal year must be a complete annual duration (10-K/20-F, 300-400
-  days). The prior comparable YTD must start exactly at the prior FY start; the
-  current YTD must start exactly one day after the prior FY end; the two YTDs
-  must have exactly equal duration lengths. No arbitrary date tolerance.
+  days). The current YTD must start exactly one day after the prior FY end. The
+  prior comparable YTD must start exactly at the prior FY start, end exactly one
+  calendar year before the current YTD end (Feb-29 safe ``_shift_year``), and end
+  strictly before the prior FY end. The current and prior YTD duration lengths
+  must be exactly equal (no tolerance). A candidate triple that satisfies the
+  start/end alignment but has unequal YTD durations is refused, never silently
+  skipped in favour of another candidate.
 * Distinct accessions describing the same period are refused (ambiguous), even
   when their values are identical; conflicting values are refused.
 * The output value is recomputed from the retained constituents — a
@@ -383,6 +387,19 @@ def compose_ttm(
             ]
             if len(prior_ytd) == 1:
                 p_ytd = prior_ytd[0]
+                current_duration = (
+                    cur.provenance.period_end - cur.provenance.period_start
+                )
+                prior_duration = (
+                    p_ytd.provenance.period_end - p_ytd.provenance.period_start
+                )
+                if current_duration != prior_duration:
+                    return _refuse(
+                        TtmRefusalCode.FISCAL_ALIGNMENT_FAILED,
+                        "YTD durations differ: "
+                        f"current={current_duration.days}d "
+                        f"prior={prior_duration.days}d",
+                    )
                 ttm_start = p_ytd.provenance.period_end + timedelta(days=1)
                 ttm_end = cur.provenance.period_end
                 if ttm_start > ttm_end:
@@ -391,6 +408,9 @@ def compose_ttm(
                     f"prior_ytd.start == prior_fy.start ({fy_start})",
                     f"current_ytd.start == prior_fy.end + 1d ({fy_end + timedelta(days=1)})",
                     f"prior_ytd.end == current_ytd.end - 1 calendar year ({expected_prior_end})",
+                    f"prior_ytd.end < prior_fy.end ({p_ytd.provenance.period_end} < {fy_end})",
+                    "current_ytd.duration == prior_ytd.duration "
+                    f"({current_duration.days} days)",
                     f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
                     f"ttm_end = current_ytd.end ({ttm_end})",
                 )
