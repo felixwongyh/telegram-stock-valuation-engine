@@ -26,6 +26,10 @@ Design rules (all fail closed):
   must be exactly equal (no tolerance). A candidate triple that satisfies the
   start/end alignment but has unequal YTD durations is refused, never silently
   skipped in favour of another candidate.
+* If more than one distinct complete (current_ytd, prior_fy, prior_ytd) triple
+  is viable, the composition is refused as ambiguous. Candidate selection never
+  depends on input order; a single exact duplicate collapses and does not create
+  ambiguity.
 * Distinct accessions describing the same period are refused (ambiguous), even
   when their values are identical; conflicting values are refused.
 * The output value is recomputed from the retained constituents — a
@@ -82,6 +86,7 @@ class TtmRefusalCode(str, Enum):
     MISSING_PRIOR_FY = "MISSING_PRIOR_FY"
     MISSING_PRIOR_YTD = "MISSING_PRIOR_YTD"
     AMBIGUOUS_DUPLICATE = "AMBIGUOUS_DUPLICATE"
+    AMBIGUOUS_CANDIDATE = "AMBIGUOUS_CANDIDATE"
     CONFLICTING_VALUES = "CONFLICTING_VALUES"
     PRIOR_FY_NOT_ANNUAL = "PRIOR_FY_NOT_ANNUAL"
     FISCAL_ALIGNMENT_FAILED = "FISCAL_ALIGNMENT_FAILED"
@@ -366,7 +371,7 @@ def compose_ttm(
     if not annual:
         return _refuse(TtmRefusalCode.MISSING_PRIOR_FY, "no complete annual (10-K/20-F) fact")
 
-    aligned: tuple[Any, Any, Any, tuple[str, ...]] | None = None
+    viable: dict[tuple[Any, ...], tuple[Any, Any, Any, tuple[str, ...]]] = {}
     for prior_fy in sorted(annual, key=lambda o: o.provenance.period_end, reverse=True):
         fy_start = prior_fy.provenance.period_start
         fy_end = prior_fy.provenance.period_end
@@ -414,15 +419,22 @@ def compose_ttm(
                     f"ttm_start = prior_ytd.end + 1d ({ttm_start})",
                     f"ttm_end = current_ytd.end ({ttm_end})",
                 )
-                aligned = (cur, prior_fy, p_ytd, evidence)
-                break
+                # A distinct observation set may support more than one viable
+                # triple (e.g. a Q1 and a Q3 current YTD). Collect every one;
+                # never pick by input order.
+                key = (_identity(cur), _identity(prior_fy), _identity(p_ytd))
+                viable[key] = (cur, prior_fy, p_ytd, evidence)
             if len(prior_ytd) > 1:
                 return _refuse(TtmRefusalCode.AMBIGUOUS_DUPLICATE,
                                "multiple prior comparable YTD facts")
-        if aligned is not None:
-            break
 
-    if aligned is None:
+    if len(viable) > 1:
+        return _refuse(
+            TtmRefusalCode.AMBIGUOUS_CANDIDATE,
+            f"{len(viable)} distinct viable (current_ytd, prior_fy, prior_ytd) triples",
+        )
+
+    if not viable:
         # Distinguish the specific missing/misaligned component.
         if not partial:
             return _refuse(TtmRefusalCode.MISSING_CURRENT_YTD, "no current YTD duration fact")
@@ -433,7 +445,7 @@ def compose_ttm(
             "no (current_ytd, prior_fy, prior_ytd) triple satisfies exact alignment",
         )
 
-    current_ytd, prior_fy, prior_ytd, evidence = aligned
+    current_ytd, prior_fy, prior_ytd, evidence = next(iter(viable.values()))
 
     # ---- E. recompute + immutable result -----------------------------
     value = (

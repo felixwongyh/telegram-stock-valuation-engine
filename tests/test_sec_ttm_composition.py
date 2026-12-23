@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime, timedelta
+from itertools import permutations
 
 import pytest
 
@@ -398,6 +399,87 @@ def test_unequal_ytd_duration_is_not_silently_skipped():
     assert r.refusal is not None
     assert r.refusal.code is TtmRefusalCode.FISCAL_ALIGNMENT_FAILED
     assert "duration" in r.refusal.detail.lower()
+
+
+# ---------------------------------------------------------------------------
+# T249 candidate ambiguity
+# ---------------------------------------------------------------------------
+def _two_current_ytd_set():
+    fy = _obs(start=date(2022, 1, 1), end=date(2022, 12, 31), value=1000, form="10-K",
+              filed=date(2023, 2, 15), acc="0000320193-23-000010")
+    q1_cur = _obs(start=date(2023, 1, 1), end=date(2023, 3, 31), value=100,
+                  filed=date(2023, 4, 15), acc="0000320193-23-000020")
+    q3_cur = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=300,
+                  filed=date(2023, 10, 20), acc="0000320193-23-000021")
+    q1_prior = _obs(start=date(2022, 1, 1), end=date(2022, 3, 31), value=80,
+                    filed=date(2022, 4, 15), acc="0000320193-22-000030")
+    q3_prior = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=250,
+                    filed=date(2022, 10, 20), acc="0000320193-22-000031")
+    return [fy, q1_cur, q3_cur, q1_prior, q3_prior]
+
+
+def test_multiple_current_ytd_candidates_refused_ambiguous():
+    r = _compose(_two_current_ytd_set())
+    assert r.status is TtmCompositionStatus.REFUSED
+    assert r.composition is None
+    assert r.refusal is not None
+    assert r.refusal.code is TtmRefusalCode.AMBIGUOUS_CANDIDATE
+    assert not hasattr(r, "value")
+
+
+def test_multiple_current_ytd_candidates_are_order_independent():
+    observations = _two_current_ytd_set()
+    seen = 0
+    for order in permutations(observations):
+        r = _compose(list(order))
+        assert r.status is TtmCompositionStatus.REFUSED
+        assert r.composition is None
+        assert r.refusal is not None
+        assert r.refusal.code is TtmRefusalCode.AMBIGUOUS_CANDIDATE
+        seen += 1
+    assert seen == 120  # 5! deterministic permutations
+
+
+def test_single_current_ytd_candidate_composes():
+    fy, _q1_cur, q3_cur, _q1_prior, q3_prior = _two_current_ytd_set()
+    r = _compose([fy, q3_cur, q3_prior])
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.value == pytest.approx(1050.0)  # 300 + 1000 - 250
+    assert (r.composition.ttm_start, r.composition.ttm_end) == (
+        date(2022, 10, 1), date(2023, 9, 30)
+    )
+
+
+def test_exact_duplicate_current_ytd_still_composes():
+    fy, cy, py = _calendar_triple()
+    r = _compose([fy, cy, py, cy])
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition is not None
+    assert r.composition.value == pytest.approx(1100.0)
+
+
+def test_multiple_prior_fy_candidates_refused_ambiguous():
+    fy2021 = _obs(start=date(2021, 1, 1), end=date(2021, 12, 31), value=900, form="10-K",
+                  filed=date(2022, 2, 15), acc="0000320193-22-000040")
+    fy2022 = _obs(start=date(2022, 1, 1), end=date(2022, 12, 31), value=1000, form="10-K",
+                  filed=date(2023, 2, 15), acc="0000320193-23-000010")
+    q1_cur_2022 = _obs(start=date(2022, 1, 1), end=date(2022, 3, 31), value=90,
+                       filed=date(2022, 4, 15), acc="0000320193-22-000050")
+    q3_cur_2023 = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=300,
+                       filed=date(2023, 10, 20), acc="0000320193-23-000021")
+    q1_prior_2021 = _obs(start=date(2021, 1, 1), end=date(2021, 3, 31), value=70,
+                         filed=date(2021, 4, 15), acc="0000320193-21-000060")
+    q3_prior_2022 = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=250,
+                         filed=date(2022, 10, 20), acc="0000320193-22-000031")
+    observations = [fy2021, fy2022, q1_cur_2022, q3_cur_2023,
+                    q1_prior_2021, q3_prior_2022]
+    for order in (observations, list(reversed(observations))):
+        r = _compose(order)
+        assert r.status is TtmCompositionStatus.REFUSED
+        assert r.composition is None
+        assert r.refusal is not None
+        assert r.refusal.code is TtmRefusalCode.AMBIGUOUS_CANDIDATE
 
 
 # ---------------------------------------------------------------------------
