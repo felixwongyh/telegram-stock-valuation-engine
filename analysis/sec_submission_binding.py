@@ -1,0 +1,277 @@
+"""T267 — SEC submission artifact binding + observation authenticity layer.
+
+Purpose
+-------
+Close the documented T266 input-authenticity gap *without* touching any
+accounting/fiscal-alignment/refusal invariant. This module binds an SEC
+observation to a real *submission artifact* and attests to it with the
+process-local signer (``analysis.sec_artifact_signer``).
+
+Layers kept strictly separate (T267 requirement)
+------------------------------------------------
+1. fiscal progression consistency — ``analysis.sec_ttm_composition`` (T264/T266).
+2. SEC submission provenance — this module validates CIK/accession/form/filing
+   date/primary document against a supplied SEC *Submissions* JSON payload.
+3. accession-to-document binding — the artifact bytes must hash to the declared
+   digest, and the primary document must be the one the submission names.
+4. process-local attestation — :func:`bind_submission_artifact` signs the bound
+   fields; :func:`verify_submission_artifact_binding` re-verifies.
+5. production evidence qualification — **not implemented here** (see below).
+
+A valid fiscal-progression proof does **not** grant SEC authenticity. Only a
+verified :class:`SubmissionArtifactBinding` marks an observation AUTHENTICATED,
+and even that is process-local attestation, not SEC-origin proof.
+
+What this does NOT establish
+----------------------------
+* SEC-origin authentication (a 200 + digest is not proof SEC served it).
+* That the artifact bytes are the *complete* filing (only the fetched artifact).
+* Parsed-fact correctness, valuation linkage, or SOLVED authority.
+* Production readiness. There is no production caller and no qualification.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Optional
+
+from analysis import sec_artifact_signer as signer
+
+_PAYLOAD_VERSION = "T267"
+
+
+class BindingRefusal(str, Enum):
+    MALFORMED_SUBMISSIONS = "MALFORMED_SUBMISSIONS"
+    CIK_MISMATCH = "CIK_MISMATCH"
+    ACCESSION_NOT_FOUND = "ACCESSION_NOT_FOUND"
+    FORM_MISMATCH = "FORM_MISMATCH"
+    FILING_DATE_MISMATCH = "FILING_DATE_MISMATCH"
+    PRIMARY_DOCUMENT_MISMATCH = "PRIMARY_DOCUMENT_MISMATCH"
+    DIGEST_MISMATCH = "DIGEST_MISMATCH"
+    MISSING_FIELD = "MISSING_FIELD"
+    SIGNER_UNAVAILABLE = "SIGNER_UNAVAILABLE"
+
+
+class BindingStatus(str, Enum):
+    BOUND = "BOUND"
+    REFUSED = "REFUSED"
+
+
+class ObservationAuthenticityStatus(str, Enum):
+    AUTHENTICATED = "AUTHENTICATED"
+    UNAUTHENTICATED = "UNAUTHENTICATED"
+    MISMATCH = "MISMATCH"
+
+
+@dataclass(frozen=True)
+class SubmissionArtifactBinding:
+    """Immutable, process-locally attested submission-artifact binding."""
+
+    cik: str
+    accession: str
+    form: str
+    filing_date: str
+    primary_document: str
+    artifact_sha256: str
+    submissions_sha256: str
+    signer_epoch: str
+    signer_generation: str
+    mac: str
+
+    def canonical_payload(self) -> bytes:
+        fields = (
+            _PAYLOAD_VERSION,
+            self.cik,
+            self.accession,
+            self.form,
+            self.filing_date,
+            self.primary_document,
+            self.artifact_sha256,
+            self.submissions_sha256,
+            self.signer_generation,
+        )
+        return "|".join(fields).encode("utf-8")
+
+    def is_authentic(self) -> bool:
+        return _authentic(self)
+
+
+@dataclass(frozen=True)
+class BindingResult:
+    status: BindingStatus
+    binding: Optional[SubmissionArtifactBinding] = None
+    refusal_code: Optional[BindingRefusal] = None
+    reason: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status is BindingStatus.BOUND and self.binding is not None
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _authentic(binding: Any) -> bool:
+    """Module-level authenticity check (immune to subclass ``is_authentic``)."""
+    if not isinstance(binding, SubmissionArtifactBinding):
+        return False
+    if not signer.signer_available():
+        return False
+    if binding.signer_epoch != signer.process_epoch():
+        return False
+    try:
+        payload = binding.canonical_payload()
+    except Exception:
+        return False
+    return signer.verify_payload(payload, binding.mac, binding.signer_epoch)
+
+
+def _refuse(code: BindingRefusal, reason: str) -> BindingResult:
+    return BindingResult(status=BindingStatus.REFUSED, refusal_code=code, reason=reason)
+
+
+def _recent_rows(submissions: Any) -> list[dict[str, Any]]:
+    if not isinstance(submissions, dict):
+        return []
+    filings = submissions.get("filings")
+    if not isinstance(filings, dict):
+        return []
+    recent = filings.get("recent")
+    if not isinstance(recent, dict):
+        return []
+    keys = ("accessionNumber", "form", "filingDate", "primaryDocument")
+    cols = [recent.get(k) for k in keys]
+    if not all(isinstance(c, list) for c in cols):
+        return []
+    n = min(len(c) for c in cols)
+    rows = []
+    for i in range(n):
+        rows.append({k: cols[j][i] for j, k in enumerate(keys)})
+    return rows
+
+
+def bind_submission_artifact(
+    *,
+    cik: str,
+    accession: str,
+    form: str,
+    filing_date: str,
+    primary_document: str,
+    artifact_sha256: str,
+    artifact_bytes: bytes,
+    submissions_bytes: bytes,
+) -> BindingResult:
+    """Validate a submission artifact against SEC Submissions metadata and sign.
+
+    Pure/deterministic given the supplied bytes (no network). Fails closed with
+    a static, value-free reason. Only trusted ingestion code should call this;
+    the signed result is verified with
+    :func:`verify_submission_artifact_binding`.
+    """
+    if not all((cik, accession, form, filing_date, primary_document, artifact_sha256)):
+        return _refuse(BindingRefusal.MISSING_FIELD, "a required binding field is empty")
+    if not signer.signer_available():
+        return _refuse(BindingRefusal.SIGNER_UNAVAILABLE, "process-local signer is unavailable")
+
+    try:
+        submissions = json.loads(submissions_bytes)
+    except Exception:
+        return _refuse(BindingRefusal.MALFORMED_SUBMISSIONS, "submissions payload is not valid JSON")
+    if not isinstance(submissions, dict):
+        return _refuse(BindingRefusal.MALFORMED_SUBMISSIONS, "submissions payload is not an object")
+
+    if str(submissions.get("cik", "")).zfill(10) != str(cik).zfill(10):
+        return _refuse(BindingRefusal.CIK_MISMATCH, "submissions CIK does not match the claimed CIK")
+
+    row = next((r for r in _recent_rows(submissions)
+                if str(r.get("accessionNumber")) == accession), None)
+    if row is None:
+        return _refuse(BindingRefusal.ACCESSION_NOT_FOUND,
+                       "accession is not present in SEC Submissions metadata")
+    if str(row.get("form")) != form:
+        return _refuse(BindingRefusal.FORM_MISMATCH, "submission form does not match")
+    if str(row.get("filingDate")) != filing_date:
+        return _refuse(BindingRefusal.FILING_DATE_MISMATCH, "submission filing date does not match")
+    if str(row.get("primaryDocument")) != primary_document:
+        return _refuse(BindingRefusal.PRIMARY_DOCUMENT_MISMATCH,
+                       "primary document does not match the submission")
+
+    recomputed = _sha256(artifact_bytes)
+    if recomputed != artifact_sha256:
+        return _refuse(BindingRefusal.DIGEST_MISMATCH,
+                       "artifact content digest does not match the declared digest")
+
+    unsigned = SubmissionArtifactBinding(
+        cik=str(cik).zfill(10),
+        accession=accession,
+        form=form,
+        filing_date=filing_date,
+        primary_document=primary_document,
+        artifact_sha256=recomputed,
+        submissions_sha256=_sha256(submissions_bytes),
+        signer_epoch=signer.process_epoch(),
+        signer_generation=signer.signer_generation(),
+        mac="",
+    )
+    mac, epoch = signer._sign(unsigned.canonical_payload())
+    binding = SubmissionArtifactBinding(
+        cik=unsigned.cik,
+        accession=unsigned.accession,
+        form=unsigned.form,
+        filing_date=unsigned.filing_date,
+        primary_document=unsigned.primary_document,
+        artifact_sha256=unsigned.artifact_sha256,
+        submissions_sha256=unsigned.submissions_sha256,
+        signer_epoch=epoch,
+        signer_generation=unsigned.signer_generation,
+        mac=mac,
+    )
+    return BindingResult(status=BindingStatus.BOUND, binding=binding)
+
+
+def verify_submission_artifact_binding(
+    binding: Any,
+    *,
+    artifact_bytes: Optional[bytes] = None,
+) -> bool:
+    """Re-verify a binding (signature + epoch + optional content digest)."""
+    if not _authentic(binding):
+        return False
+    if artifact_bytes is not None and _sha256(artifact_bytes) != binding.artifact_sha256:
+        return False
+    return True
+
+
+def observation_authenticity(observation: Any, binding: Any) -> ObservationAuthenticityStatus:
+    """Map an observation + binding to an authenticity status.
+
+    AUTHENTICATED requires a *verified* binding whose CIK/accession/form match the
+    observation. Fiscal-progression validity is irrelevant here and never
+    substitutes for this check.
+    """
+    if not _authentic(binding):
+        return ObservationAuthenticityStatus.UNAUTHENTICATED
+    prov = getattr(observation, "provenance", None)
+    if prov is None:
+        return ObservationAuthenticityStatus.MISMATCH
+    if (str(getattr(prov, "cik", "")).zfill(10) != binding.cik.zfill(10)
+            or str(getattr(prov, "accession_number", "")) != binding.accession
+            or str(getattr(prov, "form", "")) != binding.form):
+        return ObservationAuthenticityStatus.MISMATCH
+    return ObservationAuthenticityStatus.AUTHENTICATED
+
+
+__all__ = [
+    "BindingRefusal",
+    "BindingResult",
+    "BindingStatus",
+    "ObservationAuthenticityStatus",
+    "SubmissionArtifactBinding",
+    "bind_submission_artifact",
+    "observation_authenticity",
+    "verify_submission_artifact_binding",
+]
