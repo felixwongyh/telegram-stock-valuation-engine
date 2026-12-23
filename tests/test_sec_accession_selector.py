@@ -66,9 +66,22 @@ def _obs(
     return FilingFactObservation(provenance=prov, value=float(value), availability=availability)
 
 
-def _select(observations, *, policy, cutoff=CUTOFF, concept="Revenues", unit="USD"):
+def _select(
+    observations,
+    *,
+    policy,
+    cutoff=CUTOFF,
+    concept="Revenues",
+    unit="USD",
+    selection_filter=None,
+):
     return select_accession_per_period(
-        observations, concept=concept, unit=unit, cutoff=cutoff, policy=policy
+        observations,
+        concept=concept,
+        unit=unit,
+        cutoff=cutoff,
+        policy=policy,
+        selection_filter=selection_filter,
     )
 
 
@@ -771,4 +784,143 @@ def test_invalid_observation_object_is_not_silently_ignored():
     assert result.status is AccessionSelectionStatus.REFUSED
     assert result.selected is None
     assert any(r.reason_code is AccessionRefusalCode.OBSERVATION_INVALID
+               for r in result.rejected)
+
+# ---------------------------------------------------------------------------
+# T261: candidate-only selection_filter
+# ---------------------------------------------------------------------------
+def _filter_pair(*, first_value=100, second_value=100, same_ordering=False):
+    start, end = date(2026, 1, 1), date(2026, 9, 30)
+    first = _obs(start=start, end=end, value=first_value,
+                 accession="0000320193-27-000201", form="10-Q",
+                 filed=date(2026, 10, 1), cik="320193",
+                 availability=CUTOFF if same_ordering else None)
+    second = _obs(start=start, end=end, value=second_value,
+                  accession="0000320193-27-000202", form="10-Q",
+                  filed=date(2026, 10, 1) if same_ordering else date(2026, 11, 1),
+                  cik="320193",
+                  availability=CUTOFF if same_ordering else None)
+    return [first, second]
+
+
+def _first_accession(obs):
+    return obs.provenance.accession_number.endswith("000201")
+
+
+def test_selection_filter_none_matches_unfiltered_selection():
+    observations = _filter_pair(first_value=100, second_value=100)
+    assert _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                   selection_filter=None) == _select(
+        observations, policy=AccessionPolicy.LATEST_ELIGIBLE)
+
+
+def test_selection_filter_selects_earlier_and_preserves_inspected():
+    observations = _filter_pair(first_value=100, second_value=100)
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000201"
+    assert [e.accession_number for e in result.inspected] == [
+        "0000320193-27-000201", "0000320193-27-000202"
+    ]
+    assert any(r.reason_code is AccessionRefusalCode.SELECTION_EXCLUDED
+               and r.accession_number == "0000320193-27-000202"
+               for r in result.rejected)
+    assert result.repeated_in_later_filings is True
+    assert result.changed_value_observed is False
+    assert result.restatement_status is RestatementStatus.KNOWN_UNCHANGED
+
+
+def test_selection_filter_cannot_hide_changed_later_value():
+    observations = _filter_pair(first_value=100, second_value=200)
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000201"
+    assert result.changed_value_observed is True
+    assert result.restatement_status is RestatementStatus.CHANGED_OBSERVED
+    assert any(r.reason_code is AccessionRefusalCode.SELECTION_EXCLUDED
+               and r.accession_number == "0000320193-27-000202"
+               for r in result.rejected)
+
+
+def test_selection_filter_no_match_refuses_without_selection():
+    observations = _filter_pair()
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=lambda obs: False)
+    assert result.status is AccessionSelectionStatus.REFUSED
+    assert result.refusal_code is AccessionRefusalCode.NO_SELECTABLE_CANDIDATE
+    assert result.selected is None
+    assert len(result.inspected) == 2
+    assert {r.reason_code for r in result.rejected} == {
+        AccessionRefusalCode.SELECTION_EXCLUDED
+    }
+
+
+def test_selection_filter_equal_ordering_remains_unresolved():
+    observations = _filter_pair(first_value=100, second_value=100,
+                                same_ordering=True)
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.repeated_in_later_filings is False
+    assert result.changed_value_observed is False
+    assert result.restatement_status is RestatementStatus.UNKNOWN
+
+
+def test_selection_filter_does_not_hide_invalid_or_unknown_availability():
+    observations = _filter_pair()
+    naive = _obs(start=date(2026, 1, 1), end=date(2026, 9, 30), value=500,
+                 accession="0000320193-27-000203", form="10-Q",
+                 filed=date(2026, 10, 1), cik="320193",
+                 availability=datetime(2026, 10, 15))
+    observations.append(naive)
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert any(r.reason_code in {
+        AccessionRefusalCode.AVAILABILITY_UNKNOWN,
+        AccessionRefusalCode.OBSERVATION_INVALID,
+    } and r.accession_number == "0000320193-27-000203"
+               for r in result.rejected)
+
+
+def test_selection_filter_post_cutoff_malformed_excluded_before_validation():
+    observations = _filter_pair()
+    future = _obs(start=date(2026, 1, 1), end=date(2026, 9, 30),
+                  value=float("nan"), accession="0000320193-27-000204",
+                  form="10-Q", filed=date(2026, 12, 1), cik="320193",
+                  availability=datetime(2027, 2, 1, tzinfo=UTC))
+    observations.append(future)
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert all(e.accession_number != "0000320193-27-000204"
+               for e in result.inspected)
+    assert any(r.reason_code is AccessionRefusalCode.POST_CUTOFF
+               and r.accession_number == "0000320193-27-000204"
+               for r in result.rejected)
+
+
+def test_selection_filter_permutations_are_deterministic():
+    observations = _filter_pair(first_value=100, second_value=200)
+    baseline = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                       selection_filter=_first_accession)
+    for order in permutations(observations):
+        assert _select(list(order), policy=AccessionPolicy.LATEST_ELIGIBLE,
+                       selection_filter=_first_accession) == baseline
+
+
+def test_selection_filter_exact_duplicates_are_deterministic():
+    observations = _filter_pair(first_value=100, second_value=100)
+    observations.append(observations[0])
+    result = _select(observations, policy=AccessionPolicy.LATEST_ELIGIBLE,
+                     selection_filter=_first_accession)
+    assert result.status is AccessionSelectionStatus.SELECTED
+    assert result.selected is not None
+    assert result.selected.accession_number == "0000320193-27-000201"
+    assert any(r.reason_code is AccessionRefusalCode.SELECTION_EXCLUDED
+               and r.accession_number == "0000320193-27-000202"
                for r in result.rejected)

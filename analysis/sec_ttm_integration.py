@@ -548,35 +548,107 @@ def select_triple_and_compose(
     fy_history = _history_for(supplied, triple, role="FY")
     cur_history = _history_for(supplied, triple, role="CUR")
     py_history = _history_for(supplied, triple, role="PY")
-    fy_sel = select_accession_per_period(
-        fy_history, concept=requested_concept, unit=requested_unit,
-        cutoff=cutoff, policy=policy,
-    )
-    cur_sel = select_accession_per_period(
-        cur_history, concept=requested_concept, unit=requested_unit,
-        cutoff=cutoff, policy=policy,
-    )
-    py_sel = select_accession_per_period(
-        py_history, concept=requested_concept, unit=requested_unit,
-        cutoff=cutoff, policy=policy,
-    )
-    selections = (fy_sel, cur_sel, py_sel)
 
-    for role, sel in (("FY", fy_sel), ("CUR", cur_sel), ("PY", py_sel)):
-        if sel.status is not AccessionSelectionStatus.SELECTED:
+    if mode_enum is TtmIntegrationMode.CURRENT:
+        # CURRENT anchors on the unfiltered latest CUR. FY/PY constraints apply
+        # only to candidate selection; their full histories remain in the
+        # selector's inspected/rejected/chronology assessment.
+        cur_sel = select_accession_per_period(
+            cur_history, concept=requested_concept, unit=requested_unit,
+            cutoff=cutoff, policy=AccessionPolicy.LATEST_ELIGIBLE,
+        )
+        if cur_sel.status is not AccessionSelectionStatus.SELECTED:
             return _refused(
                 mode=mode_enum,
                 cutoff=cutoff,
                 policy=policy.value,
                 vintage=vintage,
                 code=(
-                    sel.refusal_code.value
-                    if sel.refusal_code
+                    cur_sel.refusal_code.value
+                    if cur_sel.refusal_code
                     else TtmIntegrationRefusalCode.SELECTOR_REFUSED
                 ),
-                reason=f"{role} selector refused: {sel.refusal_reason or 'unknown reason'}",
-                selections=selections,
+                reason=f"CUR selector refused: {cur_sel.refusal_reason or 'unknown reason'}",
+                selections=(cur_sel,),
             )
+        cur_anchor = cur_sel.selected
+        assert cur_anchor is not None
+        fy_sel = select_accession_per_period(
+            fy_history,
+            concept=requested_concept,
+            unit=requested_unit,
+            cutoff=cutoff,
+            policy=AccessionPolicy.LATEST_ELIGIBLE,
+            selection_filter=(
+                lambda candidate: candidate.provenance.filed
+                <= cur_anchor.provenance.filed
+            ),
+        )
+        py_sel = select_accession_per_period(
+            py_history,
+            concept=requested_concept,
+            unit=requested_unit,
+            cutoff=cutoff,
+            policy=AccessionPolicy.LATEST_ELIGIBLE,
+            selection_filter=(
+                lambda candidate: candidate.provenance.accession_number
+                == cur_anchor.provenance.accession_number
+            ),
+        )
+        selections = (fy_sel, cur_sel, py_sel)
+        for role, sel in (("FY", fy_sel), ("PY", py_sel)):
+            if sel.status is not AccessionSelectionStatus.SELECTED:
+                if sel.refusal_code is AccessionRefusalCode.NO_SELECTABLE_CANDIDATE:
+                    mapped = (
+                        TtmIntegrationRefusalCode.INCOMPATIBLE_VINTAGE
+                        if role == "FY"
+                        else TtmIntegrationRefusalCode.MISSING_PRIOR_COMPARABLE_YTD
+                    )
+                else:
+                    mapped = sel.refusal_code.value if sel.refusal_code else (
+                        TtmIntegrationRefusalCode.SELECTOR_REFUSED
+                    )
+                return _refused(
+                    mode=mode_enum,
+                    cutoff=cutoff,
+                    policy=policy.value,
+                    vintage=vintage,
+                    code=mapped,
+                    reason=f"{role} constrained selector refused: "
+                           f"{sel.refusal_reason or 'unknown reason'}",
+                    selections=selections,
+                )
+    else:
+        # BACKTEST is unchanged: EARLIEST_ORIGINAL for each constituent, with
+        # no CUR/PY same-accession constraint.
+        fy_sel = select_accession_per_period(
+            fy_history, concept=requested_concept, unit=requested_unit,
+            cutoff=cutoff, policy=policy,
+        )
+        cur_sel = select_accession_per_period(
+            cur_history, concept=requested_concept, unit=requested_unit,
+            cutoff=cutoff, policy=policy,
+        )
+        py_sel = select_accession_per_period(
+            py_history, concept=requested_concept, unit=requested_unit,
+            cutoff=cutoff, policy=policy,
+        )
+        selections = (fy_sel, cur_sel, py_sel)
+        for role, sel in (("FY", fy_sel), ("CUR", cur_sel), ("PY", py_sel)):
+            if sel.status is not AccessionSelectionStatus.SELECTED:
+                return _refused(
+                    mode=mode_enum,
+                    cutoff=cutoff,
+                    policy=policy.value,
+                    vintage=vintage,
+                    code=(
+                        sel.refusal_code.value
+                        if sel.refusal_code
+                        else TtmIntegrationRefusalCode.SELECTOR_REFUSED
+                    ),
+                    reason=f"{role} selector refused: {sel.refusal_reason or 'unknown reason'}",
+                    selections=selections,
+                )
 
     fy_obs = fy_sel.selected
     cur_obs = cur_sel.selected

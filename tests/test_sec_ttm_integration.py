@@ -16,7 +16,7 @@ import pytest
 from dataclasses import FrozenInstanceError
 
 from analysis.metric_reconciliation import CanonicalMetric
-from analysis.sec_accession_selector import RestatementStatus
+from analysis.sec_accession_selector import AccessionRefusalCode, RestatementStatus
 from analysis.sec_ttm_integration import (
     TtmCompositionWithSelection,
     TtmIntegrationMode,
@@ -579,3 +579,143 @@ def test_unknown_amendment_role_never_original():
     result = _run(observations, mode=TtmIntegrationMode.BACKTEST)
     assert result.status is TtmIntegrationStatus.REFUSED
     assert result.composition is None
+
+# ---------------------------------------------------------------------------
+# T261: CURRENT accession-constrained FY/PY selection
+# ---------------------------------------------------------------------------
+def _later_fy(value=1000, accession="0000320193-26-000003", filed=date(2026, 12, 1)):
+    return _obs(start=date(2025, 1, 1), end=date(2025, 12, 31), value=value,
+                accession=accession, form="10-K", filed=filed, cik="320193",
+                availability=CUTOFF)
+
+
+def _later_py(value=250, accession="0000320193-26-000004", filed=date(2026, 12, 15)):
+    return _obs(start=date(2025, 1, 1), end=date(2025, 9, 30), value=value,
+                accession=accession, form="10-Q", filed=filed, cik="320193",
+                availability=CUTOFF)
+
+
+def test_current_selects_earlier_fy_before_cur():
+    observations = _minimal_triple() + [_later_fy()]
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.value == pytest.approx(1050)
+    fy = result.selections[0]
+    assert fy.selected is not None
+    assert fy.selected.accession_number == "0000320193-26-000001"
+    assert any(e.accession_number == "0000320193-26-000003" for e in fy.inspected)
+    assert any(r.reason_code is AccessionRefusalCode.SELECTION_EXCLUDED
+               and r.accession_number == "0000320193-26-000003"
+               for r in fy.rejected)
+    assert result.repeated_history is True
+    assert result.changed_history is False
+
+
+def test_current_changed_later_fy_refuses_vintage_changed_value():
+    observations = _minimal_triple() + [_later_fy(value=1100)]
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == TtmIntegrationRefusalCode.VINTAGE_CHANGED_VALUE.value
+    assert result.selections[0].selected is not None
+    assert result.selections[0].selected.accession_number == "0000320193-26-000001"
+    assert result.changed_history is True
+
+
+def test_current_selects_py_from_cur_accession_with_later_identical_py():
+    observations = _minimal_triple() + [_later_py()]
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.value == pytest.approx(1050)
+    cur, py = result.selections[1], result.selections[2]
+    assert cur.selected is not None and py.selected is not None
+    assert py.selected.accession_number == cur.selected.accession_number
+    assert py.selected.accession_number == "0000320193-26-000002"
+    assert any(e.accession_number == "0000320193-26-000004" for e in py.inspected)
+    assert any(r.reason_code is AccessionRefusalCode.SELECTION_EXCLUDED
+               and r.accession_number == "0000320193-26-000004"
+               for r in py.rejected)
+    assert result.repeated_history is True
+    assert result.changed_history is False
+
+
+def test_current_changed_later_py_refuses_vintage_changed_value():
+    observations = _minimal_triple() + [_later_py(value=300)]
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == TtmIntegrationRefusalCode.VINTAGE_CHANGED_VALUE.value
+    py = result.selections[2]
+    assert py.selected is not None
+    assert py.selected.accession_number == "0000320193-26-000002"
+    assert result.changed_history is True
+
+
+def test_current_no_fy_filed_before_cur_refuses():
+    observations = _minimal_triple()
+    observations[0] = _later_fy(filed=date(2026, 12, 1))
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == TtmIntegrationRefusalCode.INCOMPATIBLE_VINTAGE.value
+    assert len(result.selections) == 3
+    assert result.selections[0].refusal_code is AccessionRefusalCode.NO_SELECTABLE_CANDIDATE
+
+
+def test_current_no_py_in_cur_accession_refuses():
+    observations = _minimal_triple()
+    observations[2] = _later_py(accession="0000320193-26-000005",
+                                filed=date(2026, 10, 15))
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == TtmIntegrationRefusalCode.MISSING_PRIOR_COMPARABLE_YTD.value
+    assert result.selections[2].refusal_code is AccessionRefusalCode.NO_SELECTABLE_CANDIDATE
+
+
+def test_current_multiple_fy_before_cur_preserves_ambiguity():
+    observations = _minimal_triple() + [_later_fy(
+        value=1100, accession="0000320193-26-000006", filed=date(2026, 2, 15))]
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == "AMBIGUOUS_LATEST"
+
+
+def test_current_multiple_py_in_cur_accession_preserves_ambiguity():
+    observations = _minimal_triple()
+    observations.append(_obs(
+        start=date(2025, 1, 1), end=date(2025, 9, 30), value=300,
+        accession="0000320193-26-000002", form="10-Q",
+        filed=date(2026, 10, 15), cik="320193", availability=CUTOFF,
+    ))
+    result = _run(observations)
+    assert result.status is TtmIntegrationStatus.REFUSED
+    assert result.composition is None
+    assert result.refusal_code == "AMBIGUOUS_LATEST"
+
+
+def test_backtest_remains_unconstrained_by_current_rules():
+    observations = _minimal_triple() + [_later_fy(), _later_py()]
+    result = _run(observations, mode=TtmIntegrationMode.BACKTEST)
+    assert result.status is TtmIntegrationStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.composition.value == pytest.approx(1050)
+    fy, cur, py = result.selections
+    assert fy.selected is not None and cur.selected is not None and py.selected is not None
+    assert fy.selected.accession_number == "0000320193-26-000001"
+    assert cur.selected.accession_number == "0000320193-26-000002"
+    assert py.selected.accession_number == "0000320193-26-000002"
+
+
+def test_new_fy_py_cases_are_input_order_invariant():
+    cases = [
+        _minimal_triple() + [_later_fy()],
+        _minimal_triple() + [_later_py()],
+    ]
+    for observations in cases:
+        baseline = _run(observations)
+        for order in permutations(observations):
+            assert _run(list(order)) == baseline

@@ -45,7 +45,7 @@ least two distinct accessions and no unresolved equal-ordering pair.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -110,6 +110,8 @@ class AccessionRefusalCode(str, Enum):
     MULTIPLE_CANDIDATE_GROUPS = "MULTIPLE_CANDIDATE_GROUPS"
     AMBIGUOUS_LATEST = "AMBIGUOUS_LATEST"
     AMBIGUOUS_EARLIEST = "AMBIGUOUS_EARLIEST"
+    SELECTION_EXCLUDED = "SELECTION_EXCLUDED"
+    NO_SELECTABLE_CANDIDATE = "NO_SELECTABLE_CANDIDATE"
 
 
 @dataclass(frozen=True)
@@ -551,6 +553,7 @@ def select_accession_per_period(
     unit: str,
     cutoff: datetime,
     policy: AccessionPolicy | str,
+    selection_filter: Callable[[FilingFactObservation], bool] | None = None,
 ) -> AccessionSelection:
     """Select one accession for a single economic period.
 
@@ -559,6 +562,12 @@ def select_accession_per_period(
     taxonomy, unit, period or dimensional context, the result is REFUSED rather
     than merging distinct facts. Exact duplicates are collapsed only for
     selection; every evidence record is retained.
+
+    ``selection_filter`` constrains which already-valid eligible candidates may
+    be selected. It does not reduce the full period history used for inspected
+    evidence, rejected alternatives, changed/repeated flags or chronology
+    assessment. A candidate excluded only by the filter is retained in
+    ``inspected`` and is recorded with ``SELECTION_EXCLUDED``.
     """
     requested_concept = str(concept) if concept is not None else ""
     requested_unit = str(unit) if unit is not None else ""
@@ -599,6 +608,15 @@ def select_accession_per_period(
             cutoff=cutoff,
             code=AccessionRefusalCode.INVALID_POLICY,
             detail=f"unsupported policy {policy!r}",
+        )
+    if selection_filter is not None and not callable(selection_filter):
+        return _refused(
+            policy=policy_enum,
+            requested_concept=requested_concept,
+            requested_unit=requested_unit,
+            cutoff=cutoff,
+            code=AccessionRefusalCode.INVALID_REQUEST,
+            detail="selection_filter must be callable or None",
         )
 
     requested_taxonomy, requested_local = _split_concept(requested_concept)
@@ -701,11 +719,59 @@ def select_accession_per_period(
         unique.setdefault(_identity(obs), obs)
     candidates = tuple(unique.values())
     history = _history_assessment(candidates)
+    selectable: tuple[FilingFactObservation, ...] = candidates
+    if selection_filter is not None:
+        selectable_list: list[FilingFactObservation] = []
+        for candidate in candidates:
+            try:
+                keep = bool(selection_filter(candidate))
+            except Exception as exc:  # fail closed if caller filter misbehaves
+                return _refused(
+                    policy=policy_enum,
+                    requested_concept=requested_concept,
+                    requested_unit=requested_unit,
+                    cutoff=cutoff,
+                    code=AccessionRefusalCode.INVALID_REQUEST,
+                    detail=f"selection_filter failed: {type(exc).__name__}",
+                    issuer_cik=issuer_cik,
+                    period_start=period_start,
+                    period_end=period_end,
+                    inspected=inspected,
+                    rejected=rejected,
+                    repeated=history.repeated,
+                    changed=history.changed,
+                )
+            if keep:
+                selectable_list.append(candidate)
+            else:
+                rejected.append(_rejection_from_obs(
+                    candidate,
+                    AccessionRefusalCode.SELECTION_EXCLUDED,
+                    "excluded by selection_filter from candidate selection; "
+                    "retained in inspected history",
+                ))
+        selectable = tuple(selectable_list)
+        if not selectable:
+            return _refused(
+                policy=policy_enum,
+                requested_concept=requested_concept,
+                requested_unit=requested_unit,
+                cutoff=cutoff,
+                code=AccessionRefusalCode.NO_SELECTABLE_CANDIDATE,
+                detail="selection_filter matched no eligible candidate",
+                issuer_cik=issuer_cik,
+                period_start=period_start,
+                period_end=period_end,
+                inspected=inspected,
+                rejected=rejected,
+                repeated=history.repeated,
+                changed=history.changed,
+            )
 
     if policy_enum is AccessionPolicy.LATEST_ELIGIBLE:
-        ordered = sorted(candidates, key=_order_key)
+        ordered = sorted(selectable, key=_order_key)
         latest_key = _order_key(ordered[-1])
-        latest = [c for c in candidates if _order_key(c) == latest_key]
+        latest = [c for c in selectable if _order_key(c) == latest_key]
         if len({_safe_float(c.value) for c in latest}) > 1:
             return _refused(
                 policy=policy_enum,
@@ -727,10 +793,10 @@ def select_accession_per_period(
         selected = sorted(latest, key=lambda c: c.provenance.accession_number)[0]
     else:
         originals = [
-            c for c in candidates
+            c for c in selectable
             if c.provenance.amendment_role is AmendmentRole.ORIGINAL
         ]
-        for c in candidates:
+        for c in selectable:
             if c.provenance.amendment_role is not AmendmentRole.ORIGINAL:
                 rejected.append(_rejection_from_obs(
                     c,
