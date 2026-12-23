@@ -1,0 +1,331 @@
+"""T275 — production SEC evidence policy and requirement construction.
+
+This module is the production bridge between the existing SEC fact/TTM helpers
+and the T274 Reverse DCF gate. It does not introduce a second HTTP client:
+Company Facts is fetched with ``SecEdgarClient.fetch_companyfacts`` and the
+controlled evidence acquirer fetches through ``SecEdgarClient.fetch_raw``.
+
+The policy is intentionally fail-closed. Production enforcement defaults to
+``REQUIRED``. The only way to run the explicitly labelled legacy path is to set
+``UVE_SEC_EVIDENCE_ENFORCEMENT=DISABLED``. Missing, malformed or unknown values
+raise ``ProductionSecEvidenceConfigError`` and must be reported as a refusal — a
+configuration error never silently disables enforcement.
+
+Trust limitations are unchanged: this path is process-local, does not
+authenticate SEC origin, and does not authenticate Company Facts values.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Any, Callable, Mapping, Optional, Sequence
+
+from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS, CanonicalMetric
+from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
+from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_compose
+from data.filing_facts import FilingAvailabilityPolicy, FilingFactObservation, extract_facts
+
+ENV_SEC_EVIDENCE_ENFORCEMENT = "UVE_SEC_EVIDENCE_ENFORCEMENT"
+
+
+class ProductionSecEvidencePolicy(str, Enum):
+    REQUIRED = "REQUIRED"
+    DISABLED = "DISABLED"
+
+
+class ProductionSecEvidenceConfigError(RuntimeError):
+    """Production SEC policy is missing, malformed or contradictory."""
+
+
+class ProductionSecEvidenceUnavailable(RuntimeError):
+    """The production SEC evidence chain could not build a requirement."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class ProductionSecEvidenceConfig:
+    mode: ProductionSecEvidencePolicy
+    raw_value: str
+
+    @property
+    def enforced(self) -> bool:
+        return self.mode is ProductionSecEvidencePolicy.REQUIRED
+
+
+@dataclass(frozen=True)
+class ProductionSecEvidenceBuild:
+    requirement: SecEvidenceRequirement
+    cik: str
+    concept: str
+    unit: str
+    composition: Any
+    fiscal_progression_ok: bool
+    notes: tuple[str, ...] = ()
+
+
+#: Existing canonical revenue concept precedence (mirrors the M3 composer).
+_REVENUE_CONCEPT_PRIORITY: tuple[str, ...] = (
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "RevenueFromContractWithCustomerIncludingAssessedTax",
+    "Revenues",
+    "SalesRevenueNet",
+    "SalesRevenueGoodsNet",
+    "SalesRevenueServicesNet",
+)
+
+_TRUTHY = {"1", "true", "yes", "on", "required", "enabled"}
+_FALSY = {"0", "false", "no", "off", "disabled", "legacy"}
+
+
+def load_production_sec_evidence_config(
+    environ: Optional[Mapping[str, str]] = None,
+) -> ProductionSecEvidenceConfig:
+    """Load the explicit production policy.
+
+    Default: ``REQUIRED``. Unknown or conflicting values raise; they never
+    become the legacy path.
+    """
+    env = os.environ if environ is None else environ
+    raw = str(env.get(ENV_SEC_EVIDENCE_ENFORCEMENT, "") or "").strip()
+    if not raw:
+        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
+    value = raw.lower()
+    if value in _TRUTHY:
+        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
+    if value in _FALSY:
+        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.DISABLED, raw)
+    raise ProductionSecEvidenceConfigError(
+        f"{ENV_SEC_EVIDENCE_ENFORCEMENT}={raw!r} is not a recognised policy; "
+        "use REQUIRED or DISABLED"
+    )
+
+
+def _resolve_cik(
+    data: Any,
+    *,
+    ticker: str,
+    cik_resolver: Optional[Callable[[str], Optional[str]]],
+) -> str:
+    direct = getattr(data, "cik", None)
+    if direct:
+        return str(direct).zfill(10)
+    if cik_resolver is None:
+        from data.identity_resolver import IdentityResolver
+
+        def cik_resolver(t: str) -> Optional[str]:
+            resolved = IdentityResolver().resolve(t)
+            return getattr(resolved, "cik", None)
+
+    try:
+        resolved = cik_resolver(ticker)
+    except Exception as exc:  # noqa: BLE001 - unresolved identity is a refusal
+        raise ProductionSecEvidenceUnavailable(
+            "CIK_UNRESOLVED", f"issuer CIK could not be resolved: {type(exc).__name__}"
+        ) from exc
+    if not resolved:
+        raise ProductionSecEvidenceUnavailable("CIK_UNRESOLVED", "issuer CIK could not be resolved")
+    return str(resolved).zfill(10)
+
+
+def _select_revenue_concept(
+    observations: Sequence[FilingFactObservation], *, currency: str
+) -> tuple[str, str]:
+    allowed = ALLOWED_SEC_CONCEPTS.get(CanonicalMetric.REVENUE) or frozenset()
+    unit = str(currency or "USD").strip() or "USD"
+    for concept in _REVENUE_CONCEPT_PRIORITY:
+        if concept not in allowed:
+            continue
+        if any(
+            str(getattr(o.provenance, "unit", "")) == unit
+            and str(getattr(o.provenance, "concept", "")).split(":")[-1] == concept
+            for o in observations
+        ):
+            return concept, unit
+    raise ProductionSecEvidenceUnavailable(
+        "REVENUE_CONCEPT_UNAVAILABLE",
+        f"no admissible revenue concept with unit {unit!r} in SEC Company Facts",
+    )
+
+
+def _fiscal_progression_ok(composition: Any) -> bool:
+    """True only for a composer-validated exact path or T264 proof."""
+    if composition is None:
+        return False
+    proof = getattr(composition, "fiscal_progression_proof", None)
+    if proof is not None:
+        return True
+    evidence = tuple(getattr(composition, "alignment_evidence", ()) or ())
+    return any(
+        "prior_ytd.end == current_ytd.end - 1 calendar year" in line
+        for line in evidence
+    )
+
+
+class _ConstituentBoundAcquirer:
+    """Bind acquisition to the exact form/filing date in the composition."""
+
+    def __init__(self, base: SecEvidenceAcquirer, composition: Any) -> None:
+        self._base = base
+        self._expected: dict[tuple[str, str], tuple[str, str]] = {}
+        comp = getattr(getattr(composition, "composition", None), "composition", None)
+        for constituent in getattr(comp, "constituents", ()) or ():
+            cik = str(getattr(constituent, "cik", "")).zfill(10)
+            accession = str(getattr(constituent, "accession_number", ""))
+            filed = getattr(constituent, "filed", None)
+            if cik and accession and filed is not None:
+                self._expected[(cik, accession)] = (
+                    str(getattr(constituent, "form", "") or ""),
+                    str(filed),
+                )
+
+    def acquire(self, cik: str, accession: str, **kwargs: Any) -> Any:
+        key = (str(cik).zfill(10), str(accession))
+        expected = self._expected.get(key)
+        if expected is None:
+            return self._base.acquire(cik, accession, **kwargs)
+        form, filed = expected
+        if form:
+            kwargs.setdefault("expected_form", form)
+        if filed:
+            kwargs.setdefault("expected_filing_date", filed)
+        return self._base.acquire(cik, accession, **kwargs)
+
+
+def _raw_fetch(client: Any) -> Callable[[str], bytes]:
+    def fetch(url: str) -> bytes:
+        outcome = client.fetch_raw(url)
+        if not getattr(outcome, "ok", False) or getattr(outcome, "body", None) is None:
+            status = getattr(getattr(outcome, "status", None), "value", "UNKNOWN")
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_ACQUISITION_FAILED", f"SEC raw fetch failed: {status}"
+            )
+        return bytes(outcome.body)
+
+    return fetch
+
+
+def build_production_sec_evidence_requirement(
+    data: Any,
+    *,
+    ticker: str,
+    cutoff: datetime,
+    cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
+    client: Any = None,
+    mode: TtmIntegrationMode = TtmIntegrationMode.CURRENT,
+) -> ProductionSecEvidenceBuild:
+    """Build an ENABLED requirement from actual Company Facts + filings.
+
+    ``client`` is an injectable test seam only when the caller supplies it; the
+    production call site passes ``None`` and constructs the existing
+    ``SecEdgarClient``. No numeric result is returned here.
+    """
+    cik = _resolve_cik(data, ticker=ticker, cik_resolver=cik_resolver)
+    if client is None:
+        try:
+            from data.sec_edgar_client import SecEdgarClient
+
+            client = SecEdgarClient()
+        except Exception as exc:  # noqa: BLE001 - no client is a refusal
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_CLIENT_UNAVAILABLE", f"SEC client unavailable: {type(exc).__name__}"
+            ) from exc
+
+    outcome = client.fetch_companyfacts(cik)
+    if not getattr(outcome, "ok", False):
+        status = getattr(getattr(outcome, "status", None), "value", "UNKNOWN")
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_COMPANYFACTS_FAILED", f"Company Facts fetch failed: {status}"
+        )
+    try:
+        payload = outcome.json()
+    except Exception as exc:  # noqa: BLE001 - malformed payload is a refusal
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_COMPANYFACTS_INVALID", f"Company Facts payload invalid: {type(exc).__name__}"
+        ) from exc
+
+    extraction = extract_facts(
+        payload,
+        source_evidence_id=str(getattr(outcome, "source_id", "") or ""),
+        source_sha256=str(getattr(outcome, "sha256", "") or ""),
+        expected_cik=cik,
+        policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
+    )
+    observations = tuple(extraction.observations or ())
+    if not observations:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_FACTS_UNAVAILABLE",
+            "Company Facts yielded no admissible observations"
+            + (f": {','.join(extraction.refused_codes())}" if extraction.refused_codes() else ""),
+        )
+
+    currency = (
+        getattr(getattr(data, "ttm", None), "currency", None)
+        or getattr(getattr(data, "market", None), "currency", None)
+        or "USD"
+    )
+    concept, unit = _select_revenue_concept(observations, currency=str(currency))
+    composition = select_triple_and_compose(
+        observations,
+        metric=CanonicalMetric.REVENUE,
+        concept=concept,
+        unit=unit,
+        cutoff=cutoff,
+        mode=mode,
+    )
+    if composition.composition is None:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_TTM_REFUSED",
+            f"TTM selection/composition refused: {composition.refusal_code} "
+            f"{composition.refusal_reason or ''}".strip(),
+        )
+
+    fiscal_ok = _fiscal_progression_ok(composition.composition.composition)
+    if not fiscal_ok:
+        raise ProductionSecEvidenceUnavailable(
+            "FISCAL_PROGRESSION_UNPROVEN",
+            "TTM composition completed without an exact-calendar or own-filing "
+            "fiscal-progression proof",
+        )
+
+    acquirer = _ConstituentBoundAcquirer(
+        SecEvidenceAcquirer(_raw_fetch(client)), composition
+    )
+    requirement = SecEvidenceRequirement(
+        policy=SecEvidencePolicy.ENABLED,
+        composition_with_selection=composition,
+        acquirer=acquirer,
+        fiscal_progression_ok=True,
+    )
+    return ProductionSecEvidenceBuild(
+        requirement=requirement,
+        cik=cik,
+        concept=concept,
+        unit=unit,
+        composition=composition,
+        fiscal_progression_ok=True,
+        notes=(
+            "SEC evidence requirement ENABLED from actual Company Facts",
+            "process-local attestation only; SEC origin not authenticated",
+            "companyfacts values not authenticated",
+        ),
+    )
+
+
+__all__ = [
+    "ENV_SEC_EVIDENCE_ENFORCEMENT",
+    "ProductionSecEvidenceBuild",
+    "ProductionSecEvidenceConfig",
+    "ProductionSecEvidenceConfigError",
+    "ProductionSecEvidencePolicy",
+    "ProductionSecEvidenceUnavailable",
+    "build_production_sec_evidence_requirement",
+    "load_production_sec_evidence_config",
+]

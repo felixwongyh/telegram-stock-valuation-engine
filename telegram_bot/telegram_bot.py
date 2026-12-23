@@ -102,6 +102,26 @@ class ValuationPipeline:
         return "\n".join(lines)
 
     @staticmethod
+    def _sec_evidence_refusal_report(
+        ticker: str, *, code: str, detail: str
+    ) -> str:
+        return "\n".join([
+            f"⛔ **SEC EVIDENCE REFUSAL (SEC 证据强制校验拒绝) — {ticker}**",
+            "",
+            "**未生成估值报告；未返回任何每股估值。**",
+            "",
+            f"• 原因代码：`{code}`",
+            f"• 诊断：{detail}",
+            "",
+            "这是 **SEC 证据拒绝**，不是普通的「财务数据不足」。",
+            "生产模式默认要求 SEC 证据；不会回退到旧版（legacy）数值路径。",
+            "",
+            "信任限制：process_local_attestation=N/A（本次拒绝，未建立进程内证据绑定）；"
+            "sec_origin_authenticated=False；companyfacts_authenticated=False。",
+            "本系统不把 SEC-origin 或 Company Facts 认证声称为已完成。",
+        ])
+
+    @staticmethod
     async def run(ticker: str, skip_monte_carlo: bool = False) -> str:
         from analysis.expectation import ExpectationAnalyzer
         from analysis.model_agreement import ModelAgreementAnalyzer
@@ -158,6 +178,61 @@ class ValuationPipeline:
         # surfaces can straddle a staleness/future edge and disagree.
         valuation_cutoff = live_valuation_cutoff()
 
+        # T275: production SEC evidence policy. REQUIRED is the fail-closed
+        # default; only an explicit DISABLED value selects the labelled legacy
+        # path. Malformed values never silently disable enforcement.
+        from analysis.production_sec_evidence import (
+            ProductionSecEvidenceConfigError,
+            ProductionSecEvidenceUnavailable,
+            build_production_sec_evidence_requirement,
+            load_production_sec_evidence_config,
+        )
+        from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+
+        try:
+            _sec_cfg = load_production_sec_evidence_config()
+        except ProductionSecEvidenceConfigError as e:
+            return ValuationPipeline._sec_evidence_refusal_report(
+                ticker, code="SEC_POLICY_INVALID", detail=str(e)
+            )
+
+        _reverse_dcf_applicable = "ReverseDCF" in (getattr(profile, "applicable_models", None) or [])
+        _sec_requirement = None
+        _sec_gate_line = None
+        if _sec_cfg.enforced and _reverse_dcf_applicable:
+            try:
+                _sec_build = build_production_sec_evidence_requirement(
+                    data, ticker=ticker, cutoff=valuation_cutoff
+                )
+                _sec_requirement = getattr(_sec_build, "requirement", _sec_build)
+                if _sec_requirement is None:
+                    raise ProductionSecEvidenceUnavailable(
+                        "SEC_EVIDENCE_REQUIREMENT_MISSING",
+                        "production SEC evidence builder returned no requirement",
+                    )
+                _sec_gate_line = (
+                    "🛡️ SEC 证据强制校验：已启用（Reverse DCF 已绑定实际公司事实与申报）；"
+                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
+                )
+            except ProductionSecEvidenceUnavailable as e:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=e.code, detail=e.detail
+                )
+            except Exception as e:  # noqa: BLE001 - never fall through to legacy
+                log.warning("SEC evidence build failed closed: %s", type(e).__name__)
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_BUILD_ERROR",
+                    detail=f"production SEC evidence build failed ({type(e).__name__})",
+                )
+        elif _sec_cfg.enforced:
+            _sec_gate_line = "ℹ️ SEC 证据强制校验：不适用（本标的未路由 Reverse DCF）"
+        else:
+            _sec_requirement = SecEvidenceRequirement(policy=SecEvidencePolicy.DISABLED)
+            _sec_gate_line = (
+                "⚠️ SEC 证据强制校验：已显式禁用（LEGACY_SEC_NOT_ENFORCED；"
+                "legacy / 非生产）；Reverse DCF 数值未获 SEC 证据资格认证。"
+            )
+
         # T25 P0-3 / T169: use the single evidence-context builder. When the
         # one-ticker annual SEC pilot (UVE_SEC_EVIDENCE_PILOT) is enabled, the
         # controlled annual SEC ingestion is wired in for the pilot ticker; the
@@ -188,13 +263,46 @@ class ValuationPipeline:
                 data, ticker=ticker, cutoff=valuation_cutoff
             )
         router = ModelRouter()
-        model_results = router.run_all(
-            data,
-            profile,
-            valuation_cutoff=valuation_cutoff,
-            qualification_context=_evidence.context,
-            qualified_snapshot=_evidence.snapshot,
-        )
+        _router_kwargs = {
+            "valuation_cutoff": valuation_cutoff,
+            "qualification_context": _evidence.context,
+            "qualified_snapshot": _evidence.snapshot,
+        }
+        if _sec_requirement is not None:
+            _router_kwargs["sec_evidence"] = _sec_requirement
+        model_results = router.run_all(data, profile, **_router_kwargs)
+
+        if _sec_cfg.enforced and _reverse_dcf_applicable:
+            _rd = model_results.get("ReverseDCF")
+            _sec_decision = None
+            if _rd is not None:
+                _bd = getattr(_rd, "breakdown", None) or {}
+                if isinstance(_bd, dict):
+                    _sec_decision = _bd.get("sec_evidence")
+            if (
+                isinstance(_sec_decision, dict)
+                and _sec_decision.get("sec_enforced") is True
+                and _sec_decision.get("qualified") is True
+            ):
+                _sec_gate_line = (
+                    "🛡️ SEC 证据强制校验：已通过（SEC_EVIDENCE_QUALIFIED；"
+                    "Reverse DCF 数值已绑定实际申报证据）；"
+                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
+                )
+            elif _rd is not None and getattr(_rd, "is_success", lambda: False)():
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_GATE_NOT_QUALIFIED",
+                    detail="Reverse DCF 返回了数值，但缺少已确认的 SEC 证据门决策",
+                )
+            if (
+                isinstance(_sec_decision, dict)
+                and _sec_decision.get("sec_enforced") is True
+                and _sec_decision.get("qualified") is not True
+            ):
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=str(_sec_decision.get("refusal") or "SEC_EVIDENCE_REJECTED"),
+                    detail=f"SEC 证据门拒绝：{_sec_decision.get('status', 'REJECTED')}",
+                )
 
         scenario_analyzer = ScenarioAnalyzer()
         scenarios = {}
@@ -231,7 +339,8 @@ class ValuationPipeline:
 
         expectation_analyzer = ExpectationAnalyzer()
         implied, gap = expectation_analyzer.gap_analysis(
-            data, profile, valuation_cutoff=valuation_cutoff
+            data, profile, valuation_cutoff=valuation_cutoff,
+            sec_evidence=_sec_requirement,
         )
 
         sensitivity_analyzer = SensitivityAnalyzer()
@@ -304,6 +413,8 @@ class ValuationPipeline:
         _sec_status = status_line(_sec_pilot) or error_status_line(_sec_pilot_error)
         if _sec_status:
             header += _sec_status + "\n"
+        if _sec_gate_line:
+            header += _sec_gate_line + "\n"
         header += "\n"
         return header + report
 

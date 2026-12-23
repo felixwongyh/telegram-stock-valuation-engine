@@ -115,7 +115,8 @@ class ExpectationAnalyzer:
     """Compares historical actuals, base forecast, and market-implied expectations."""
 
     def implied_expectations(
-        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
+        sec_evidence: Any = None,
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -131,7 +132,8 @@ class ExpectationAnalyzer:
         # a confident "Solved" implied margin / WACC.
         # T18-A08: the implied solve is judged against the parent task cutoff,
         # so the reverse-DCF gate cannot read a different clock than the models.
-        result = r.run(data, profile, valuation_cutoff=valuation_cutoff)
+        result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
+                       sec_evidence=sec_evidence)
         # The main solve can decline while the implied sub-solves still
         # "converge" — they share the same corrupted target EV (price × shares).
         # So consult the verdict itself, not just the demoted result status.
@@ -318,10 +320,12 @@ class ExpectationAnalyzer:
         return (end / start) ** (1 / n) - 1
 
     def gap_analysis(
-        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
+        sec_evidence: Any = None,
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
         implied = self.implied_expectations(
-            data, profile, valuation_cutoff=valuation_cutoff
+            data, profile, valuation_cutoff=valuation_cutoff,
+            sec_evidence=sec_evidence,
         )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")
