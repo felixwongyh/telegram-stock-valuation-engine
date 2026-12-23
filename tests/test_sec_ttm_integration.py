@@ -28,6 +28,7 @@ from data.filing_facts import FilingFactObservation, SecProvenance
 
 CONCEPT = "RevenueFromContractWithCustomerExcludingAssessedTax"
 UNIT = "USD"
+#: Placeholder payload digest only; not a filing-document or authenticated SEC hash.
 SHA = "a" * 64
 CUTOFF = datetime(2027, 1, 1, tzinfo=UTC)
 _UNSET = object()
@@ -89,24 +90,30 @@ def _run(
 
 
 def _msft():
+    # Classification: exact real Company Facts values and metadata for the
+    # FY2026 / Q1 FY2027 triple from T251/T255/T256. source_sha256 is a placeholder.
     cik = "789019"
     return [
-        # FY2026, filed 2026-07-29.
-        _obs(start=date(2025, 7, 1), end=date(2026, 6, 30), value=342_118_000_000,
+        # FY2026 exact reported value; filed 2026-07-29.
+        _obs(start=date(2025, 7, 1), end=date(2026, 6, 30), value=331_839_000_000,
              accession="0001193125-26-323660", form="10-K", filed=date(2026, 7, 29),
              cik=cik),
-        # Q1 FY2027 current YTD and Q1 FY2026 prior comparable in one 10-Q.
-        _obs(start=date(2026, 7, 1), end=date(2026, 9, 30), value=82_000_000_000,
+        # Q1 FY2027 current YTD exact reported value; Q1 FY2026 prior comparable
+        # is co-reported in the same 10-Q accession.
+        _obs(start=date(2026, 7, 1), end=date(2026, 9, 30), value=92_279_000_000,
              accession="0001193125-26-436133", form="10-Q", filed=date(2026, 10, 28),
              cik=cik),
         _obs(start=date(2025, 7, 1), end=date(2025, 9, 30), value=77_673_000_000,
              accession="0001193125-26-436133", form="10-Q", filed=date(2026, 10, 28),
              cik=cik),
-        # Earlier Q1 FY2026 comparative, for repeated-history coverage.
+        # Earlier Q1 FY2026 comparative; exact repeated value retained for the
+        # repeated-history path.
         _obs(start=date(2025, 7, 1), end=date(2025, 9, 30), value=77_673_000_000,
              accession="0001193125-25-256321", form="10-Q", filed=date(2025, 10, 29),
              cik=cik),
-        # FY2025, filed 2025-07-30.
+        # Classification: real metadata with synthetic/reconstructed values for
+        # the 2026-10-01 scenario. The three values below are chosen to produce
+        # the expected TTM 318,273,000,000; this is not an exact real-value regression.
         _obs(start=date(2024, 7, 1), end=date(2025, 6, 30), value=281_724_000_000,
              accession="0000950170-25-100235", form="10-K", filed=date(2025, 7, 30),
              cik=cik),
@@ -147,6 +154,7 @@ def test_msft_current_latest_triple(cutoff):
     assert result.composition is not None
     composition = result.composition.composition
     assert composition is not None
+    # Exact arithmetic: 92,279 + 331,839 - 77,673 = 346,445 (millions).
     assert composition.value == pytest.approx(346_445_000_000)
     assert composition.ttm_start == date(2025, 10, 1)
     assert composition.ttm_end == date(2026, 9, 30)
@@ -154,6 +162,9 @@ def test_msft_current_latest_triple(cutoff):
     assert len(result.selections) == 3
     fy, cur, py = result.selections
     assert fy.selected is not None and cur.selected is not None and py.selected is not None
+    assert fy.selected.value == 331_839_000_000
+    assert cur.selected.value == 92_279_000_000
+    assert py.selected.value == 77_673_000_000
     assert fy.selected.accession_number == "0001193125-26-323660"
     assert cur.selected.accession_number == "0001193125-26-436133"
     assert py.selected.accession_number == "0001193125-26-436133"
@@ -210,6 +221,9 @@ def test_msft_backtest_earliest_original():
 # B. 52/53-week refusals
 # ---------------------------------------------------------------------------
 def _aapl_52_53():
+    # Classification: real metadata with synthetic values. The fiscal dates are
+    # real-ish, the PY end is calendar-shifted, and the values are synthetic;
+    # this is not an exact real-value regression.
     return [
         _obs(start=date(2024, 9, 29), end=date(2025, 9, 27), value=416_161_000_000,
              accession="0000320193-25-000079", form="10-K", filed=date(2025, 10, 31),
@@ -224,6 +238,9 @@ def _aapl_52_53():
 
 
 def _nvda_52_53():
+    # Classification: real metadata with synthetic values. The fiscal dates are
+    # real-ish, the PY end is calendar-shifted, and the values are synthetic;
+    # this is not an exact real-value regression.
     return [
         _obs(start=date(2019, 1, 28), end=date(2020, 1, 26), value=10_000_000_000,
              accession="0001045810-20-000010", form="10-K", filed=date(2020, 2, 25),
@@ -249,6 +266,9 @@ def test_52_53_week_mismatches_refuse(observations):
 # C. changed-value history
 # ---------------------------------------------------------------------------
 def _nvda_changed_triple():
+    # Classification: exact real Company Facts values and metadata for the 2017
+    # changed-value examples (4,167 / 2,230 / 4,167). The FY and PY values and
+    # accessions are synthetic coherence fixtures needed to exercise CURRENT/BACKTEST.
     return [
         _obs(start=date(2016, 1, 31), end=date(2017, 1, 29), value=5_000_000_000,
              accession="0001045810-17-000050", form="10-K", filed=date(2017, 3, 1),
@@ -269,6 +289,8 @@ def _nvda_changed_triple():
 
 
 def _nvda_unrelated_changed_period():
+    # Classification: exact real Company Facts period and values for 2014-2015
+    # (4,681,507,000 / 4,682,000,000); accession numbers are synthetic metadata.
     return [
         _obs(start=date(2014, 1, 27), end=date(2015, 1, 25), value=4_681_507_000,
              accession="0001045810-15-000010", form="10-K", filed=date(2015, 3, 1),
@@ -332,7 +354,7 @@ def test_current_requires_cur_py_same_accession():
 def test_current_fy_filed_after_cur_refuses():
     observations = _msft()
     observations[0] = _obs(
-        start=date(2025, 7, 1), end=date(2026, 6, 30), value=342_118_000_000,
+        start=date(2025, 7, 1), end=date(2026, 6, 30), value=331_839_000_000,
         accession="0001193125-26-323660", form="10-K", filed=date(2027, 1, 15),
         cik="789019",
     )
