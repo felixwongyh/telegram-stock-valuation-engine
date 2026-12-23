@@ -483,6 +483,205 @@ def test_multiple_prior_fy_candidates_refused_ambiguous():
 
 
 # ---------------------------------------------------------------------------
+# T250 eligibility precedes financial integrity
+# ---------------------------------------------------------------------------
+_FUTURE = datetime(2026, 6, 1, tzinfo=UTC)
+_ELIGIBLE = datetime(2024, 4, 20, tzinfo=UTC)
+
+
+def _baseline_triple():
+    fy = _obs(start=date(2022, 1, 1), end=date(2022, 12, 31), value=1000, form="10-K",
+              filed=date(2023, 2, 15), acc="0000320193-23-000010")
+    cy = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=300,
+              filed=date(2023, 10, 20), acc="0000320193-23-000021")
+    py = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=250,
+              filed=date(2022, 10, 20), acc="0000320193-22-000031")
+    return fy, cy, py
+
+
+def _assert_same_composition(result, baseline):
+    assert result.status is TtmCompositionStatus.COMPOSED
+    assert result.composition is not None
+    assert result.composition.value == pytest.approx(baseline.composition.value)
+    assert result.composition.ttm_start == baseline.composition.ttm_start
+    assert result.composition.ttm_end == baseline.composition.ttm_end
+    assert result.composition.constituents == baseline.composition.constituents
+    assert result.composition.method == baseline.composition.method
+
+
+def _future_nan():
+    return _obs(start=date(2026, 1, 1), end=date(2026, 3, 31), value=float("nan"),
+                filed=date(2026, 4, 15), availability=_FUTURE,
+                acc="0000320193-26-000020")
+
+
+def _future_instant():
+    return _obs(start=None, end=date(2026, 3, 31), value=123,
+                filed=date(2026, 4, 15), availability=_FUTURE,
+                acc="0000320193-26-000021")
+
+
+def _future_reversed():
+    return _obs(start=date(2026, 3, 31), end=date(2026, 1, 1), value=5,
+                filed=date(2026, 4, 15), availability=_FUTURE,
+                acc="0000320193-26-000022")
+
+
+def test_post_cutoff_nan_does_not_contaminate_ttm():
+    fy, cy, py = _baseline_triple()
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(_compose([fy, cy, py, _future_nan()]), baseline)
+
+
+def test_post_cutoff_instant_does_not_contaminate_ttm():
+    fy, cy, py = _baseline_triple()
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(_compose([fy, cy, py, _future_instant()]), baseline)
+
+
+def test_post_cutoff_reversed_duration_does_not_contaminate_ttm():
+    fy, cy, py = _baseline_triple()
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(_compose([fy, cy, py, _future_reversed()]), baseline)
+
+
+def test_eligible_nan_still_refused():
+    fy, cy, py = _baseline_triple()
+    malformed = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=float("nan"),
+                     filed=date(2024, 4, 15), availability=_ELIGIBLE,
+                     acc="0000320193-24-000020")
+    _assert_refused(_compose([fy, cy, py, malformed]), TtmRefusalCode.NON_FINITE_VALUE)
+
+
+def test_eligible_instant_still_refused():
+    fy, cy, py = _baseline_triple()
+    malformed = _obs(start=None, end=date(2024, 3, 31), value=123,
+                     filed=date(2024, 4, 15), availability=_ELIGIBLE,
+                     acc="0000320193-24-000021")
+    _assert_refused(_compose([fy, cy, py, malformed]), TtmRefusalCode.INSTANT_OBSERVATION)
+
+
+def test_eligible_reversed_duration_still_refused():
+    fy, cy, py = _baseline_triple()
+    malformed = _obs(start=date(2024, 3, 31), end=date(2024, 1, 1), value=5,
+                     filed=date(2024, 4, 15), availability=_ELIGIBLE,
+                     acc="0000320193-24-000022")
+    _assert_refused(_compose([fy, cy, py, malformed]), TtmRefusalCode.MALFORMED_DURATION)
+
+
+def test_cutoff_boundary_eligible_vs_one_microsecond_future():
+    fy, cy, py = _baseline_triple()
+    at_cutoff = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=float("nan"),
+                     filed=date(2024, 4, 15), availability=CUTOFF,
+                     acc="0000320193-24-000030")
+    _assert_refused(_compose([fy, cy, py, at_cutoff]), TtmRefusalCode.NON_FINITE_VALUE)
+
+    future = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=float("nan"),
+                  filed=date(2024, 4, 15),
+                  availability=CUTOFF + timedelta(microseconds=1),
+                  acc="0000320193-24-000031")
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(_compose([fy, cy, py, future]), baseline)
+
+
+def test_post_cutoff_malformed_input_order_independent():
+    fy, cy, py = _baseline_triple()
+    observations = [fy, cy, py, _future_nan(), _future_instant(), _future_reversed()]
+    baseline = _compose([fy, cy, py])
+    seen = 0
+    for order in permutations(observations):
+        _assert_same_composition(_compose(list(order)), baseline)
+        seen += 1
+    assert seen == 720  # 6! deterministic permutations
+
+
+def test_post_cutoff_candidates_do_not_create_ambiguity():
+    fy, cy, py = _baseline_triple()
+    # If these were eligible, the Q1 and Q3 triples would be ambiguous.
+    future_q1_cur = _obs(start=date(2023, 1, 1), end=date(2023, 3, 31), value=100,
+                         filed=date(2023, 4, 15), availability=_FUTURE,
+                         acc="0000320193-23-000040")
+    future_q1_prior = _obs(start=date(2022, 1, 1), end=date(2022, 3, 31), value=80,
+                           filed=date(2022, 4, 15), availability=_FUTURE,
+                           acc="0000320193-22-000041")
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(
+        _compose([fy, cy, py, future_q1_cur, future_q1_prior]), baseline
+    )
+
+
+def test_post_cutoff_identity_duplicate_conflict_do_not_contaminate():
+    fy, cy, py = _baseline_triple()
+    future_other_cik = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=1,
+                            filed=date(2024, 4, 15), availability=_FUTURE,
+                            cik="999999", acc="0000320193-24-000041")
+    future_other_unit = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=1,
+                             filed=date(2024, 4, 15), availability=_FUTURE,
+                             unit="EUR", acc="0000320193-24-000042")
+    future_other_concept = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=1,
+                                filed=date(2024, 4, 15), availability=_FUTURE,
+                                concept="OperatingIncomeLoss",
+                                acc="0000320193-24-000043")
+    future_dimension = _obs(
+        start=date(2024, 1, 1), end=date(2024, 3, 31), value=1,
+        filed=date(2024, 4, 15), availability=_FUTURE,
+        dims=(("StatementBusinessSegmentsAxis", "Cloud"),),
+        acc="0000320193-24-000044",
+    )
+    future_conflict = _obs(
+        start=cy.provenance.period_start, end=cy.provenance.period_end, value=999,
+        filed=cy.provenance.filed, availability=_FUTURE,
+        acc="0000320193-24-000045",
+    )
+    baseline = _compose([fy, cy, py])
+    _assert_same_composition(
+        _compose(
+            [fy, cy, py, future_other_cik, future_other_unit,
+             future_other_concept, future_dimension, future_conflict]
+        ),
+        baseline,
+    )
+
+
+def test_naive_availability_malformed_still_refused():
+    fy, cy, py = _baseline_triple()
+    malformed = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=float("nan"),
+                     filed=date(2024, 4, 15),
+                     availability=datetime(2026, 6, 1),  # naive, not UTC-coerced
+                     acc="0000320193-24-000050")
+    _assert_refused(_compose([fy, cy, py, malformed]), TtmRefusalCode.NON_FINITE_VALUE)
+
+
+def test_malformed_availability_malformed_still_refused():
+    fy, cy, py = _baseline_triple()
+    malformed = _obs(start=date(2024, 1, 1), end=date(2024, 3, 31), value=float("nan"),
+                     filed=date(2024, 4, 15),
+                     availability="2026-06-01",  # type: ignore[arg-type]
+                     acc="0000320193-24-000051")
+    _assert_refused(_compose([fy, cy, py, malformed]), TtmRefusalCode.NON_FINITE_VALUE)
+
+
+def test_missing_availability_valid_still_refused():
+    fy, cy, py = _baseline_triple()
+    missing = FilingFactObservation(
+        provenance=SecProvenance(
+            cik="320193", accession_number="0000320193-24-000052", form="10-Q",
+            filed=date(2026, 4, 15), period_end=date(2026, 3, 31),
+            concept="Revenues", unit="USD", source_evidence_id="synthetic-test",
+            source_sha256=SHA, taxonomy="us-gaap", period_start=date(2026, 1, 1),
+        ),
+        value=123.0,
+        availability=None,
+    )
+    _assert_refused(_compose([fy, cy, py, missing]), TtmRefusalCode.OBSERVATION_INVALID)
+
+
+def test_non_observation_object_still_refused():
+    fy, cy, py = _baseline_triple()
+    _assert_refused(_compose([fy, cy, py, object()]), TtmRefusalCode.OBSERVATION_INVALID)
+
+
+# ---------------------------------------------------------------------------
 # contract properties
 # ---------------------------------------------------------------------------
 def test_result_is_immutable():

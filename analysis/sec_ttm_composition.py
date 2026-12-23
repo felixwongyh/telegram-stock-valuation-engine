@@ -30,6 +30,12 @@ Design rules (all fail closed):
   is viable, the composition is refused as ambiguous. Candidate selection never
   depends on input order; a single exact duplicate collapses and does not create
   ambiguity.
+* Eligibility is decided before financial integrity. An observation whose
+  availability is a valid timezone-aware datetime strictly after ``cutoff`` is
+  excluded without inspecting its financial content. Availability that is
+  missing, naive, malformed or not safely comparable is unknown: the observation
+  is still integrity-validated and then excluded. Unknown availability never
+  bypasses validation and is never treated as post-cutoff.
 * Distinct accessions describing the same period are refused (ambiguous), even
   when their values are identical; conflicting values are refused.
 * The output value is recomputed from the retained constituents — a
@@ -167,6 +173,28 @@ def _is_aware(value: Any) -> bool:
     )
 
 
+def _availability_band(obs: Any, cutoff: datetime) -> str:
+    """Classify availability as ``post_cutoff``, ``eligible`` or ``unknown``.
+
+    ``post_cutoff`` is returned only when availability is a timezone-aware
+    datetime strictly later than ``cutoff``. ``eligible`` is timezone-aware and
+    at or before ``cutoff`` (inclusive). Anything else - missing, naive,
+    malformed, or not safely comparable - is ``unknown``: the observation is
+    still integrity-validated and is never treated as post-cutoff.
+    """
+    avail = getattr(obs, "availability", None)
+    if not isinstance(avail, datetime):
+        return "unknown"
+    try:
+        if avail.tzinfo is None or avail.utcoffset() is None:
+            return "unknown"
+        if avail > cutoff:
+            return "post_cutoff"
+        return "eligible"
+    except (TypeError, ValueError, OverflowError):
+        return "unknown"
+
+
 def _refuse(code: TtmRefusalCode, detail: str) -> TtmCompositionResult:
     return TtmCompositionResult(
         status=TtmCompositionStatus.REFUSED,
@@ -264,6 +292,10 @@ def compose_ttm(
     Pure and deterministic. Returns a :class:`TtmCompositionResult` whose
     ``status`` is the sole success/failure discriminator; a refused result never
     carries a usable numeric value (``composition is None``).
+
+    Eligibility precedes financial integrity: a valid observation whose
+    availability is demonstrably after ``cutoff`` is excluded without inspection,
+    while missing/naive/malformed availability is validated and then excluded.
     """
     if not _is_aware(cutoff):
         return _refuse(TtmRefusalCode.CUTOFF_INVALID, "cutoff must be a timezone-aware datetime")
@@ -276,12 +308,23 @@ def compose_ttm(
     if observations is None:
         return _refuse(TtmRefusalCode.MISSING_CURRENT_YTD, "no observations supplied")
 
-    # ---- A. per-observation integrity --------------------------------
-    valid: list = []
+    # ---- A. eligibility before financial integrity -------------------
+    # A valid observation whose availability is demonstrably later than the
+    # cutoff cannot influence a historical composition: exclude it before
+    # inspecting its financial content. Missing/naive/malformed availability is
+    # unknown, not post-cutoff: it is validated below and then excluded.
+    eligible: list[tuple[FilingFactObservation, str]] = []
     for obs in observations:
         if not isinstance(obs, FilingFactObservation):
             return _refuse(TtmRefusalCode.OBSERVATION_INVALID,
                            f"not a FilingFactObservation: {type(obs).__name__}")
+        band = _availability_band(obs, cutoff)
+        if band == "post_cutoff":
+            continue
+        eligible.append((obs, band))
+
+    # ---- B. per-observation integrity (eligible and unknown) ---------
+    for obs, _band in eligible:
         value = getattr(obs, "value", None)
         if isinstance(value, bool):
             return _refuse(TtmRefusalCode.BOOLEAN_VALUE, "boolean value is not a financial quantity")
@@ -305,19 +348,14 @@ def compose_ttm(
         if not isinstance(start, date) or not isinstance(end, date) or start >= end:
             return _refuse(TtmRefusalCode.MALFORMED_DURATION,
                            f"reversed/invalid duration {start!r}..{end!r}")
-        valid.append(obs)
 
-    # ---- cutoff: drop facts not yet available ------------------------
-    available = []
-    for obs in valid:
-        avail = obs.availability
-        if _is_aware(avail) and avail <= cutoff:  # type: ignore[operator]
-            available.append(obs)
+    # ---- cutoff: retain only known-eligible observations -------------
+    available = [obs for obs, band in eligible if band == "eligible"]
     if not available:
         return _refuse(TtmRefusalCode.NOT_AVAILABLE_AT_CUTOFF,
                        "no observation is available at the cutoff")
 
-    # ---- B. common identity checks -----------------------------------
+    # ---- C. common identity checks -----------------------------------
     units = {obs.provenance.unit for obs in available}
     if len(units) > 1:
         return _refuse(TtmRefusalCode.UNIT_MISMATCH, f"mixed units {sorted(map(str, units))!r}")
