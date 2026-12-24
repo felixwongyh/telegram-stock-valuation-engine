@@ -69,6 +69,12 @@ class ImpliedExpectations:
     # T284: the status above is derived from an INDEPENDENT re-evaluation of the
     # SEC requirement (never from model-reported breakdown flags).
     sec_evidence_verified: Optional[bool] = None
+    # Advisory identity/diagnostic metadata only. Deterministic and useful to
+    # distinguish requirement states or detect reuse/context mismatch *when
+    # explicitly compared*. It is NOT enforced by any report/dashboard consumer
+    # and is NOT a tamper-evident security boundary or authenticity proof. The
+    # authoritative production controls remain the independent SEC qualification
+    # gate and the Pipeline requirement-state / snapshot guards (T281).
     sec_evidence_requirement_fingerprint: Optional[str] = None
     # True when a solve returned its own base input, because the growth anchor
     # already reproduces the target EV. The value is real but tautological, so
@@ -117,6 +123,13 @@ class ExpectationGap:
     revenue_gap_vs_history: Optional[float] = None
     fcf_gap_vs_history: Optional[float] = None
     notes: List[str] = field(default_factory=list)
+
+
+SEC_REFUSED_STATUS = "SEC_EVIDENCE_NOT_QUALIFIED"
+# The fingerprint is advisory/diagnostic only; no report/dashboard consumer
+# compares it, so it is not a tamper-evident boundary. The authoritative
+# controls are the independent SEC gate and the Pipeline state/snapshot guards.
+SEC_FINGERPRINT_ENFORCED_DOWNSTREAM = False
 
 
 class ExpectationAnalyzer:
@@ -342,15 +355,28 @@ class ExpectationAnalyzer:
             + ([_sec_note] if _sec_note else []),
         )
         if _sec_refused:
-            # T284: an enabled-but-refused requirement must not leave numeric
-            # implied expectations that downstream could mistake for qualified.
+            # T286: an enabled-but-refused requirement must not leave ANY numeric
+            # implied output — flat fields, nested containers (anchors, bound,
+            # plausibility bands) — nor any success-like status that a consumer
+            # could read as qualified. Diagnostics (notes, solver_meta,
+            # fcf_base_quality) are kept so the refusal stays explainable.
             for _field in (
                 "implied_fcf_cagr", "implied_fcf_cagr_y1_to_yn",
-                "implied_fcf_cagr_ttm_to_yn", "implied_revenue_cagr",
-                "implied_revenue_cagr_bound", "implied_operating_margin",
-                "implied_fcf_margin", "implied_wacc", "implied_terminal_growth",
+                "implied_fcf_cagr_ttm_to_yn", "implied_fcf_cagr_anchors",
+                "implied_revenue_cagr", "implied_revenue_cagr_bound",
+                "implied_operating_margin", "implied_fcf_margin",
+                "implied_wacc", "implied_terminal_growth",
+                "economic_plausibility_band", "solver_search_band",
             ):
                 setattr(imp, _field, None)
+            setattr(imp, "implied_base_cagr_is_bound", None)
+            for _status_field in (
+                "implied_operating_margin_status", "implied_fcf_margin_status",
+                "implied_wacc_status", "implied_terminal_growth_status",
+                "reverse_dcf_status", "final_status",
+            ):
+                setattr(imp, _status_field, SEC_REFUSED_STATUS)
+            setattr(imp, "growth_band_verdict", None)
         return imp
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:
