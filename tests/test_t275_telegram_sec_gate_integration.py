@@ -193,6 +193,7 @@ def test_missing_or_malformed_policy_fails_closed(monkeypatch, msft_data, pipeli
 
 def test_explicit_disabled_legacy_is_labelled(monkeypatch, msft_data, pipeline_seams):
     monkeypatch.setenv("UVE_SEC_EVIDENCE_ENFORCEMENT", "DISABLED")
+    monkeypatch.setenv("UVE_ALLOW_LEGACY_SEC_EVIDENCE", "1")
     import analysis.production_sec_evidence as mod
 
     def fail_build(*args, **kwargs):
@@ -286,15 +287,44 @@ def test_policy_malformed_fails_closed():
         load_production_sec_evidence_config({ENV_SEC_EVIDENCE_ENFORCEMENT: "bogus"})
 
 
-def test_policy_disabled_is_explicit_legacy():
+def test_policy_disabled_requires_explicit_legacy_opt_in():
     from analysis.production_sec_evidence import (
+        ENV_SEC_EVIDENCE_ENFORCEMENT,
+        ProductionSecEvidenceConfigError,
+        load_production_sec_evidence_config,
+    )
+    with pytest.raises(ProductionSecEvidenceConfigError):
+        load_production_sec_evidence_config({ENV_SEC_EVIDENCE_ENFORCEMENT: "DISABLED"})
+
+
+def test_policy_disabled_with_opt_in_is_explicit_legacy():
+    from analysis.production_sec_evidence import (
+        ENV_ALLOW_LEGACY_SEC_EVIDENCE,
         ENV_SEC_EVIDENCE_ENFORCEMENT,
         ProductionSecEvidencePolicy,
         load_production_sec_evidence_config,
     )
-    cfg = load_production_sec_evidence_config({ENV_SEC_EVIDENCE_ENFORCEMENT: "DISABLED"})
+    cfg = load_production_sec_evidence_config({
+        ENV_SEC_EVIDENCE_ENFORCEMENT: "DISABLED",
+        ENV_ALLOW_LEGACY_SEC_EVIDENCE: "1",
+    })
     assert cfg.mode is ProductionSecEvidencePolicy.DISABLED
     assert cfg.enforced is False
+    assert cfg.legacy_allowed is True
+
+
+def test_policy_legacy_opt_in_with_required_is_contradictory():
+    from analysis.production_sec_evidence import (
+        ENV_ALLOW_LEGACY_SEC_EVIDENCE,
+        ENV_SEC_EVIDENCE_ENFORCEMENT,
+        ProductionSecEvidenceConfigError,
+        load_production_sec_evidence_config,
+    )
+    with pytest.raises(ProductionSecEvidenceConfigError):
+        load_production_sec_evidence_config({
+            ENV_SEC_EVIDENCE_ENFORCEMENT: "REQUIRED",
+            ENV_ALLOW_LEGACY_SEC_EVIDENCE: "1",
+        })
 
 
 def test_builder_constructs_enabled_requirement_from_companyfacts(msft_data):

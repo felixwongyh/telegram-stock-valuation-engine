@@ -4,6 +4,7 @@ Commands: /start, /val <ticker>, /help, /about
 """
 from __future__ import annotations
 
+import copy
 import math
 
 import asyncio
@@ -122,6 +123,84 @@ class ValuationPipeline:
         ])
 
     @staticmethod
+    def _same_number(a: Any, b: Any, *, rel_tol: float = 1e-9) -> bool:
+        if a is None or b is None:
+            return False
+        try:
+            af = float(a)
+            bf = float(b)
+        except (TypeError, ValueError):
+            return False
+        if not (math.isfinite(af) and math.isfinite(bf)):
+            return False
+        return abs(af - bf) <= rel_tol * max(1.0, abs(af), abs(bf))
+
+    @staticmethod
+    def _verify_reverse_dcf_result(
+        data: Any, result: Any, requirement: Any
+    ) -> tuple[Any, str, str]:
+        """Independently re-run the T274 gate; never trust model booleans."""
+        from analysis.sec_evidence_gate import enforce_production_sec_evidence
+        from models.base import ValuationResult
+        from valuation.equity_bridge import equity_to_enterprise
+
+        if type(result) is not ValuationResult:
+            return None, "SEC_RESULT_TYPE_INVALID", "Reverse DCF result is not an exact ValuationResult"
+        ttm = getattr(data, "ttm", None)
+        revenue = getattr(ttm, "revenue", None)
+        decision = enforce_production_sec_evidence(
+            requirement, expected_ttm_value=revenue
+        )
+        if not decision.enforced or not decision.qualified:
+            return decision, decision.refusal or "SEC_EVIDENCE_REJECTED", (
+                f"independent SEC gate refused: {decision.status}"
+            )
+        if revenue is None or decision.ttm_value is None or not ValuationPipeline._same_number(
+            decision.ttm_value, revenue
+        ):
+            return decision, "SEC_EVIDENCE_TTM_MISMATCH", (
+                "independently qualified TTM does not equal the production input revenue"
+            )
+
+        bd = getattr(result, "breakdown", None)
+        if not isinstance(bd, dict):
+            return decision, "SEC_RESULT_BREAKDOWN_INVALID", "Reverse DCF breakdown is missing or malformed"
+        reported = bd.get("sec_evidence")
+        if not isinstance(reported, dict):
+            return decision, "SEC_MODEL_DECISION_MISSING", "Reverse DCF result has no SEC gate decision"
+        expected = decision.as_dict()
+        for key in (
+            "sec_enforced", "status", "qualified", "refusal",
+            "process_local_attestation", "sec_origin_authenticated",
+            "companyfacts_authenticated",
+        ):
+            if reported.get(key) != expected.get(key):
+                return decision, "SEC_MODEL_DECISION_DISAGREEMENT", (
+                    f"model-reported SEC decision disagrees on {key}"
+                )
+
+        price = getattr(getattr(data, "market", None), "current_price", None)
+        shares = getattr(ttm, "shares_outstanding", None)
+        if not (
+            ValuationPipeline._same_number(result.value_per_share, price)
+            and price is not None and shares is not None
+        ):
+            return decision, "SEC_RESULT_INPUT_MISMATCH", (
+                "Reverse DCF per-share result is not the verified current-price input"
+            )
+        target_equity = float(price) * float(shares)
+        target_ev = equity_to_enterprise(target_equity, data.market)
+        if target_ev is None or not ValuationPipeline._same_number(
+            bd.get("target_equity_value"), target_equity
+        ) or not ValuationPipeline._same_number(
+            bd.get("target_enterprise_value"), target_ev
+        ):
+            return decision, "SEC_RESULT_INPUT_MISMATCH", (
+                "Reverse DCF target equity/enterprise value does not match the production input"
+            )
+        return decision, "", ""
+
+    @staticmethod
     async def run(ticker: str, skip_monte_carlo: bool = False) -> str:
         from analysis.expectation import ExpectationAnalyzer
         from analysis.model_agreement import ModelAgreementAnalyzer
@@ -184,6 +263,7 @@ class ValuationPipeline:
         from analysis.production_sec_evidence import (
             ProductionSecEvidenceConfigError,
             ProductionSecEvidenceUnavailable,
+            SnapshotSecEvidenceAcquirer,
             build_production_sec_evidence_requirement,
             load_production_sec_evidence_config,
         )
@@ -233,6 +313,18 @@ class ValuationPipeline:
                 "legacy / 非生产）；Reverse DCF 数值未获 SEC 证据资格认证。"
             )
 
+        if (
+            _sec_requirement is not None
+            and type(_sec_requirement) is SecEvidenceRequirement
+            and _sec_requirement.acquirer is not None
+        ):
+            _sec_requirement = SecEvidenceRequirement(
+                policy=_sec_requirement.policy,
+                composition_with_selection=_sec_requirement.composition_with_selection,
+                acquirer=SnapshotSecEvidenceAcquirer(_sec_requirement.acquirer),
+                fiscal_progression_ok=_sec_requirement.fiscal_progression_ok,
+            )
+
         # T25 P0-3 / T169: use the single evidence-context builder. When the
         # one-ticker annual SEC pilot (UVE_SEC_EVIDENCE_PILOT) is enabled, the
         # controlled annual SEC ingestion is wired in for the pilot ticker; the
@@ -272,6 +364,8 @@ class ValuationPipeline:
             _router_kwargs["sec_evidence"] = _sec_requirement
         model_results = router.run_all(data, profile, **_router_kwargs)
 
+        _reverse_dcf_numeric = False
+        _verified_decision = None
         if _sec_cfg.enforced and _reverse_dcf_applicable:
             _rd = model_results.get("ReverseDCF")
             _sec_decision = None
@@ -279,22 +373,25 @@ class ValuationPipeline:
                 _bd = getattr(_rd, "breakdown", None) or {}
                 if isinstance(_bd, dict):
                     _sec_decision = _bd.get("sec_evidence")
-            if (
-                isinstance(_sec_decision, dict)
-                and _sec_decision.get("sec_enforced") is True
-                and _sec_decision.get("qualified") is True
-            ):
+            _reverse_dcf_numeric = (
+                _rd is not None and getattr(_rd, "value_per_share", None) is not None
+            )
+            if _reverse_dcf_numeric:
+                _verified_decision, _code, _detail = (
+                    ValuationPipeline._verify_reverse_dcf_result(
+                        data, _rd, _sec_requirement
+                    )
+                )
+                if _code:
+                    return ValuationPipeline._sec_evidence_refusal_report(
+                        ticker, code=_code, detail=_detail
+                    )
                 _sec_gate_line = (
                     "🛡️ SEC 证据强制校验：已通过（SEC_EVIDENCE_QUALIFIED；"
                     "Reverse DCF 数值已绑定实际申报证据）；"
                     "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
                 )
-            elif _rd is not None and getattr(_rd, "is_success", lambda: False)():
-                return ValuationPipeline._sec_evidence_refusal_report(
-                    ticker, code="SEC_GATE_NOT_QUALIFIED",
-                    detail="Reverse DCF 返回了数值，但缺少已确认的 SEC 证据门决策",
-                )
-            if (
+            elif (
                 isinstance(_sec_decision, dict)
                 and _sec_decision.get("sec_enforced") is True
                 and _sec_decision.get("qualified") is not True
@@ -302,6 +399,25 @@ class ValuationPipeline:
                 return ValuationPipeline._sec_evidence_refusal_report(
                     ticker, code=str(_sec_decision.get("refusal") or "SEC_EVIDENCE_REJECTED"),
                     detail=f"SEC 证据门拒绝：{_sec_decision.get('status', 'REJECTED')}",
+                )
+
+        if _reverse_dcf_numeric:
+            try:
+                model_results = copy.deepcopy(model_results)
+            except Exception as e:  # noqa: BLE001 - snapshot failure is a refusal
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_RESULT_SNAPSHOT_FAILED",
+                    detail=f"cannot snapshot verified result ({type(e).__name__})",
+                )
+            _rd_snapshot = model_results.get("ReverseDCF")
+            _verified_decision, _code, _detail = (
+                ValuationPipeline._verify_reverse_dcf_result(
+                    data, _rd_snapshot, _sec_requirement
+                )
+            )
+            if _code:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=_code, detail=_detail
                 )
 
         scenario_analyzer = ScenarioAnalyzer()
@@ -395,8 +511,27 @@ class ValuationPipeline:
             except Exception as e:
                 log.exception(f"Monte Carlo failed: {e}")
 
+        _report_results = model_results
+        if _reverse_dcf_numeric:
+            try:
+                _report_results = copy.deepcopy(model_results)
+            except Exception as e:  # noqa: BLE001 - final snapshot failure is a refusal
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_RESULT_SNAPSHOT_FAILED",
+                    detail=f"cannot snapshot report result ({type(e).__name__})",
+                )
+            _verified_decision, _code, _detail = (
+                ValuationPipeline._verify_reverse_dcf_result(
+                    data, _report_results.get("ReverseDCF"), _sec_requirement
+                )
+            )
+            if _code:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=_code, detail=_detail
+                )
+
         report = ValuationReportBuilder.build_report(
-            data, profile, model_results, scenarios, implied, gap, sens, agreement,
+            data, profile, _report_results, scenarios, implied, gap, sens, agreement,
             risk_report, mc_result, operating_scenarios,
             coe_sensitivity, op_sensitivity, combined_scenario,
             valuation_cutoff=valuation_cutoff,

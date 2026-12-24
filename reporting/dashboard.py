@@ -543,6 +543,8 @@ def _normalize_implied(implied: Any) -> Optional[Dict[str, Any]]:
         "final_status": _exact_str_or_none(field("final_status")),
         "qualified": _exact_bool_or_none(field("qualified")),
         "diagnostic_only": _exact_bool_or_none(field("diagnostic_only")),
+        "sec_evidence_enforced": _exact_bool_or_none(field("sec_evidence_enforced")),
+        "sec_evidence_status": _exact_str_or_none(field("sec_evidence_status")),
         "notes": notes_field("notes"),
         "implied_constraint_notes": notes_field("implied_constraint_notes"),
     }
@@ -1933,6 +1935,12 @@ class ValuationReportBuilder:
             _lead.append(
                 "**⚠️ 未资格化诊断值：** 最终资格未通过 → 以下隐含增长/利润率/WACC "
                 "仅用于诊断，不得作为估值结论或交易依据。"
+            )
+        if norm.get("sec_evidence_enforced") is False:
+            _lead.append(
+                "**⚠️ SEC 证据未强制：** 本隐含值来自 legacy/非生产路径"
+                f"（{norm.get('sec_evidence_status') or 'SEC_NOT_ENFORCED'}），"
+                "不得作为生产估值结论或交易依据。"
             )
         if _pq is OutputQualification.BLOCKED:
             _lead.append(

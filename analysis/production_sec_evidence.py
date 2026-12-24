@@ -6,10 +6,15 @@ Company Facts is fetched with ``SecEdgarClient.fetch_companyfacts`` and the
 controlled evidence acquirer fetches through ``SecEdgarClient.fetch_raw``.
 
 The policy is intentionally fail-closed. Production enforcement defaults to
-``REQUIRED``. The only way to run the explicitly labelled legacy path is to set
-``UVE_SEC_EVIDENCE_ENFORCEMENT=DISABLED``. Missing, malformed or unknown values
-raise ``ProductionSecEvidenceConfigError`` and must be reported as a refusal — a
-configuration error never silently disables enforcement.
+``REQUIRED``. The explicitly labelled legacy path requires **both**
+``UVE_SEC_EVIDENCE_ENFORCEMENT=DISABLED`` and
+``UVE_ALLOW_LEGACY_SEC_EVIDENCE=1``. Missing, malformed, unknown or contradictory
+values raise ``ProductionSecEvidenceConfigError`` and must be reported as a
+refusal — a configuration error never silently disables enforcement.
+
+There is no trustworthy in-repository production-runtime detector. The second
+opt-in is therefore an explicit operator assertion, not proof that the process
+is non-production. A production deployment must never set both values.
 
 Trust limitations are unchanged: this path is process-local, does not
 authenticate SEC origin, and does not authenticate Company Facts values.
@@ -30,6 +35,7 @@ from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_c
 from data.filing_facts import FilingAvailabilityPolicy, FilingFactObservation, extract_facts
 
 ENV_SEC_EVIDENCE_ENFORCEMENT = "UVE_SEC_EVIDENCE_ENFORCEMENT"
+ENV_ALLOW_LEGACY_SEC_EVIDENCE = "UVE_ALLOW_LEGACY_SEC_EVIDENCE"
 
 
 class ProductionSecEvidencePolicy(str, Enum):
@@ -54,6 +60,7 @@ class ProductionSecEvidenceUnavailable(RuntimeError):
 class ProductionSecEvidenceConfig:
     mode: ProductionSecEvidencePolicy
     raw_value: str
+    legacy_allowed: bool = False
 
     @property
     def enforced(self) -> bool:
@@ -95,13 +102,40 @@ def load_production_sec_evidence_config(
     """
     env = os.environ if environ is None else environ
     raw = str(env.get(ENV_SEC_EVIDENCE_ENFORCEMENT, "") or "").strip()
+    allow_raw = str(env.get(ENV_ALLOW_LEGACY_SEC_EVIDENCE, "") or "").strip()
+    allow = False
+    if allow_raw:
+        allow_value = allow_raw.lower()
+        if allow_value in _TRUTHY:
+            allow = True
+        elif allow_value not in _FALSY:
+            raise ProductionSecEvidenceConfigError(
+                f"{ENV_ALLOW_LEGACY_SEC_EVIDENCE}={allow_raw!r} is not a boolean"
+            )
+
     if not raw:
+        if allow:
+            raise ProductionSecEvidenceConfigError(
+                f"{ENV_ALLOW_LEGACY_SEC_EVIDENCE} is only valid with "
+                f"{ENV_SEC_EVIDENCE_ENFORCEMENT}=DISABLED"
+            )
         return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
     value = raw.lower()
     if value in _TRUTHY:
+        if allow:
+            raise ProductionSecEvidenceConfigError(
+                f"{ENV_ALLOW_LEGACY_SEC_EVIDENCE} contradicts REQUIRED SEC enforcement"
+            )
         return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
     if value in _FALSY:
-        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.DISABLED, raw)
+        if not allow:
+            raise ProductionSecEvidenceConfigError(
+                "DISABLED SEC enforcement requires the explicit non-production "
+                f"opt-in {ENV_ALLOW_LEGACY_SEC_EVIDENCE}=1"
+            )
+        return ProductionSecEvidenceConfig(
+            ProductionSecEvidencePolicy.DISABLED, raw, legacy_allowed=True
+        )
     raise ProductionSecEvidenceConfigError(
         f"{ENV_SEC_EVIDENCE_ENFORCEMENT}={raw!r} is not a recognised policy; "
         "use REQUIRED or DISABLED"
@@ -169,10 +203,28 @@ def _fiscal_progression_ok(composition: Any) -> bool:
     )
 
 
+class SnapshotSecEvidenceAcquirer:
+    """Memoize acquisitions for one requirement (no retry, no TOCTOU drift)."""
+
+    def __init__(self, base: Any) -> None:
+        self._base = base
+        self._cache: dict[tuple[Any, ...], Any] = {}
+
+    def acquire(self, cik: str, accession: str, **kwargs: Any) -> Any:
+        key = (
+            str(cik).zfill(10), str(accession),
+            kwargs.get("expected_form"), kwargs.get("expected_filing_date"),
+            kwargs.get("expected_primary_document"),
+        )
+        if key not in self._cache:
+            self._cache[key] = self._base.acquire(cik, accession, **kwargs)
+        return self._cache[key]
+
+
 class _ConstituentBoundAcquirer:
     """Bind acquisition to the exact form/filing date in the composition."""
 
-    def __init__(self, base: SecEvidenceAcquirer, composition: Any) -> None:
+    def __init__(self, base: Any, composition: Any) -> None:
         self._base = base
         self._expected: dict[tuple[str, str], tuple[str, str]] = {}
         comp = getattr(getattr(composition, "composition", None), "composition", None)
@@ -180,11 +232,20 @@ class _ConstituentBoundAcquirer:
             cik = str(getattr(constituent, "cik", "")).zfill(10)
             accession = str(getattr(constituent, "accession_number", ""))
             filed = getattr(constituent, "filed", None)
-            if cik and accession and filed is not None:
-                self._expected[(cik, accession)] = (
-                    str(getattr(constituent, "form", "") or ""),
-                    str(filed),
+            if not cik or not accession or filed is None:
+                continue
+            identity = (
+                str(getattr(constituent, "form", "") or ""),
+                str(filed),
+            )
+            previous = self._expected.get((cik, accession))
+            if previous is not None and previous != identity:
+                raise ProductionSecEvidenceUnavailable(
+                    "CONFLICTING_CONSTITUENT_IDENTITY",
+                    f"conflicting form/date metadata for {cik}/{accession}: "
+                    f"{previous!r} vs {identity!r}",
                 )
+            self._expected[(cik, accession)] = identity
 
     def acquire(self, cik: str, accession: str, **kwargs: Any) -> Any:
         key = (str(cik).zfill(10), str(accession))
@@ -296,7 +357,8 @@ def build_production_sec_evidence_requirement(
         )
 
     acquirer = _ConstituentBoundAcquirer(
-        SecEvidenceAcquirer(_raw_fetch(client)), composition
+        SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(_raw_fetch(client))),
+        composition,
     )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
@@ -320,12 +382,14 @@ def build_production_sec_evidence_requirement(
 
 
 __all__ = [
+    "ENV_ALLOW_LEGACY_SEC_EVIDENCE",
     "ENV_SEC_EVIDENCE_ENFORCEMENT",
     "ProductionSecEvidenceBuild",
     "ProductionSecEvidenceConfig",
     "ProductionSecEvidenceConfigError",
     "ProductionSecEvidencePolicy",
     "ProductionSecEvidenceUnavailable",
+    "SnapshotSecEvidenceAcquirer",
     "build_production_sec_evidence_requirement",
     "load_production_sec_evidence_config",
 ]

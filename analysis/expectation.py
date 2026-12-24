@@ -62,6 +62,10 @@ class ImpliedExpectations:
     implied_wacc_status: Optional[str] = None
     implied_terminal_growth: Optional[float] = None
     implied_terminal_growth_status: Optional[str] = None
+    # T277: direct/non-production calls may omit sec_evidence. The result must
+    # say so rather than silently presenting legacy numbers as enforced.
+    sec_evidence_enforced: Optional[bool] = None
+    sec_evidence_status: Optional[str] = None
     # True when a solve returned its own base input, because the growth anchor
     # already reproduces the target EV. The value is real but tautological, so
     # the report must not present it as an independent market expectation.
@@ -125,6 +129,8 @@ class ExpectationAnalyzer:
                 current_price=data.market.current_price,
                 reverse_dcf_status="Not Applicable",
                 notes=reasons,
+                sec_evidence_enforced=False,
+                sec_evidence_status="NOT_APPLICABLE",
             )
         # ``run`` is the gated entry point: it applies the share-basis gate to
         # the per-share output. Calling ``calculate`` directly (as this method
@@ -134,6 +140,27 @@ class ExpectationAnalyzer:
         # so the reverse-DCF gate cannot read a different clock than the models.
         result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
                        sec_evidence=sec_evidence)
+        _sec_reported = None
+        if isinstance(getattr(result, "breakdown", None), dict):
+            _sec_reported = result.breakdown.get("sec_evidence")
+        if sec_evidence is None:
+            _sec_enforced = False
+            _sec_status = "LEGACY_NOT_ENFORCED_DIRECT_CALL"
+            _sec_note = "SEC 证据未强制：直接调用 ExpectationAnalyzer（legacy / 非生产）"
+        elif getattr(getattr(sec_evidence, "policy", None), "value", None) == "DISABLED":
+            _sec_enforced = False
+            _sec_status = "LEGACY_SEC_NOT_ENFORCED"
+            _sec_note = "SEC 证据未强制：显式 legacy 模式"
+        elif isinstance(_sec_reported, dict) and _sec_reported.get("qualified") is True:
+            _sec_enforced = True
+            _sec_status = str(_sec_reported.get("status") or "SEC_EVIDENCE_QUALIFIED")
+            _sec_note = ""
+        else:
+            _sec_enforced = False
+            _sec_status = str(
+                (_sec_reported or {}).get("status") or "SEC_EVIDENCE_NOT_QUALIFIED"
+            )
+            _sec_note = "SEC 证据未取得资格：隐含值不得作为生产估值结论"
         # The main solve can decline while the implied sub-solves still
         # "converge" — they share the same corrupted target EV (price × shares).
         # So consult the verdict itself, not just the demoted result status.
@@ -146,6 +173,8 @@ class ExpectationAnalyzer:
                 notes=list(result.notes) + [
                     "股数口径不可用：每股估值与隐含解已撤下（share-basis gate）"
                 ],
+                sec_evidence_enforced=_sec_enforced,
+                sec_evidence_status=_sec_status,
             )
         # T18-A07: mirror the share-basis refusal for the price basis. The
         # reverse DCF inverts price × shares into an implied growth/margin/WACC;
@@ -162,6 +191,8 @@ class ExpectationAnalyzer:
                 notes=list(result.notes) + [
                     "价格基准不可用：每股估值与隐含解已撤下（price-basis gate）"
                 ],
+                sec_evidence_enforced=_sec_enforced,
+                sec_evidence_status=_sec_status,
             )
         # T25 P1: an unqualified result may retain solver diagnostics internally,
         # but they are labelled diagnostic and never presented as a qualified
@@ -255,10 +286,14 @@ class ExpectationAnalyzer:
             ),
             terminal_fcf_negative=bool(tv_suppressed) if tv_suppressed is not None else None,
             terminal_value_inflated=bool(tv_inflated) if tv_inflated is not None else None,
+            sec_evidence_enforced=_sec_enforced,
+            sec_evidence_status=_sec_status,
             implied_constraint_notes=(
                 list(constraint_notes) + ([unqualified_note] if unqualified_note else [])
+                + ([_sec_note] if _sec_note else [])
             ),
-            notes=list(result.notes) + ([unqualified_note] if unqualified_note else []),
+            notes=list(result.notes) + ([unqualified_note] if unqualified_note else [])
+            + ([_sec_note] if _sec_note else []),
         )
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:
