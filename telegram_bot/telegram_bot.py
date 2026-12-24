@@ -233,37 +233,110 @@ class ValuationPipeline:
         return out
 
     @staticmethod
-    def _requirement_state(requirement: Any) -> tuple[Any, ...]:
+    def _stable_state(value: Any, depth: int = 0) -> Any:
+        """Canonical, deepcopy-comparable state for requirement evidence.
+
+        Object ids are deliberately excluded except for callables, where the
+        function object is the acquisition source and is shared (not cloned) by
+        a deep copy.  Dataclasses, enums, dates, containers and ordinary
+        ``__dict__`` objects are represented by value so a legitimate deepcopy
+        has the same state as the original.
+        """
+        import dataclasses
+        from datetime import date, datetime
+        from enum import Enum
+
+        if depth > 12:
+            return ("depth-limit",)
+        if value is None:
+            return ("none",)
+        if isinstance(value, Enum):
+            return ("enum", type(value).__module__, type(value).__qualname__,
+                    str(value.value))
+        if isinstance(value, bool):
+            return ("bool", value)
+        if isinstance(value, int):
+            return ("int", value)
+        if isinstance(value, float):
+            return ("float", repr(value))
+        if isinstance(value, str):
+            return ("str", value)
+        if isinstance(value, bytes):
+            return ("bytes", value.hex())
+        if isinstance(value, (datetime, date)):
+            return ("date", type(value).__name__, value.isoformat())
+        if isinstance(value, dict):
+            items = [
+                (ValuationPipeline._stable_state(k, depth + 1),
+                 ValuationPipeline._stable_state(v, depth + 1))
+                for k, v in value.items()
+            ]
+            return ("dict", tuple(sorted(items, key=repr)))
+        if isinstance(value, (list, tuple)):
+            return ("sequence", tuple(
+                ValuationPipeline._stable_state(v, depth + 1) for v in value
+            ))
+        if isinstance(value, (set, frozenset)):
+            items = [ValuationPipeline._stable_state(v, depth + 1) for v in value]
+            return ("set", tuple(sorted(items, key=repr)))
+        if callable(value):
+            return ("callable", getattr(value, "__module__", ""),
+                    getattr(value, "__qualname__", ""), id(value))
+        if dataclasses.is_dataclass(value):
+            fields = []
+            for f in dataclasses.fields(value):
+                try:
+                    fields.append((f.name, ValuationPipeline._stable_state(
+                        getattr(value, f.name), depth + 1
+                    )))
+                except Exception:  # noqa: BLE001 - unreadable field is not equal
+                    fields.append((f.name, ("unreadable",)))
+            return ("dataclass", type(value).__module__,
+                    type(value).__qualname__, tuple(fields))
+        if hasattr(value, "__dict__"):
+            return ("object", type(value).__module__, type(value).__qualname__,
+                    ValuationPipeline._stable_state(vars(value), depth + 1))
+        return ("type", type(value).__module__, type(value).__qualname__)
+
+    @staticmethod
+    def _policy_state(policy: Any) -> Any:
+        if policy is None:
+            return ("none",)
+        value = getattr(policy, "value", policy)
+        return ("policy", type(policy).__module__, type(policy).__qualname__,
+                ValuationPipeline._stable_state(value))
+
+    @staticmethod
+    def _acquirer_state(acquirer: Any, depth: int = 0) -> Any:
+        if acquirer is None:
+            return ("none",)
+        if depth > 12:
+            return ("depth-limit",)
+        return (
+            "acquirer",
+            type(acquirer).__module__,
+            type(acquirer).__qualname__,
+            ValuationPipeline._stable_state(getattr(acquirer, "_fetch", None)),
+            ValuationPipeline._acquirer_state(
+                getattr(acquirer, "_base", None), depth + 1
+            ),
+            ValuationPipeline._stable_state(getattr(acquirer, "_expected", None)),
+            ValuationPipeline._stable_state(getattr(acquirer, "_cache", None)),
+        )
+
+    @staticmethod
+    def _requirement_state(requirement: Any) -> Any:
         if requirement is None:
-            return ()
+            return ("none",)
         comp_outer = getattr(requirement, "composition_with_selection", None)
         comp_mid = getattr(comp_outer, "composition", None)
         comp = getattr(comp_mid, "composition", None)
-        constituents = []
-        for c in getattr(comp, "constituents", ()) or ():
-            constituents.append((
-                str(getattr(c, "cik", "")),
-                str(getattr(c, "accession_number", "")),
-                str(getattr(c, "form", "")),
-                str(getattr(c, "filed", "")),
-                str(getattr(c, "role", "")),
-            ))
-        acquirer = getattr(requirement, "acquirer", None)
-        base = getattr(acquirer, "_base", None)
-        cache = getattr(acquirer, "_cache", None)
-        cache_state = ()
-        if isinstance(cache, dict):
-            cache_state = tuple(sorted(
-                (repr(k), id(v)) for k, v in cache.items()
-            ))
         return (
-            str(getattr(getattr(requirement, "policy", None), "value", None)),
-            getattr(comp, "value", None),
-            tuple(constituents),
+            ValuationPipeline._policy_state(getattr(requirement, "policy", None)),
+            ValuationPipeline._stable_state(comp_outer),
+            ValuationPipeline._stable_state(comp),
             bool(getattr(requirement, "fiscal_progression_ok", False)),
-            id(acquirer),
-            id(base),
-            cache_state,
+            ValuationPipeline._acquirer_state(getattr(requirement, "acquirer", None)),
         )
 
     @staticmethod
@@ -547,11 +620,19 @@ class ValuationPipeline:
                     ticker, code="SEC_EVIDENCE_SNAPSHOT_FAILED",
                     detail=f"cannot snapshot SEC requirement ({type(e).__name__})",
                 )
-            _sec_requirement_state = ValuationPipeline._requirement_state(
-                _sec_requirement
-            )
+            try:
+                _sec_requirement_state = ValuationPipeline._requirement_state(
+                    _sec_verifier_requirement
+                )
+                _verifier_requirement_state = _sec_requirement_state
+            except Exception as e:  # noqa: BLE001 - uncomputable state is refusal
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_REQUIREMENT_STATE_ERROR",
+                    detail=f"cannot compute SEC requirement state ({type(e).__name__})",
+                )
         else:
             _sec_requirement_state = None
+            _verifier_requirement_state = None
 
         # T25 P0-3 / T169: use the single evidence-context builder. When the
         # one-ticker annual SEC pilot (UVE_SEC_EVIDENCE_PILOT) is enabled, the
@@ -592,15 +673,27 @@ class ValuationPipeline:
             _router_kwargs["sec_evidence"] = _sec_requirement
         model_results = router.run_all(data, profile, **_router_kwargs)
 
-        if (
-            _sec_requirement_state is not None
-            and ValuationPipeline._requirement_state(_sec_requirement)
-            != _sec_requirement_state
-        ):
-            return ValuationPipeline._sec_evidence_refusal_report(
-                ticker, code="SEC_EVIDENCE_REQUIREMENT_MUTATED",
-                detail="model execution mutated the SEC evidence requirement",
-            )
+        if _sec_requirement_state is not None:
+            try:
+                _model_visible_state = ValuationPipeline._requirement_state(
+                    _sec_requirement
+                )
+                _verifier_state_now = ValuationPipeline._requirement_state(
+                    _sec_verifier_requirement
+                )
+            except Exception as e:  # noqa: BLE001 - cannot compare reliably
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_REQUIREMENT_STATE_ERROR",
+                    detail=f"cannot compare SEC requirement state ({type(e).__name__})",
+                )
+            if (
+                _model_visible_state != _sec_requirement_state
+                or _verifier_state_now != _verifier_requirement_state
+            ):
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_REQUIREMENT_MUTATED",
+                    detail="model execution mutated the SEC evidence requirement",
+                )
         if _data_fingerprint is not None:
             try:
                 from analysis.valuation_input_identity import valuation_data_fingerprint
