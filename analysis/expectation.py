@@ -4,6 +4,7 @@ analysis/expectation.py - Market-Implied Expectations & Gap Analysis
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import ScenarioType, get_logger, resolve_forecast_horizon
@@ -125,48 +126,82 @@ class ExpectationGap:
     notes: List[str] = field(default_factory=list)
 
 
+_GVA_EXACT_ALIASES = frozenset({
+    "gva", "gvaattribution", "growthvalueattr", "gvatotal",
+})
+_GVA_PREFIX_SUFFIXES = (
+    "attribution", "total", "block", "lines", "payload", "summary",
+    "detail", "breakdown", "values", "data", "alias", "aliases",
+)
+_MAX_SANITIZE_DEPTH = 256
+_UNSUPPORTED = "<unsupported>"
+
+
 def _is_gva_key(key: Any) -> bool:
-    """True for growth-value-attribution keys, including common aliases."""
-    normalized = "".join(ch for ch in str(key).casefold() if ch.isalnum())
-    return (
-        "growthvalueattribution" in normalized
-        or normalized in {"gva", "gvaattribution", "growthvalueattr"}
-        or normalized.startswith("gva")
-    )
+    """True only for confirmed growth-value-attribution keys.
+
+    A key qualifies when it contains ``growthvalueattribution``, equals a
+    confirmed alias, or is ``gva`` followed by an explicit GVA suffix. The
+    earlier broad ``startswith("gva")`` rule wrongly deleted unrelated keys
+    such as ``gva_notes`` and ``gvariance``.
+    """
+    n = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+    if "growthvalueattribution" in n:
+        return True
+    if n in _GVA_EXACT_ALIASES:
+        return True
+    return n.startswith("gva") and n[3:] in _GVA_PREFIX_SUFFIXES
 
 
-def _strip_gva(value: Any, depth: int = 0) -> Any:
-    """Recursively remove GVA keys while preserving unrelated diagnostics."""
-    if depth > 24:
-        return value
-    if isinstance(value, dict):
+def _strip_gva(value: Any, depth: int = 0, seen: Optional[set] = None) -> Any:
+    """Recursively remove GVA keys from JSON-like diagnostics.
+
+    Supported containers: any ``collections.abc.Mapping`` (returned as a plain
+    dict), ``list`` and ``tuple``. Cycles are cut; values deeper than
+    ``_MAX_SANITIZE_DEPTH`` or of unsupported type become a deterministic
+    ``"<unsupported>"`` marker (never a numeric payload). Caller-owned objects
+    are never mutated.
+    """
+    if seen is None:
+        seen = set()
+    if depth > _MAX_SANITIZE_DEPTH:
+        return _UNSUPPORTED
+    if isinstance(value, Mapping):
+        if id(value) in seen:
+            return _UNSUPPORTED
+        seen = seen | {id(value)}
         out = {}
         for key, item in value.items():
             if _is_gva_key(key):
                 continue
-            out[key] = _strip_gva(item, depth + 1)
+            out[key] = _strip_gva(item, depth + 1, seen)
         return out
-    if isinstance(value, list):
-        return [_strip_gva(item, depth + 1) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_strip_gva(item, depth + 1) for item in value)
-    return value
+    if isinstance(value, (list, tuple)):
+        if id(value) in seen:
+            return _UNSUPPORTED
+        seen = seen | {id(value)}
+        items = [_strip_gva(item, depth + 1, seen) for item in value]
+        return tuple(items) if isinstance(value, tuple) else items
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return _UNSUPPORTED
 
 
 def _suppress_refused_solver_meta(value: Any) -> Optional[Dict[str, Any]]:
     """Drop all GVA structures from refused-requirement diagnostics.
 
-    Malformed/non-dict metadata is discarded rather than rendered: the caller
-    cannot prove that it contains no numeric GVA payload.
+    Malformed/non-mapping metadata is discarded rather than rendered: the
+    caller cannot prove that it contains no numeric GVA payload.
     """
     if value is None:
         return None
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         return None
     try:
-        return _strip_gva(value)
+        stripped = _strip_gva(value)
     except Exception:  # noqa: BLE001 - malformed diagnostics are dropped
         return None
+    return stripped if isinstance(stripped, dict) else None
 
 
 SEC_REFUSED_STATUS = "SEC_EVIDENCE_NOT_QUALIFIED"
