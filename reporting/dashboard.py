@@ -2071,8 +2071,16 @@ class ValuationReportBuilder:
                 "采用一致下限；终值及估值偏乐观，须谨慎解读"
             )
 
+        # T288: GVA is numeric valuation commentary, not a refusal diagnostic.
+        # Render it only when the independent SEC gate was enforced AND the
+        # result is qualified. Missing/None flags are treated as not qualified
+        # (fail closed), so forged/populated caller metadata cannot bypass this.
         _gva = (norm["solver_meta"] or {}).get("growth_value_attribution")
-        if type(_gva) is dict and _gva.get("total") is not None:
+        _gva_allowed = (
+            norm.get("sec_evidence_enforced") is True
+            and norm.get("qualified") is True
+        )
+        if _gva_allowed and type(_gva) is dict and _gva.get("total") is not None:
             lines.append(ValuationReportBuilder._growth_value_attribution_block(_gva))
 
         lines.append(f"**当前价格（目标价）:** {_fmt_share(norm['current_price'])}")

@@ -125,6 +125,50 @@ class ExpectationGap:
     notes: List[str] = field(default_factory=list)
 
 
+def _is_gva_key(key: Any) -> bool:
+    """True for growth-value-attribution keys, including common aliases."""
+    normalized = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+    return (
+        "growthvalueattribution" in normalized
+        or normalized in {"gva", "gvaattribution", "growthvalueattr"}
+        or normalized.startswith("gva")
+    )
+
+
+def _strip_gva(value: Any, depth: int = 0) -> Any:
+    """Recursively remove GVA keys while preserving unrelated diagnostics."""
+    if depth > 24:
+        return value
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if _is_gva_key(key):
+                continue
+            out[key] = _strip_gva(item, depth + 1)
+        return out
+    if isinstance(value, list):
+        return [_strip_gva(item, depth + 1) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_gva(item, depth + 1) for item in value)
+    return value
+
+
+def _suppress_refused_solver_meta(value: Any) -> Optional[Dict[str, Any]]:
+    """Drop all GVA structures from refused-requirement diagnostics.
+
+    Malformed/non-dict metadata is discarded rather than rendered: the caller
+    cannot prove that it contains no numeric GVA payload.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return None
+    try:
+        return _strip_gva(value)
+    except Exception:  # noqa: BLE001 - malformed diagnostics are dropped
+        return None
+
+
 SEC_REFUSED_STATUS = "SEC_EVIDENCE_NOT_QUALIFIED"
 # The fingerprint is advisory/diagnostic only; no report/dashboard consumer
 # compares it, so it is not a tamper-evident boundary. The authoritative
@@ -212,6 +256,7 @@ class ExpectationAnalyzer:
                 if _sec_enforced:
                     _sec_enforced = False
                     _sec_verified = False
+                    _sec_refused = True
                     _sec_status = "SEC_EVIDENCE_REQUIREMENT_STATE_ERROR"
                     _sec_note = "SEC 证据要求状态无法规范化：拒绝作为已核实"
         # The main solve can decline while the implied sub-solves still
@@ -377,6 +422,17 @@ class ExpectationAnalyzer:
             ):
                 setattr(imp, _status_field, SEC_REFUSED_STATUS)
             setattr(imp, "growth_band_verdict", None)
+            # T288: solver_meta is retained as diagnostic context, but its
+            # numeric growth-value-attribution payload is not a diagnostic that
+            # may survive an enabled SEC refusal. Preserve unrelated solver
+            # metadata, and also sanitize the model breakdown so the same
+            # mutable object cannot be reached through an alias.
+            _sanitized_solver_meta = _suppress_refused_solver_meta(
+                getattr(imp, "solver_meta", None)
+            )
+            setattr(imp, "solver_meta", _sanitized_solver_meta)
+            if isinstance(getattr(result, "breakdown", None), dict):
+                result.breakdown["solver_meta"] = _sanitized_solver_meta
         return imp
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:
