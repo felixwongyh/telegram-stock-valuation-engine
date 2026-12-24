@@ -136,16 +136,184 @@ class ValuationPipeline:
         return abs(af - bf) <= rel_tol * max(1.0, abs(af), abs(bf))
 
     @staticmethod
+    def _normalise_identity_label(value: Any) -> str:
+        return "".join(ch for ch in str(value or "").casefold() if ch.isalnum())
+
+    @staticmethod
+    def _result_identity_state(name: Any, result: Any) -> str:
+        """Classify a router entry without trusting the dictionary key alone."""
+        from config import ModelName
+
+        try:
+            identity = getattr(result, "_identity", None)
+            trusted = bool(getattr(identity, "is_trusted", False))
+            canonical = str(getattr(identity, "canonical", "") or "")
+        except Exception:  # noqa: BLE001 - an unreadable identity is untrusted
+            trusted, canonical = False, ""
+        try:
+            model_name = getattr(result, "model_name", "")
+        except Exception:  # noqa: BLE001
+            model_name = ""
+
+        rd_label = ValuationPipeline._normalise_identity_label(
+            ModelName.REVERSE_DCF.value
+        )
+        key_label = ValuationPipeline._normalise_identity_label(name)
+        name_label = ValuationPipeline._normalise_identity_label(model_name)
+        key_claims = key_label == rd_label or key_label.startswith(rd_label)
+        name_claims = name_label == rd_label or name_label.startswith(rd_label)
+
+        if trusted and canonical == ModelName.REVERSE_DCF.value:
+            return "reverse_dcf"
+        if key_claims or name_claims:
+            return "ambiguous"
+        if not trusted:
+            known = {m.value for m in ModelName}
+            if str(name) not in known:
+                return "ambiguous"
+        return "other"
+
+    @staticmethod
+    def _collect_reverse_dcf_result(
+        model_results: Any,
+    ) -> tuple[Any, str, str]:
+        """Return exactly one canonical, trusted Reverse DCF result or refuse."""
+        if type(model_results) is not dict:
+            return None, "SEC_RESULT_MAP_INVALID", "model results are not an exact dict"
+        reverse = []
+        for name, result in model_results.items():
+            state = ValuationPipeline._result_identity_state(name, result)
+            if state == "ambiguous":
+                # A canonical-key entry may still be a forged/unauthorized
+                # ReverseDCF. Let the verifier apply its gate/input checks and
+                # then reject the missing trusted identity. An alias cannot be
+                # verified and is refused here.
+                if str(name) == "ReverseDCF":
+                    reverse.append((str(name), result))
+                    continue
+                return None, "SEC_RESULT_IDENTITY_AMBIGUOUS", (
+                    f"ambiguous Reverse DCF identity at model key {name!r}"
+                )
+            if state == "reverse_dcf":
+                reverse.append((str(name), result))
+        if len(reverse) > 1:
+            return None, "SEC_REVERSE_DCF_DUPLICATE", (
+                "multiple Reverse DCF results: " + ", ".join(n for n, _ in reverse)
+            )
+        if not reverse:
+            return None, "", ""
+        name, result = reverse[0]
+        if name != "ReverseDCF":
+            return None, "SEC_REVERSE_DCF_ALIAS", (
+                f"Reverse DCF result is under non-canonical key {name!r}"
+            )
+        return result, "", ""
+
+    @staticmethod
+    def _snapshot_model_results(model_results: Any) -> Any:
+        """Copy results without losing the trusted model identity token.
+
+        ``copy.deepcopy(ValuationResult)`` deliberately creates a new unissued
+        identity, so the verifier would no longer be able to prove that the
+        canonical entry was produced by ReverseDCF. ``copy.copy`` uses the
+        model's own clone contract: it shares the immutable identity token but
+        deep-copies the mutable payload containers. That is the snapshot the
+        report boundary needs.
+        """
+        if type(model_results) is not dict:
+            return None
+        from models.base import ValuationResult
+
+        out = {}
+        for name, result in model_results.items():
+            if type(result) is ValuationResult:
+                out[name] = copy.copy(result)
+            else:
+                out[name] = copy.deepcopy(result)
+        return out
+
+    @staticmethod
+    def _requirement_state(requirement: Any) -> tuple[Any, ...]:
+        if requirement is None:
+            return ()
+        comp_outer = getattr(requirement, "composition_with_selection", None)
+        comp_mid = getattr(comp_outer, "composition", None)
+        comp = getattr(comp_mid, "composition", None)
+        constituents = []
+        for c in getattr(comp, "constituents", ()) or ():
+            constituents.append((
+                str(getattr(c, "cik", "")),
+                str(getattr(c, "accession_number", "")),
+                str(getattr(c, "form", "")),
+                str(getattr(c, "filed", "")),
+                str(getattr(c, "role", "")),
+            ))
+        acquirer = getattr(requirement, "acquirer", None)
+        base = getattr(acquirer, "_base", None)
+        cache = getattr(acquirer, "_cache", None)
+        cache_state = ()
+        if isinstance(cache, dict):
+            cache_state = tuple(sorted(
+                (repr(k), id(v)) for k, v in cache.items()
+            ))
+        return (
+            str(getattr(getattr(requirement, "policy", None), "value", None)),
+            getattr(comp, "value", None),
+            tuple(constituents),
+            bool(getattr(requirement, "fiscal_progression_ok", False)),
+            id(acquirer),
+            id(base),
+            cache_state,
+        )
+
+    @staticmethod
+    def _profile_applicability_state(profile: Any) -> tuple[Any, ...]:
+        try:
+            models = tuple(getattr(profile, "applicable_models", None) or ())
+        except Exception:  # noqa: BLE001
+            models = ()
+        return (
+            getattr(profile, "business_type", None),
+            models,
+            bool(getattr(profile, "is_financial_institution", False)),
+            bool(getattr(profile, "is_reit", False)),
+        )
+
+    @staticmethod
     def _verify_reverse_dcf_result(
-        data: Any, result: Any, requirement: Any
+        data: Any, result: Any, requirement: Any, *,
+        expected_status: Any = None,
     ) -> tuple[Any, str, str]:
         """Independently re-run the T274 gate; never trust model booleans."""
         from analysis.sec_evidence_gate import enforce_production_sec_evidence
         from models.base import ValuationResult
         from valuation.equity_bridge import equity_to_enterprise
 
+        from config import ModelName, SolverStatus
+
         if type(result) is not ValuationResult:
             return None, "SEC_RESULT_TYPE_INVALID", "Reverse DCF result is not an exact ValuationResult"
+        status = getattr(result, "status", None)
+        accepted_statuses = {
+            SolverStatus.SOLVED,
+            SolverStatus.APPROXIMATE,
+            SolverStatus.FCF_RECONCILIATION_UNCERTAINTY,
+            SolverStatus.NEGATIVE_BASE_FCF_CAPEX_CYCLE,
+            SolverStatus.HISTORICAL_INPUT_UNVERIFIED,
+        }
+        if type(status) is not SolverStatus or status not in accepted_statuses:
+            return None, "SEC_RESULT_STATUS_UNSUPPORTED", (
+                "Reverse DCF numeric result has an unsupported solver status"
+            )
+        if expected_status is not None and status is not expected_status:
+            return None, "SEC_RESULT_STATUS_MUTATED", (
+                "Reverse DCF solver status changed after validation"
+            )
+        expected_success = status in (SolverStatus.SOLVED, SolverStatus.APPROXIMATE)
+        if bool(result.is_success()) is not expected_success:
+            return None, "SEC_RESULT_STATUS_INCONSISTENT", (
+                "Reverse DCF status and is_success() disagree"
+            )
         ttm = getattr(data, "ttm", None)
         revenue = getattr(ttm, "revenue", None)
         decision = enforce_production_sec_evidence(
@@ -197,6 +365,16 @@ class ValuationPipeline:
         ):
             return decision, "SEC_RESULT_INPUT_MISMATCH", (
                 "Reverse DCF target equity/enterprise value does not match the production input"
+            )
+        try:
+            identity = getattr(result, "_identity", None)
+            trusted_identity = bool(getattr(identity, "is_trusted", False))
+            canonical = str(getattr(identity, "canonical", "") or "")
+        except Exception:  # noqa: BLE001
+            trusted_identity, canonical = False, ""
+        if not (trusted_identity and canonical == ModelName.REVERSE_DCF.value):
+            return decision, "SEC_RESULT_IDENTITY_INVALID", (
+                "Reverse DCF result does not carry a trusted ReverseDCF model identity"
             )
         return decision, "", ""
 
@@ -277,6 +455,7 @@ class ValuationPipeline:
             )
 
         _reverse_dcf_applicable = "ReverseDCF" in (getattr(profile, "applicable_models", None) or [])
+        _profile_state = ValuationPipeline._profile_applicability_state(profile)
         _sec_requirement = None
         _sec_gate_line = None
         if _sec_cfg.enforced and _reverse_dcf_applicable:
@@ -325,6 +504,55 @@ class ValuationPipeline:
                 fiscal_progression_ok=_sec_requirement.fiscal_progression_ok,
             )
 
+        _sec_verifier_requirement = None
+        _data_snapshot = None
+        _data_fingerprint = None
+        if _sec_cfg.enforced and _reverse_dcf_applicable:
+            try:
+                _data_snapshot = copy.deepcopy(data)
+                from analysis.valuation_input_identity import valuation_data_fingerprint
+                _data_fingerprint = valuation_data_fingerprint(
+                    data, valuation_cutoff=valuation_cutoff
+                )
+            except Exception as e:  # noqa: BLE001 - no safe snapshot means refusal
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_INPUT_SNAPSHOT_FAILED",
+                    detail=f"cannot snapshot valuation inputs ({type(e).__name__})",
+                )
+            try:
+                from analysis.sec_evidence_gate import (
+                    enforce_production_sec_evidence,
+                )
+                _pre_decision = enforce_production_sec_evidence(
+                    _sec_requirement,
+                    expected_ttm_value=getattr(
+                        getattr(_data_snapshot, "ttm", None), "revenue", None
+                    ),
+                )
+            except Exception as e:  # noqa: BLE001 - pre-verification is fail-closed
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_PREVERIFY_ERROR",
+                    detail=f"pre-model SEC verification failed ({type(e).__name__})",
+                )
+            if not _pre_decision.enforced or not _pre_decision.qualified:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker,
+                    code=str(_pre_decision.refusal or "SEC_EVIDENCE_REJECTED"),
+                    detail=f"pre-model SEC evidence refusal: {_pre_decision.status}",
+                )
+            try:
+                _sec_verifier_requirement = copy.deepcopy(_sec_requirement)
+            except Exception as e:  # noqa: BLE001 - verifier cannot reuse mutable req
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_EVIDENCE_SNAPSHOT_FAILED",
+                    detail=f"cannot snapshot SEC requirement ({type(e).__name__})",
+                )
+            _sec_requirement_state = ValuationPipeline._requirement_state(
+                _sec_requirement
+            )
+        else:
+            _sec_requirement_state = None
+
         # T25 P0-3 / T169: use the single evidence-context builder. When the
         # one-ticker annual SEC pilot (UVE_SEC_EVIDENCE_PILOT) is enabled, the
         # controlled annual SEC ingestion is wired in for the pilot ticker; the
@@ -364,22 +592,66 @@ class ValuationPipeline:
             _router_kwargs["sec_evidence"] = _sec_requirement
         model_results = router.run_all(data, profile, **_router_kwargs)
 
-        _reverse_dcf_numeric = False
-        _verified_decision = None
-        if _sec_cfg.enforced and _reverse_dcf_applicable:
-            _rd = model_results.get("ReverseDCF")
-            _sec_decision = None
-            if _rd is not None:
-                _bd = getattr(_rd, "breakdown", None) or {}
-                if isinstance(_bd, dict):
-                    _sec_decision = _bd.get("sec_evidence")
-            _reverse_dcf_numeric = (
-                _rd is not None and getattr(_rd, "value_per_share", None) is not None
+        if (
+            _sec_requirement_state is not None
+            and ValuationPipeline._requirement_state(_sec_requirement)
+            != _sec_requirement_state
+        ):
+            return ValuationPipeline._sec_evidence_refusal_report(
+                ticker, code="SEC_EVIDENCE_REQUIREMENT_MUTATED",
+                detail="model execution mutated the SEC evidence requirement",
             )
-            if _reverse_dcf_numeric:
+        if _data_fingerprint is not None:
+            try:
+                from analysis.valuation_input_identity import valuation_data_fingerprint
+                _after_fingerprint = valuation_data_fingerprint(
+                    data, valuation_cutoff=valuation_cutoff
+                )
+            except Exception as e:  # noqa: BLE001 - cannot prove inputs are unchanged
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_INPUT_VALIDATION_FAILED",
+                    detail=f"cannot validate valuation inputs ({type(e).__name__})",
+                )
+            if _after_fingerprint != _data_fingerprint:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_INPUT_MUTATED",
+                    detail="model execution mutated authoritative valuation inputs",
+                )
+        if _profile_state != ValuationPipeline._profile_applicability_state(profile):
+            return ValuationPipeline._sec_evidence_refusal_report(
+                ticker, code="SEC_PROFILE_MUTATED",
+                detail="model execution mutated the applicability profile",
+            )
+
+        _reverse_dcf_numeric = False
+        _reverse_dcf_status = None
+        _verified_decision = None
+        _rd_result, _code, _detail = ValuationPipeline._collect_reverse_dcf_result(
+            model_results
+        )
+        if _code:
+            return ValuationPipeline._sec_evidence_refusal_report(
+                ticker, code=_code, detail=_detail
+            )
+        if _rd_result is not None and not _reverse_dcf_applicable:
+            return ValuationPipeline._sec_evidence_refusal_report(
+                ticker, code="SEC_REVERSE_DCF_NOT_APPLICABLE",
+                detail="router returned a Reverse DCF result for a profile that does not declare it applicable",
+            )
+        if _rd_result is not None:
+            _reverse_dcf_numeric = (
+                getattr(_rd_result, "value_per_share", None) is not None
+            )
+            _reverse_dcf_status = getattr(_rd_result, "status", None)
+            if _reverse_dcf_numeric and _sec_cfg.enforced:
+                if _sec_verifier_requirement is None:
+                    return ValuationPipeline._sec_evidence_refusal_report(
+                        ticker, code="SEC_EVIDENCE_REQUIREMENT_MISSING",
+                        detail="no verifier-owned SEC requirement is available",
+                    )
                 _verified_decision, _code, _detail = (
                     ValuationPipeline._verify_reverse_dcf_result(
-                        data, _rd, _sec_requirement
+                        _data_snapshot, _rd_result, _sec_verifier_requirement
                     )
                 )
                 if _code:
@@ -391,28 +663,29 @@ class ValuationPipeline:
                     "Reverse DCF 数值已绑定实际申报证据）；"
                     "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
                 )
-            elif (
-                isinstance(_sec_decision, dict)
-                and _sec_decision.get("sec_enforced") is True
-                and _sec_decision.get("qualified") is not True
-            ):
-                return ValuationPipeline._sec_evidence_refusal_report(
-                    ticker, code=str(_sec_decision.get("refusal") or "SEC_EVIDENCE_REJECTED"),
-                    detail=f"SEC 证据门拒绝：{_sec_decision.get('status', 'REJECTED')}",
-                )
 
-        if _reverse_dcf_numeric:
+        if _reverse_dcf_numeric and _sec_cfg.enforced:
             try:
-                model_results = copy.deepcopy(model_results)
+                model_results = ValuationPipeline._snapshot_model_results(model_results)
+                if model_results is None:
+                    raise ValueError("model results snapshot failed")
             except Exception as e:  # noqa: BLE001 - snapshot failure is a refusal
                 return ValuationPipeline._sec_evidence_refusal_report(
                     ticker, code="SEC_RESULT_SNAPSHOT_FAILED",
                     detail=f"cannot snapshot verified result ({type(e).__name__})",
                 )
-            _rd_snapshot = model_results.get("ReverseDCF")
+            _rd_snapshot, _code, _detail = (
+                ValuationPipeline._collect_reverse_dcf_result(model_results)
+            )
+            if _code or _rd_snapshot is None:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=_code or "SEC_RESULT_MISSING",
+                    detail=_detail or "verified Reverse DCF result disappeared from snapshot",
+                )
             _verified_decision, _code, _detail = (
                 ValuationPipeline._verify_reverse_dcf_result(
-                    data, _rd_snapshot, _sec_requirement
+                    _data_snapshot, _rd_snapshot, _sec_verifier_requirement,
+                    expected_status=_reverse_dcf_status,
                 )
             )
             if _code:
@@ -512,17 +785,34 @@ class ValuationPipeline:
                 log.exception(f"Monte Carlo failed: {e}")
 
         _report_results = model_results
-        if _reverse_dcf_numeric:
+        if _reverse_dcf_numeric and _sec_cfg.enforced:
             try:
-                _report_results = copy.deepcopy(model_results)
+                _report_results = ValuationPipeline._snapshot_model_results(model_results)
+                if _report_results is None:
+                    raise ValueError("report result snapshot failed")
             except Exception as e:  # noqa: BLE001 - final snapshot failure is a refusal
                 return ValuationPipeline._sec_evidence_refusal_report(
                     ticker, code="SEC_RESULT_SNAPSHOT_FAILED",
                     detail=f"cannot snapshot report result ({type(e).__name__})",
                 )
+            _rd_final, _code, _detail = (
+                ValuationPipeline._collect_reverse_dcf_result(_report_results)
+            )
+            if _code or _rd_final is None:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code=_code or "SEC_RESULT_MISSING",
+                    detail=_detail or "verified Reverse DCF result disappeared before report",
+                )
+            _final_numeric = getattr(_rd_final, "value_per_share", None) is not None
+            if not _final_numeric:
+                return ValuationPipeline._sec_evidence_refusal_report(
+                    ticker, code="SEC_RESULT_NUMERIC_MUTATED",
+                    detail="verified numeric Reverse DCF result was removed before report",
+                )
             _verified_decision, _code, _detail = (
                 ValuationPipeline._verify_reverse_dcf_result(
-                    data, _report_results.get("ReverseDCF"), _sec_requirement
+                    _data_snapshot, _rd_final, _sec_verifier_requirement,
+                    expected_status=_reverse_dcf_status,
                 )
             )
             if _code:
