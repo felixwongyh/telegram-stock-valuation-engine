@@ -66,6 +66,10 @@ class ImpliedExpectations:
     # say so rather than silently presenting legacy numbers as enforced.
     sec_evidence_enforced: Optional[bool] = None
     sec_evidence_status: Optional[str] = None
+    # T284: the status above is derived from an INDEPENDENT re-evaluation of the
+    # SEC requirement (never from model-reported breakdown flags).
+    sec_evidence_verified: Optional[bool] = None
+    sec_evidence_requirement_fingerprint: Optional[str] = None
     # True when a solve returned its own base input, because the growth anchor
     # already reproduces the target EV. The value is real but tautological, so
     # the report must not present it as an independent market expectation.
@@ -121,6 +125,7 @@ class ExpectationAnalyzer:
     def implied_expectations(
         self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
         sec_evidence: Any = None,
+        expected_ttm_value: Optional[float] = None,
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -131,6 +136,7 @@ class ExpectationAnalyzer:
                 notes=reasons,
                 sec_evidence_enforced=False,
                 sec_evidence_status="NOT_APPLICABLE",
+                sec_evidence_verified=False,
             )
         # ``run`` is the gated entry point: it applies the share-basis gate to
         # the per-share output. Calling ``calculate`` directly (as this method
@@ -140,27 +146,61 @@ class ExpectationAnalyzer:
         # so the reverse-DCF gate cannot read a different clock than the models.
         result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
                        sec_evidence=sec_evidence)
-        _sec_reported = None
-        if isinstance(getattr(result, "breakdown", None), dict):
-            _sec_reported = result.breakdown.get("sec_evidence")
+        # T284: the model-reported breakdown is deliberately NOT consulted for
+        # qualification. Model flags are untrusted; the authoritative decision is
+        # an independent re-evaluation of the requirement (same gate the
+        # production Pipeline uses), bound to the pre-model expected TTM.
+        _sec_enforced = False
+        _sec_verified = False
+        _sec_refused = False
+        _sec_fingerprint = None
         if sec_evidence is None:
-            _sec_enforced = False
             _sec_status = "LEGACY_NOT_ENFORCED_DIRECT_CALL"
             _sec_note = "SEC 证据未强制：直接调用 ExpectationAnalyzer（legacy / 非生产）"
         elif getattr(getattr(sec_evidence, "policy", None), "value", None) == "DISABLED":
-            _sec_enforced = False
             _sec_status = "LEGACY_SEC_NOT_ENFORCED"
             _sec_note = "SEC 证据未强制：显式 legacy 模式"
-        elif isinstance(_sec_reported, dict) and _sec_reported.get("qualified") is True:
-            _sec_enforced = True
-            _sec_status = str(_sec_reported.get("status") or "SEC_EVIDENCE_QUALIFIED")
-            _sec_note = ""
         else:
-            _sec_enforced = False
-            _sec_status = str(
-                (_sec_reported or {}).get("status") or "SEC_EVIDENCE_NOT_QUALIFIED"
-            )
-            _sec_note = "SEC 证据未取得资格：隐含值不得作为生产估值结论"
+            from analysis.sec_evidence_gate import enforce_production_sec_evidence
+
+            try:
+                _sec_expected = (
+                    expected_ttm_value if expected_ttm_value is not None
+                    else getattr(getattr(data, "ttm", None), "revenue", None)
+                )
+                _sec_decision = enforce_production_sec_evidence(
+                    sec_evidence, expected_ttm_value=_sec_expected
+                )
+            except Exception:  # noqa: BLE001 - cannot verify -> not qualified
+                _sec_decision = None
+            if (
+                _sec_decision is not None
+                and _sec_decision.enforced
+                and _sec_decision.qualified
+            ):
+                _sec_enforced = True
+                _sec_verified = True
+                _sec_status = _sec_decision.status
+                _sec_note = ""
+            else:
+                _sec_enforced = False
+                _sec_refused = True
+                _sec_status = (
+                    getattr(_sec_decision, "status", None)
+                    or "SEC_EVIDENCE_NOT_QUALIFIED"
+                )
+                _sec_note = "SEC 证据未取得独立资格：隐含值不得作为生产估值结论"
+            try:
+                from telegram_bot.telegram_bot import ValuationPipeline as _VP
+
+                _sec_fingerprint = repr(_VP._requirement_state(sec_evidence))
+            except Exception:  # noqa: BLE001 - uncomputable state -> fail closed
+                _sec_fingerprint = None
+                if _sec_enforced:
+                    _sec_enforced = False
+                    _sec_verified = False
+                    _sec_status = "SEC_EVIDENCE_REQUIREMENT_STATE_ERROR"
+                    _sec_note = "SEC 证据要求状态无法规范化：拒绝作为已核实"
         # The main solve can decline while the implied sub-solves still
         # "converge" — they share the same corrupted target EV (price × shares).
         # So consult the verdict itself, not just the demoted result status.
@@ -175,6 +215,8 @@ class ExpectationAnalyzer:
                 ],
                 sec_evidence_enforced=_sec_enforced,
                 sec_evidence_status=_sec_status,
+                sec_evidence_verified=_sec_verified,
+                sec_evidence_requirement_fingerprint=_sec_fingerprint,
             )
         # T18-A07: mirror the share-basis refusal for the price basis. The
         # reverse DCF inverts price × shares into an implied growth/margin/WACC;
@@ -193,6 +235,8 @@ class ExpectationAnalyzer:
                 ],
                 sec_evidence_enforced=_sec_enforced,
                 sec_evidence_status=_sec_status,
+                sec_evidence_verified=_sec_verified,
+                sec_evidence_requirement_fingerprint=_sec_fingerprint,
             )
         # T25 P1: an unqualified result may retain solver diagnostics internally,
         # but they are labelled diagnostic and never presented as a qualified
@@ -246,7 +290,7 @@ class ExpectationAnalyzer:
                 "Assumption Required）：隐含值仅由显式期现金流支撑，非正常永续经营价值"
             )
 
-        return ImpliedExpectations(
+        imp = ImpliedExpectations(
             implied_fcf_cagr=result.breakdown.get("implied_fcf_cagr"),
             implied_fcf_cagr_y1_to_yn=result.breakdown.get(
                 "implied_fcf_cagr_y1_to_yn"
@@ -288,6 +332,8 @@ class ExpectationAnalyzer:
             terminal_value_inflated=bool(tv_inflated) if tv_inflated is not None else None,
             sec_evidence_enforced=_sec_enforced,
             sec_evidence_status=_sec_status,
+            sec_evidence_verified=_sec_verified,
+            sec_evidence_requirement_fingerprint=_sec_fingerprint,
             implied_constraint_notes=(
                 list(constraint_notes) + ([unqualified_note] if unqualified_note else [])
                 + ([_sec_note] if _sec_note else [])
@@ -295,6 +341,17 @@ class ExpectationAnalyzer:
             notes=list(result.notes) + ([unqualified_note] if unqualified_note else [])
             + ([_sec_note] if _sec_note else []),
         )
+        if _sec_refused:
+            # T284: an enabled-but-refused requirement must not leave numeric
+            # implied expectations that downstream could mistake for qualified.
+            for _field in (
+                "implied_fcf_cagr", "implied_fcf_cagr_y1_to_yn",
+                "implied_fcf_cagr_ttm_to_yn", "implied_revenue_cagr",
+                "implied_revenue_cagr_bound", "implied_operating_margin",
+                "implied_fcf_margin", "implied_wacc", "implied_terminal_growth",
+            ):
+                setattr(imp, _field, None)
+        return imp
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:
         """CAGR across the full annual window, or None when it is undefined.
@@ -357,10 +414,11 @@ class ExpectationAnalyzer:
     def gap_analysis(
         self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
         sec_evidence: Any = None,
+        expected_ttm_value: Optional[float] = None,
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
         implied = self.implied_expectations(
             data, profile, valuation_cutoff=valuation_cutoff,
-            sec_evidence=sec_evidence,
+            sec_evidence=sec_evidence, expected_ttm_value=expected_ttm_value,
         )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")

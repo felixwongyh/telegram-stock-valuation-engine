@@ -820,9 +820,20 @@ class ValuationPipeline:
         risk_report = risk_analyzer.analyze(data, dcf_breakdown, profile)
 
         expectation_analyzer = ExpectationAnalyzer()
+        # T284: hand the expectation analyzer the verifier-owned pre-model
+        # requirement and TTM, so its SEC status is independently re-derived
+        # rather than read from model-reported breakdown flags.
+        _authoritative_sec = (
+            _sec_verifier_requirement if _sec_verifier_requirement is not None
+            else _sec_requirement
+        )
+        _authoritative_ttm = (
+            getattr(getattr(_data_snapshot, "ttm", None), "revenue", None)
+            if _data_snapshot is not None else None
+        )
         implied, gap = expectation_analyzer.gap_analysis(
             data, profile, valuation_cutoff=valuation_cutoff,
-            sec_evidence=_sec_requirement,
+            sec_evidence=_authoritative_sec, expected_ttm_value=_authoritative_ttm,
         )
 
         sensitivity_analyzer = SensitivityAnalyzer()
