@@ -219,7 +219,6 @@ class ExpectationAnalyzer:
         sec_evidence: Any = None,
         expected_ttm_value: Optional[float] = None,
         sec_request_context: Any = None,
-        allow_test_capability: bool = False,
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -240,8 +239,7 @@ class ExpectationAnalyzer:
         # so the reverse-DCF gate cannot read a different clock than the models.
         result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
                        sec_evidence=sec_evidence,
-                       sec_request_context=sec_request_context,
-                       allow_test_capability=allow_test_capability)
+                       sec_request_context=sec_request_context)
         # T284: the model-reported breakdown is deliberately NOT consulted for
         # qualification. Model flags are untrusted; the authoritative decision is
         # an independent re-evaluation of the requirement (same gate the
@@ -270,7 +268,6 @@ class ExpectationAnalyzer:
                         sec_request_context, "request_identity", sec_request_context
                     ),
                     request_context=sec_request_context,
-                    allow_test_capability=allow_test_capability,
                 )
             except Exception:  # noqa: BLE001 - cannot verify -> not qualified
                 _sec_decision = None
@@ -542,13 +539,11 @@ class ExpectationAnalyzer:
         sec_evidence: Any = None,
         expected_ttm_value: Optional[float] = None,
         sec_request_context: Any = None,
-        allow_test_capability: bool = False,
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
         implied = self.implied_expectations(
             data, profile, valuation_cutoff=valuation_cutoff,
             sec_evidence=sec_evidence, expected_ttm_value=expected_ttm_value,
             sec_request_context=sec_request_context,
-            allow_test_capability=allow_test_capability,
         )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")

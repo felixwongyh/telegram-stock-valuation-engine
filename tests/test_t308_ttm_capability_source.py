@@ -64,6 +64,11 @@ def _scaled_with_source(data, *, source_bytes=b"companyfacts-bytes"):
         source_sha256=digest, fiscal_progression_ok=True,
         acquirer_state=_acquirer_state(acquirer),
     )
+    from analysis.ttm_production_identity import ProductionIssuanceContext
+    context = ProductionIssuanceContext(
+        request_identity=identity, nonce="test-nonce",
+        acquirer_token="test-token", test_only=True,
+    )
     req = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=cws,
@@ -72,17 +77,30 @@ def _scaled_with_source(data, *, source_bytes=b"companyfacts-bytes"):
         fact_source_sha256=digest,
         capability=capability,
     )
+    object.__setattr__(req, "_test_context", context)
     return req, cws, observations, identity, digest
 
 
 def _decision(req, data):
+    from analysis.ttm_production_identity import ProductionIssuanceContext
+    ctx = getattr(req, "_test_context", None)
+    if ctx is None and getattr(req, "capability", None) is not None:
+        ctx = ProductionIssuanceContext(
+            request_identity=req.capability.request_identity,
+            nonce="test-nonce", acquirer_token="test-token", test_only=True,
+        )
     return enforce_production_sec_evidence(
         req, expected_ttm_value=float(data.ttm.revenue),
         expected_request_identity=getattr(
             getattr(req, "capability", None), "request_identity", None
         ),
-        allow_test_capability=True,
+        request_context=ctx,
     )
+
+
+def _ctx_for(identity):
+    from analysis.ttm_production_identity import ProductionIssuanceContext
+    return ProductionIssuanceContext(request_identity=identity, nonce="test-nonce", acquirer_token="test-token", test_only=True)
 
 
 def test_capability_positive_control(msft_data):
@@ -111,7 +129,8 @@ def test_whole_requirement_replacement_with_other_request_is_refused(msft_data):
     other_req = dataclasses.replace(req, capability=other_cap)
     decision = enforce_production_sec_evidence(
         other_req, expected_ttm_value=float(msft_data.ttm.revenue),
-        expected_request_identity=identity, allow_test_capability=True,
+        expected_request_identity=identity,
+        request_context=_ctx_for(identity),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_CAPABILITY_REQUEST_MISMATCH"
@@ -132,7 +151,8 @@ def test_alternate_metric_request_is_refused(msft_data):
     other_req = dataclasses.replace(req, capability=other_cap)
     decision = enforce_production_sec_evidence(
         other_req, expected_ttm_value=float(msft_data.ttm.revenue),
-        expected_request_identity=identity, allow_test_capability=True,
+        expected_request_identity=identity,
+        request_context=_ctx_for(identity),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_CAPABILITY_REQUEST_MISMATCH"
@@ -271,7 +291,7 @@ def test_builder_body_digest_mismatch_fails_closed(msft_data):
 def test_real_pipeline_positive_control(monkeypatch, msft_data):
     req, _, _, _, _ = _scaled_with_source(msft_data)
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert text.startswith("📊")
     assert "SEC 证据强制校验" in text
@@ -286,7 +306,7 @@ def test_real_pipeline_composition_replacement_has_no_report(monkeypatch, msft_d
     replaced = SimpleNamespace(composition=new_result, selections=cws.selections)
     bad = dataclasses.replace(req, composition_with_selection=replaced)
     text = T281._run_real_report(
-        monkeypatch, msft_data, bad, allow_test_capability=True
+        monkeypatch, msft_data, bad
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_CAPABILITY_INVALID" in text
@@ -297,7 +317,7 @@ def test_real_pipeline_source_bytes_mutation_has_no_report(monkeypatch, msft_dat
     req, _, _, _, _ = _scaled_with_source(msft_data)
     object.__setattr__(req.capability, "source_bytes", b"changed-source-bytes")
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_SOURCE_BYTES_MISMATCH" in text
@@ -315,7 +335,7 @@ def test_real_pipeline_whole_requirement_replacement_has_no_report(monkeypatch, 
     other_req = dataclasses.replace(req, capability=other_cap)
     text = T281._run_real_report(
         monkeypatch, msft_data, other_req, request_identity=identity,
-        allow_test_capability=True,
+
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert (
@@ -373,7 +393,7 @@ def test_real_pipeline_metric_substitution_has_no_report(monkeypatch, msft_data)
     replaced = SimpleNamespace(composition=new_result, selections=cws.selections)
     bad = dataclasses.replace(req, composition_with_selection=replaced)
     text = T281._run_real_report(
-        monkeypatch, msft_data, bad, allow_test_capability=True
+        monkeypatch, msft_data, bad
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_CAPABILITY_INVALID" in text

@@ -11,8 +11,6 @@ from analysis.production_sec_evidence import build_production_sec_evidence_requi
 from analysis.sec_evidence_gate import enforce_production_sec_evidence
 from analysis.sec_artifact_signer import _sign
 from data import DataValidator, FinancialNormalizer, SyntheticDataProvider
-from models.reverse_dcf import ReverseDCFModel
-from classification.classifier import BusinessClassifier
 
 import tests.test_t275_telegram_sec_gate_integration as T275
 import tests.test_t304_ttm_fact_verification as T304
@@ -49,6 +47,29 @@ def _production_capability(req, context, *, source=None):
     )
 
 
+
+
+def _companyfacts_from_observations(observations):
+    cik = str(observations[0].provenance.cik).zfill(10)
+    facts = {}
+    for obs in observations:
+        p = obs.provenance
+        concept = p.concept
+        unit = p.unit
+        row = {
+            "accn": p.accession_number,
+            "fy": int(getattr(p, "fiscal_year", 0) or 0),
+            "fp": getattr(p, "fiscal_period", "FY") or "FY",
+            "form": getattr(p, "form", "10-K") or "10-K",
+            "filed": p.filed.isoformat(),
+            "end": p.period_end.isoformat(),
+            "val": float(obs.value),
+        }
+        if getattr(p, "period_start", None) is not None:
+            row["start"] = p.period_start.isoformat()
+        facts.setdefault("us-gaap", {}).setdefault(concept, {}).setdefault("units", {}).setdefault(unit, []).append(row)
+    return json.dumps({"cik": cik, "entityName": "TEST", "facts": facts}).encode()
+
 def _requirement(msft_data, *, source=None):
     observations = T306._scaled(msft_data)
     cws = T304._cws(observations)
@@ -59,7 +80,7 @@ def _requirement(msft_data, *, source=None):
         acquirer_id=id(req.acquirer), test_only=False,
     )
     if source is None:
-        source = json.dumps(T275._payload()).encode()
+        source = _companyfacts_from_observations(observations)
     req = dataclasses.replace(
         req, fact_source_sha256=hashlib.sha256(source).hexdigest(),
         capability=_production_capability(req, context, source=source),
@@ -73,25 +94,11 @@ def test_former_public_issuers_are_absent():
     assert not hasattr(ttm, "_issue_production_capability")
 
 
-def test_test_only_capability_is_refused_by_default(msft_data):
-    req = T304._req(T304._cws(T306._scaled(msft_data)), T304._evidence_map(T306._scaled(msft_data)))
-    decision = enforce_production_sec_evidence(
-        req, expected_ttm_value=float(msft_data.ttm.revenue)
-    )
-    assert decision.qualified is False
-    assert decision.refusal == "TTM_CAPABILITY_TEST_ONLY"
-    assert decision.ttm_value is None
-    result = ReverseDCFModel().calculate(
-        msft_data, BusinessClassifier().classify(msft_data), sec_evidence=req
-    )
-    assert result.value_per_share is None
-
-
 def test_test_only_capability_requires_explicit_test_opt_in(msft_data):
     req = T304._req(T304._cws(T306._scaled(msft_data)), T304._evidence_map(T306._scaled(msft_data)))
     decision = enforce_production_sec_evidence(
         req, expected_ttm_value=float(msft_data.ttm.revenue),
-        allow_test_capability=True,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is True
 

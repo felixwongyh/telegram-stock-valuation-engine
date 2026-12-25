@@ -55,19 +55,20 @@ def _mutate_current(cws, **kwargs):
 def _assert_no_numeric(req, data):
     decision = enforce_production_sec_evidence(
         req, expected_ttm_value=float(data.ttm.revenue),
-        allow_test_capability=True,
+        request_context=getattr(req, "_test_context", None),
+
     )
     assert decision.qualified is False
     assert decision.ttm_value is None
     profile = BusinessClassifier().classify(data)
     result = ReverseDCFModel().calculate(
-        data, profile, sec_evidence=req, allow_test_capability=True
+        data, profile, sec_evidence=req, sec_request_context=getattr(req, "_test_context", None)
     )
     assert result.status is SolverStatus.INSUFFICIENT_DATA
     assert result.value_per_share is None
     implied = ExpectationAnalyzer().implied_expectations(
-        data, profile, sec_evidence=req, expected_ttm_value=float(data.ttm.revenue),
-        allow_test_capability=True,
+        data, profile, sec_evidence=req, sec_request_context=getattr(req, "_test_context", None), expected_ttm_value=float(data.ttm.revenue),
+
     )
     assert implied.implied_revenue_cagr is None
     assert implied.implied_fcf_cagr is None
@@ -78,7 +79,8 @@ def test_positive_control_still_qualifies(msft_data):
     req, _, _ = _req_for(msft_data)
     decision = enforce_production_sec_evidence(
         req, expected_ttm_value=float(msft_data.ttm.revenue),
-        allow_test_capability=True,
+        request_context=getattr(req, "_test_context", None),
+
     )
     assert decision.qualified is True
     assert decision.ttm_value == pytest.approx(float(msft_data.ttm.revenue))
@@ -306,7 +308,7 @@ def test_pipeline_rejects_source_digest_mutation_after_preverification(
 
     text = T281._run_real_report(
         monkeypatch, msft_data, req, router_mutate=mutate,
-        allow_test_capability=True,
+
     )
     assert "SEC_EVIDENCE_REQUIREMENT_MUTATED" in text
     assert not text.startswith("📊")
@@ -315,7 +317,7 @@ def test_pipeline_rejects_source_digest_mutation_after_preverification(
 def test_real_pipeline_positive_control(monkeypatch, msft_data):
     req, _, _ = _req_for(msft_data)
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert text.startswith("📊")
     assert "SEC 证据强制校验" in text
@@ -331,7 +333,7 @@ def test_real_pipeline_concept_substitution_has_no_report(monkeypatch, msft_data
         T304._evidence_map(observations, concepts={1: "SalesRevenueNet"}),
     )
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_FACT" in text
@@ -351,7 +353,7 @@ def test_real_pipeline_dimension_substitution_has_no_report(monkeypatch, msft_da
         ),
     )
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_FACT" in text
@@ -363,7 +365,7 @@ def test_real_pipeline_source_omission_has_no_report(monkeypatch, msft_data):
     cws = T304._cws(observations)
     req = T304._req(cws, T304._evidence_map(observations), source=None)
     text = T281._run_real_report(
-        monkeypatch, msft_data, req, allow_test_capability=True
+        monkeypatch, msft_data, req
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "TTM_FACT" in text

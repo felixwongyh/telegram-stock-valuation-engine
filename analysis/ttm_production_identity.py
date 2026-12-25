@@ -250,6 +250,61 @@ def _issue_test_capability(
     )
 
 
+
+
+def _normalize_cik(value: Any) -> str:
+    text = "".join(ch for ch in str(value or "") if ch.isdigit())
+    return text.zfill(10) if text else ""
+
+
+def _observation_identity(obs: Any, *, source_sha256: str) -> Optional[tuple]:
+    prov = getattr(obs, "provenance", None) or getattr(getattr(obs, "selected", None), "provenance", None)
+    if prov is None:
+        return None
+    value = getattr(obs, "value", None)
+    if value is None:
+        value = getattr(getattr(obs, "selected", None), "value", None)
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    dims = tuple(sorted(tuple(d) for d in (getattr(prov, "dimensions", ()) or ())))
+    start = getattr(prov, "period_start", None)
+    end = getattr(prov, "period_end", None)
+    return (
+        _normalize_cik(getattr(prov, "cik", "")),
+        str(getattr(prov, "accession_number", "")),
+        str(getattr(prov, "concept", "")),
+        str(getattr(prov, "unit", "")),
+        dims,
+        start.isoformat() if hasattr(start, "isoformat") else (str(start) if start else ""),
+        end.isoformat() if hasattr(end, "isoformat") else (str(end) if end else ""),
+        value,
+        str(getattr(prov, "source_sha256", "") or source_sha256),
+    )
+
+
+def _rederive_source_observations(payload: Any, source_sha256: str, composition_with_selection: Any) -> tuple:
+    from data.filing_facts import FilingAvailabilityPolicy, extract_facts
+    selection = tuple(getattr(composition_with_selection, "selections", ()) or ())
+    expected_cik = ""
+    for item in selection:
+        expected_cik = _normalize_cik(getattr(item, "issuer_cik", ""))
+        if not expected_cik:
+            expected_cik = _normalize_cik(getattr(getattr(item, "selected", None), "provenance", None).cik) if getattr(getattr(item, "selected", None), "provenance", None) else ""
+        if expected_cik:
+            break
+    extraction = extract_facts(
+        payload, source_evidence_id="retained-companyfacts",
+        source_sha256=source_sha256, expected_cik=expected_cik or None,
+        policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
+    )
+    return extraction, tuple(
+        key for key in (_observation_identity(o, source_sha256=source_sha256)
+                        for o in extraction.observations) if key is not None
+    )
+
+
 def verify_capability(
     capability: Any,
     composition_with_selection: Any,
@@ -261,12 +316,12 @@ def verify_capability(
     expected_context_nonce: Optional[str] = None,
     expected_acquirer_token_hash: Optional[str] = None,
     expected_acquirer_id: Optional[int] = None,
-    allow_test_capability: bool = False,
+    expected_context_test_only: bool = False,
 ) -> tuple[bool, str, str]:
     """Verify the capability against live content and the original request."""
     if type(capability) is not ProductionTtmCapability:
         return False, "TTM_CAPABILITY_MISSING", "production TTM capability is missing or not exact"
-    if capability.test_only and not allow_test_capability:
+    if capability.test_only and not expected_context_test_only:
         return False, "TTM_CAPABILITY_TEST_ONLY", "test-only capability cannot authorize production"
     if not capability.test_only and expected_request_identity is None:
         return False, "TTM_REQUEST_CONTEXT_MISSING", "production capability requires a request context"
@@ -298,6 +353,40 @@ def verify_capability(
             return False, "TTM_SOURCE_BYTES_INVALID", "production source bytes are not valid Company Facts JSON"
         if not isinstance(_parsed, dict) or not _parsed.get("facts"):
             return False, "TTM_SOURCE_FACTS_MISSING", "production source bytes contain no Company Facts facts"
+        extraction, extracted_keys = _rederive_source_observations(
+            _parsed, source_sha256, composition_with_selection,
+        )
+        if not extraction.observations:
+            return False, "TTM_SOURCE_FACTS_MISSING", "source bytes did not yield admissible filing facts"
+        counts: dict = {}
+        for key in extracted_keys:
+            counts[key] = counts.get(key, 0) + 1
+        if any(count > 1 for count in counts.values()):
+            return False, "TTM_SOURCE_AMBIGUOUS_FACT", "source bytes contain ambiguous duplicate facts"
+        selected = tuple(getattr(composition_with_selection, "selections", ()) or ())
+        selected_keys = []
+        for item in selected:
+            key = _observation_identity(item, source_sha256=source_sha256)
+            if key is None or key not in counts:
+                return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "selected observation is not derived from retained source bytes"
+            selected_keys.append(key)
+        composition_result = getattr(composition_with_selection, "composition", None)
+        composition = getattr(composition_result, "composition", None)
+        if composition is not None:
+            from analysis.sec_ttm_composition import TtmCompositionStatus, compose_ttm
+            metric = getattr(composition, "metric", None)
+            cutoff = getattr(composition, "cutoff", None)
+            if metric is None or cutoff is None:
+                return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "composition identity is incomplete"
+            recomposed = compose_ttm(
+                extraction.observations, metric=metric, cutoff=cutoff,
+            )
+            if recomposed.status is not TtmCompositionStatus.COMPOSED or recomposed.composition is None:
+                return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "source facts cannot recompose the TTM"
+            if float(recomposed.composition.value) != float(composition.value):
+                return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "recomposed TTM differs from selected TTM"
+            # Selected observation identity is already verified above; the
+            # recomposed TTM value is the independent composition check.
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
     if (expected_fiscal_progression_ok is not None

@@ -99,7 +99,6 @@ def evaluate_ttm_sec_evidence(
     expected_request_identity: Any = None,
     request_context: Any = None,
     require_capability: bool = False,
-    allow_test_capability: bool = False,
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy."""
     ttm_value = None
@@ -140,6 +139,7 @@ def evaluate_ttm_sec_evidence(
         _acq_id = id(acquirer)
     else:
         _nonce, _acq_token_hash, _acq_id = None, None, None
+    _context_test_only = bool(getattr(_context, "test_only", False)) if _context is not None else False
 
     has_selection_records = bool(getattr(composition_with_selection, "selections", ()) or ())
     if has_selection_records:
@@ -162,7 +162,7 @@ def evaluate_ttm_sec_evidence(
                 expected_context_nonce=_nonce,
                 expected_acquirer_token_hash=_acq_token_hash,
                 expected_acquirer_id=_acq_id,
-                allow_test_capability=allow_test_capability,
+                expected_context_test_only=_context_test_only,
             )
             if not capability_ok:
                 return SecQualificationReport(
@@ -333,7 +333,6 @@ def enforce_production_sec_evidence(
     ttm_rel_tol: float = 1e-6,
     expected_request_identity: Any = None,
     request_context: Any = None,
-    allow_test_capability: bool = False,
 ) -> ProductionSecDecision:
     """Recompute the SEC-evidence verdict for a production Reverse DCF run.
 
@@ -368,7 +367,6 @@ def enforce_production_sec_evidence(
         expected_request_identity=expected_request_identity,
         request_context=request_context,
         require_capability=True,
-        allow_test_capability=allow_test_capability,
     )
     if not report.qualified:
         return ProductionSecDecision(

@@ -566,6 +566,8 @@ class ReverseDCFModel(ValuationModel):
     def calculate(
         self, data: FinancialData, profile: Any, **kwargs
     ) -> ValuationResult:
+        if "allow_test_capability" in kwargs:
+            raise TypeError("allow_test_capability has been removed; test capabilities require a test-only issuance context")
         # ---- T18-A04 evidence qualification (opt-in, fail-closed) ----------
         # When the caller supplies a ``qualification_context``, every core input
         # must be authorized by the real M2/M3/M4 evidence chain, and the number
@@ -579,7 +581,6 @@ class ReverseDCFModel(ValuationModel):
         # request context; test-only capabilities are never production-qualified.
         from analysis.sec_evidence_gate import enforce_production_sec_evidence
         _sec_request_context = kwargs.pop("sec_request_context", None)
-        _allow_test_capability = bool(kwargs.pop("allow_test_capability", False))
         _sec_decision = enforce_production_sec_evidence(
             kwargs.pop("sec_evidence", None),
             expected_ttm_value=getattr(getattr(data, "ttm", None), "revenue", None),
@@ -587,7 +588,6 @@ class ReverseDCFModel(ValuationModel):
                 _sec_request_context, "request_identity", _sec_request_context
             ),
             request_context=_sec_request_context,
-            allow_test_capability=_allow_test_capability,
         )
         if _sec_decision.enforced and not _sec_decision.qualified:
             return ValuationResult(
