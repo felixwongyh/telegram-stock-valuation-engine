@@ -1008,3 +1008,94 @@ class TestT266ProofRefusalDiagnostics:
                             proof, prior_original_observation=fake))
         assert r.status is TtmCompositionStatus.COMPOSED
         assert r.composition is not None
+
+
+# ---------------------------------------------------------------------------
+# T301 — constituent identity coverage gaps (T300 audit)
+# ---------------------------------------------------------------------------
+def _assert_no_numeric_ttm(result):
+    assert result.status is TtmCompositionStatus.REFUSED
+    assert result.composition is None
+
+
+def test_same_accession_conflicting_values_refused():
+    """Same filing identity, two different values: must not collapse as an
+    exact duplicate and must not silently pick one."""
+    fy, cy, py = _calendar_triple()
+    cy_conflict = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30),
+                       value=999, filed=date(2023, 10, 20),
+                       acc=cy.provenance.accession_number)
+    r = _compose([fy, cy, cy_conflict, py])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.CONFLICTING_VALUES
+
+
+def test_same_filing_different_concepts_refused():
+    """Two concepts for one filing/period are not one economic fact."""
+    fy, cy, py = _calendar_triple()
+    cy_other_concept = _obs(
+        start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+        filed=date(2023, 10, 20), acc=cy.provenance.accession_number,
+        concept="RevenueFromContractWithCustomerExcludingAssessedTax")
+    r = _compose([fy, cy, cy_other_concept, py])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.CONCEPT_MISMATCH
+
+
+def test_same_filing_different_units_refused():
+    fy, cy, py = _calendar_triple()
+    cy_other_unit = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30),
+                         value=800, filed=date(2023, 10, 20),
+                         acc=cy.provenance.accession_number, unit="EUR")
+    r = _compose([fy, cy, cy_other_unit, py])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.UNIT_MISMATCH
+
+
+def test_same_filing_different_dimensions_refused():
+    fy, cy, py = _calendar_triple()
+    cy_dimensioned = _obs(
+        start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+        filed=date(2023, 10, 20), acc=cy.provenance.accession_number,
+        dims=(("us-gaap:StatementBusinessSegmentsAxis", "us-gaap:CloudMember"),))
+    r = _compose([fy, cy, cy_dimensioned, py])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.DIMENSIONS_UNSUPPORTED
+
+
+def test_duplicate_standalone_quarterly_does_not_double_count():
+    """A repeated standalone quarterly observation collapses; it is neither a
+    fourth constituent nor a second subtraction."""
+    fy, cy, py = _calendar_triple()
+    q2 = _obs(start=date(2023, 4, 1), end=date(2023, 6, 30), value=250,
+              filed=date(2023, 8, 1), acc="0000320193-23-000077")
+    r = _compose([fy, cy, py, q2, q2])
+    assert r.status is TtmCompositionStatus.COMPOSED
+    assert r.composition.value == pytest.approx(1100.0)
+    assert len(r.composition.constituents) == 3
+
+
+def test_conflicting_duplicate_standalone_quarterly_refused():
+    fy, cy, py = _calendar_triple()
+    q2 = _obs(start=date(2023, 4, 1), end=date(2023, 6, 30), value=250,
+              filed=date(2023, 8, 1), acc="0000320193-23-000077")
+    q2_conflict = _obs(start=date(2023, 4, 1), end=date(2023, 6, 30),
+                       value=260, filed=date(2023, 8, 1),
+                       acc="0000320193-23-000078")
+    r = _compose([fy, cy, py, q2, q2_conflict])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.CONFLICTING_VALUES
+
+
+def test_alias_concept_names_are_not_silently_merged():
+    """Production concept identity is (taxonomy, local name) — there is no alias
+    equivalence, so two alias spellings are refused rather than merged."""
+    fy, cy, py = _calendar_triple()
+    cy_alias = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
+                    filed=date(2023, 10, 20),
+                    acc=cy.provenance.accession_number,
+                    concept="SalesRevenueNet")
+    r = _compose([fy, cy, cy_alias, py])
+    _assert_no_numeric_ttm(r)
+    assert r.refusal.code is TtmRefusalCode.CONCEPT_MISMATCH
+
