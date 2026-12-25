@@ -22,7 +22,9 @@ authenticate SEC origin, and does not authenticate Company Facts values.
 
 from __future__ import annotations
 
+import copy
 import os
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -203,12 +205,45 @@ def _fiscal_progression_ok(composition: Any) -> bool:
     )
 
 
+class _AcquisitionFlight:
+    """One in-flight acquisition, awaited by same-key concurrent callers."""
+
+    __slots__ = ("event", "result", "error")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: Any = None
+        self.error: Optional[BaseException] = None
+
+
 class SnapshotSecEvidenceAcquirer:
-    """Memoize acquisitions for one requirement (no retry, no TOCTOU drift)."""
+    """Memoize acquisitions for one requirement (no retry, no TOCTOU drift).
+
+    Concurrency is per-key single-flight: exactly one thread performs the
+    underlying acquisition for a key while same-key callers wait on that flight
+    and receive its result (or its exception). The lock guards only bookkeeping
+    and is never held across the underlying acquisition, so different keys
+    acquire concurrently. Results are published atomically after success; a
+    failure publishes nothing and releases waiters, so a later call may retry.
+    """
 
     def __init__(self, base: Any) -> None:
         self._base = base
         self._cache: dict[tuple[Any, ...], Any] = {}
+        self._lock = threading.Lock()
+        self._inflight: dict[tuple[Any, ...], _AcquisitionFlight] = {}
+
+    def __deepcopy__(self, memo: Any) -> "SnapshotSecEvidenceAcquirer":
+        """Deepcopy-safe: the lock/events are not security state; the base
+        acquirer is shared and only the memoized results are copied."""
+        clone = type(self)(self._base)
+        clone._cache = copy.deepcopy(self._cache, memo)
+        return clone
+
+    def __copy__(self) -> "SnapshotSecEvidenceAcquirer":
+        clone = type(self)(self._base)
+        clone._cache = dict(self._cache)
+        return clone
 
     def acquire(self, cik: str, accession: str, **kwargs: Any) -> Any:
         key = (
@@ -216,9 +251,35 @@ class SnapshotSecEvidenceAcquirer:
             kwargs.get("expected_form"), kwargs.get("expected_filing_date"),
             kwargs.get("expected_primary_document"),
         )
-        if key not in self._cache:
-            self._cache[key] = self._base.acquire(cik, accession, **kwargs)
-        return self._cache[key]
+        with self._lock:
+            if key in self._cache:
+                return self._cache[key]
+            flight = self._inflight.get(key)
+            owner = flight is None
+            if owner:
+                flight = _AcquisitionFlight()
+                self._inflight[key] = flight
+        if not owner:
+            assert flight is not None
+            flight.event.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.result
+        assert flight is not None
+        try:
+            result = self._base.acquire(cik, accession, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 - propagate to all waiters
+            with self._lock:
+                self._inflight.pop(key, None)
+            flight.error = exc
+            flight.event.set()
+            raise
+        with self._lock:
+            self._cache[key] = result
+            self._inflight.pop(key, None)
+        flight.result = result
+        flight.event.set()
+        return result
 
 
 class _ConstituentBoundAcquirer:
