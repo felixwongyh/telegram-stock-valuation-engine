@@ -165,16 +165,29 @@ def test_signer_rotation_between_pre_and_final_verification_is_refused(monkeypat
     assert "REPORT" not in text
 
 
-def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None):
+def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
+                     request_identity=None):
     import asyncio
     import data as data_pkg
     import classification.ml_classifier as cls_mod
     import models.router as router_mod
     import analysis.production_sec_evidence as sec_mod
 
+    import analysis.ttm_production_identity as identity_mod
+    bound_identity = request_identity or getattr(
+        getattr(req, "capability", None), "request_identity", None
+    )
+    if bound_identity is not None:
+        monkeypatch.setattr(
+            identity_mod, "new_production_request_identity",
+            lambda **k: bound_identity,
+        )
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",
-        lambda *a, **k: SimpleNamespace(requirement=req),
+        lambda *a, **k: SimpleNamespace(
+            requirement=req,
+            request_identity=getattr(getattr(req, "capability", None), "request_identity", None),
+        ),
     )
     monkeypatch.setattr(data_pkg, "YahooFinanceProvider", lambda: T._FakeYF(msft_data))
     monkeypatch.setattr(cls_mod, "MLHybridClassifier", lambda: T._FakeClassifier())

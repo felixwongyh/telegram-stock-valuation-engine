@@ -94,6 +94,9 @@ def evaluate_ttm_sec_evidence(
     acquirer: Optional[_acq.SecEvidenceAcquirer] = None,
     fiscal_progression_ok: bool = True,
     expected_source_sha256: Optional[str] = None,
+    capability: Any = None,
+    expected_request_identity: Any = None,
+    require_capability: bool = False,
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy."""
     ttm_value = None
@@ -118,6 +121,31 @@ def evaluate_ttm_sec_evidence(
             overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
             notes=("SEC evidence qualification enabled but no controlled acquirer supplied",),
         )
+
+    has_selection_records = bool(getattr(composition_with_selection, "selections", ()) or ())
+    if has_selection_records:
+        if capability is None and require_capability:
+            return SecQualificationReport(
+                policy=policy.value, sec_enforced=True,
+                overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                notes=("production TTM capability is missing",),
+                refusal="TTM_CAPABILITY_MISSING",
+            )
+        if capability is not None:
+            from analysis.ttm_production_identity import verify_capability
+            capability_ok, capability_code, capability_detail = verify_capability(
+                capability,
+                composition_with_selection,
+                expected_request_identity=expected_request_identity,
+                expected_source_sha256=expected_source_sha256,
+            )
+            if not capability_ok:
+                return SecQualificationReport(
+                    policy=policy.value, sec_enforced=True,
+                    overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                    notes=(f"production TTM capability refused: {capability_detail}",),
+                    refusal=capability_code,
+                )
 
     statuses: list[ConstituentSecStatus] = []
     evidence_by_role: dict[str, Any] = {}
@@ -247,6 +275,9 @@ class SecEvidenceRequirement:
     #: selected observations. Optional for lower-level callers; when supplied,
     #: T304 requires every selected observation to carry this exact digest.
     fact_source_sha256: Optional[str] = None
+    #: T308 production-issued capability binding the live composition, request
+    #: identity and exact Company Facts source bytes.
+    capability: Any = None
 
 
 @dataclass(frozen=True)
@@ -275,6 +306,7 @@ def enforce_production_sec_evidence(
     *,
     expected_ttm_value: Optional[float] = None,
     ttm_rel_tol: float = 1e-6,
+    expected_request_identity: Any = None,
 ) -> ProductionSecDecision:
     """Recompute the SEC-evidence verdict for a production Reverse DCF run.
 
@@ -305,6 +337,9 @@ def enforce_production_sec_evidence(
         acquirer=requirement.acquirer,
         fiscal_progression_ok=requirement.fiscal_progression_ok,
         expected_source_sha256=getattr(requirement, "fact_source_sha256", None),
+        capability=getattr(requirement, "capability", None),
+        expected_request_identity=expected_request_identity,
+        require_capability=True,
     )
     if not report.qualified:
         return ProductionSecDecision(

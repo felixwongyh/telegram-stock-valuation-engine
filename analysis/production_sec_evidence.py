@@ -23,6 +23,8 @@ authenticate SEC origin, and does not authenticate Company Facts values.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import re
 import threading
@@ -35,6 +37,11 @@ from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS, CanonicalMetric
 from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
 from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
 from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_compose
+from analysis.ttm_production_identity import (
+    ProductionRequestIdentity,
+    _issue_capability,
+    new_production_request_identity,
+)
 from data.filing_facts import FilingAvailabilityPolicy, FilingFactObservation, extract_facts
 
 ENV_SEC_EVIDENCE_ENFORCEMENT = "UVE_SEC_EVIDENCE_ENFORCEMENT"
@@ -78,6 +85,7 @@ class ProductionSecEvidenceBuild:
     unit: str
     composition: Any
     fiscal_progression_ok: bool
+    request_identity: ProductionRequestIdentity
     notes: tuple[str, ...] = ()
 
 
@@ -343,6 +351,7 @@ def build_production_sec_evidence_requirement(
     cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
     client: Any = None,
     mode: TtmIntegrationMode = TtmIntegrationMode.CURRENT,
+    request_identity: Optional[ProductionRequestIdentity] = None,
 ) -> ProductionSecEvidenceBuild:
     """Build an ENABLED requirement from actual Company Facts + filings.
 
@@ -351,6 +360,14 @@ def build_production_sec_evidence_requirement(
     ``SecEdgarClient``. No numeric result is returned here.
     """
     cik = _resolve_cik(data, ticker=ticker, cik_resolver=cik_resolver)
+    if request_identity is None:
+        request_identity = new_production_request_identity(
+            ticker=ticker, cutoff=cutoff, metric=CanonicalMetric.REVENUE
+        )
+    elif type(request_identity) is not ProductionRequestIdentity:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_REQUEST_IDENTITY_INVALID", "production request identity is not exact"
+        )
     if client is None:
         try:
             from data.sec_edgar_client import SecEdgarClient
@@ -378,8 +395,20 @@ def build_production_sec_evidence_requirement(
             "SEC_SOURCE_DIGEST_INVALID",
             "Company Facts source digest is not 64 lowercase hex characters",
         )
+    source_bytes = getattr(outcome, "body", None)
+    if not isinstance(source_bytes, (bytes, bytearray)) or not source_bytes:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_SOURCE_BYTES_MISSING",
+            "Company Facts acquisition outcome carries no exact raw bytes",
+        )
+    source_bytes = bytes(source_bytes)
+    if hashlib.sha256(source_bytes).hexdigest() != source_sha256:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_SOURCE_DIGEST_MISMATCH",
+            "Company Facts source digest does not match the exact raw bytes",
+        )
     try:
-        payload = outcome.json()
+        payload = json.loads(source_bytes.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - malformed payload is a refusal
         raise ProductionSecEvidenceUnavailable(
             "SEC_COMPANYFACTS_INVALID", f"Company Facts payload invalid: {type(exc).__name__}"
@@ -388,7 +417,7 @@ def build_production_sec_evidence_requirement(
     extraction = extract_facts(
         payload,
         source_evidence_id=str(getattr(outcome, "source_id", "") or ""),
-        source_sha256=str(getattr(outcome, "sha256", "") or ""),
+        source_sha256=source_sha256,
         expected_cik=cik,
         policy=FilingAvailabilityPolicy.CONSERVATIVE_NEXT_UTC_DAY,
     )
@@ -433,12 +462,19 @@ def build_production_sec_evidence_requirement(
         SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(_raw_fetch(client))),
         composition,
     )
+    capability = _issue_capability(
+        composition,
+        request_identity=request_identity,
+        source_bytes=source_bytes,
+        source_sha256=source_sha256,
+    )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=composition,
         acquirer=acquirer,
         fiscal_progression_ok=True,
         fact_source_sha256=source_sha256,
+        capability=capability,
     )
     return ProductionSecEvidenceBuild(
         requirement=requirement,
@@ -447,6 +483,7 @@ def build_production_sec_evidence_requirement(
         unit=unit,
         composition=composition,
         fiscal_progression_ok=True,
+        request_identity=request_identity,
         notes=(
             "SEC evidence requirement ENABLED from actual Company Facts",
             "process-local attestation only; SEC origin not authenticated",

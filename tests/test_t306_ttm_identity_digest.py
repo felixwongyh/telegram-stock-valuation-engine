@@ -241,9 +241,12 @@ class _DigestClient:
         self._sha256 = sha256
 
     def fetch_companyfacts(self, cik):
+        import json
+        body = json.dumps(T275._payload()).encode()
         return SimpleNamespace(
             ok=True, source_id="sec:companyfacts:test",
-            sha256=self._sha256, json=T275._payload,
+            body=body, sha256=self._sha256,
+            json=T275._payload,
         )
 
     def fetch_raw(self, url):
@@ -271,8 +274,13 @@ def test_production_builder_malformed_digest_fails_closed(msft_data):
 
 
 def test_production_builder_valid_digest_is_bound(msft_data):
-    build = _build_with_digest(msft_data, "b" * 64)
-    assert build.requirement.fact_source_sha256 == "b" * 64
+    import hashlib
+    import json
+    body = json.dumps(T275._payload()).encode()
+    digest = hashlib.sha256(body).hexdigest()
+    build = _build_with_digest(msft_data, digest)
+    assert build.requirement.fact_source_sha256 == digest
+    assert build.requirement.capability.source_bytes == body
     assert len(build.requirement.composition_with_selection.selections) == 3
 
 

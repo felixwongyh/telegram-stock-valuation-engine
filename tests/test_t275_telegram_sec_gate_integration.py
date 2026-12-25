@@ -256,9 +256,13 @@ class _FakeCompanyFactsClient:
         self._payload = payload
 
     def fetch_companyfacts(self, cik):
+        import hashlib
+        import json
+        body = json.dumps(self._payload).encode()
         return SimpleNamespace(
             ok=True, source_id="sec:companyfacts:test",
-            sha256="b" * 64, json=lambda: self._payload,
+            body=body, sha256=hashlib.sha256(body).hexdigest(),
+            json=lambda: self._payload,
         )
 
     def fetch_raw(self, url):

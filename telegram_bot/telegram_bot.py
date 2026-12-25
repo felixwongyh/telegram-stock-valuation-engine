@@ -338,6 +338,7 @@ class ValuationPipeline:
             bool(getattr(requirement, "fiscal_progression_ok", False)),
             ValuationPipeline._acquirer_state(getattr(requirement, "acquirer", None)),
             ValuationPipeline._stable_state(getattr(requirement, "fact_source_sha256", None)),
+            ValuationPipeline._stable_state(getattr(requirement, "capability", None)),
         )
 
     @staticmethod
@@ -357,6 +358,7 @@ class ValuationPipeline:
     def _verify_reverse_dcf_result(
         data: Any, result: Any, requirement: Any, *,
         expected_status: Any = None,
+        expected_request_identity: Any = None,
     ) -> tuple[Any, str, str]:
         """Independently re-run the T274 gate; never trust model booleans."""
         from analysis.sec_evidence_gate import enforce_production_sec_evidence
@@ -391,7 +393,8 @@ class ValuationPipeline:
         ttm = getattr(data, "ttm", None)
         revenue = getattr(ttm, "revenue", None)
         decision = enforce_production_sec_evidence(
-            requirement, expected_ttm_value=revenue
+            requirement, expected_ttm_value=revenue,
+            expected_request_identity=expected_request_identity,
         )
         if not decision.enforced or not decision.qualified:
             return decision, decision.refusal or "SEC_EVIDENCE_REJECTED", (
@@ -520,6 +523,7 @@ class ValuationPipeline:
             load_production_sec_evidence_config,
         )
         from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+        from analysis.ttm_production_identity import new_production_request_identity
 
         try:
             _sec_cfg = load_production_sec_evidence_config()
@@ -532,11 +536,25 @@ class ValuationPipeline:
         _profile_state = ValuationPipeline._profile_applicability_state(profile)
         _sec_requirement = None
         _sec_gate_line = None
+        _sec_request_identity = None
         if _sec_cfg.enforced and _reverse_dcf_applicable:
             try:
-                _sec_build = build_production_sec_evidence_requirement(
-                    data, ticker=ticker, cutoff=valuation_cutoff
+                _sec_request_identity = new_production_request_identity(
+                    ticker=ticker, cutoff=valuation_cutoff
                 )
+                _sec_build = build_production_sec_evidence_requirement(
+                    data, ticker=ticker, cutoff=valuation_cutoff,
+                    request_identity=_sec_request_identity,
+                )
+                _built_request_identity = getattr(
+                    _sec_build, "request_identity", None
+                )
+                if (_built_request_identity is not None
+                        and _built_request_identity != _sec_request_identity):
+                    raise ProductionSecEvidenceUnavailable(
+                        "SEC_REQUEST_IDENTITY_MISMATCH",
+                        "production evidence builder returned a different request identity",
+                    )
                 _sec_requirement = getattr(_sec_build, "requirement", _sec_build)
                 if _sec_requirement is None:
                     raise ProductionSecEvidenceUnavailable(
@@ -577,6 +595,7 @@ class ValuationPipeline:
                 acquirer=SnapshotSecEvidenceAcquirer(_sec_requirement.acquirer),
                 fiscal_progression_ok=_sec_requirement.fiscal_progression_ok,
                 fact_source_sha256=_sec_requirement.fact_source_sha256,
+                capability=_sec_requirement.capability,
             )
 
         _sec_verifier_requirement = None
@@ -603,6 +622,7 @@ class ValuationPipeline:
                     expected_ttm_value=getattr(
                         getattr(_data_snapshot, "ttm", None), "revenue", None
                     ),
+                    expected_request_identity=_sec_request_identity,
                 )
             except Exception as e:  # noqa: BLE001 - pre-verification is fail-closed
                 return ValuationPipeline._sec_evidence_refusal_report(
@@ -746,7 +766,8 @@ class ValuationPipeline:
                     )
                 _verified_decision, _code, _detail = (
                     ValuationPipeline._verify_reverse_dcf_result(
-                        _data_snapshot, _rd_result, _sec_verifier_requirement
+                        _data_snapshot, _rd_result, _sec_verifier_requirement,
+                        expected_request_identity=_sec_request_identity,
                     )
                 )
                 if _code:
@@ -781,6 +802,7 @@ class ValuationPipeline:
                 ValuationPipeline._verify_reverse_dcf_result(
                     _data_snapshot, _rd_snapshot, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
+                    expected_request_identity=_sec_request_identity,
                 )
             )
             if _code:
@@ -919,6 +941,7 @@ class ValuationPipeline:
                 ValuationPipeline._verify_reverse_dcf_result(
                     _data_snapshot, _rd_final, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
+                    expected_request_identity=_sec_request_identity,
                 )
             )
             if _code:

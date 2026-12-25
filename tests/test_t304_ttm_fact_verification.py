@@ -25,6 +25,10 @@ from analysis.sec_ttm_composition import (
     TtmCompositionStatus,
     compose_ttm,
 )
+from analysis.ttm_production_identity import (
+    ProductionRequestIdentity,
+    _issue_capability,
+)
 from analysis.ttm_fact_verification import (
     TTM_FACT_AMBIGUOUS,
     TTM_FACT_MISMATCH,
@@ -167,12 +171,23 @@ def _evidence_map(observations, *, values=None, concepts=None, units=None,
 
 
 def _req(cws, evidence, *, source="a" * 64):
+    identity = ProductionRequestIdentity(
+        request_id="test-request", ticker="MSFT", cutoff=CUTOFF,
+        metric=__import__(
+            "analysis.metric_reconciliation", fromlist=["CanonicalMetric"]
+        ).CanonicalMetric.REVENUE,
+    )
+    capability = _issue_capability(
+        cws, request_identity=identity, source_bytes=None,
+        source_sha256=source or "",
+    )
     return SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=cws,
         acquirer=_MapAcquirer(evidence),
         fiscal_progression_ok=True,
         fact_source_sha256=source,
+        capability=capability,
     )
 
 
@@ -521,7 +536,7 @@ def test_production_builder_binds_companyfacts_source_digest(msft_data):
         cik_resolver=lambda _t: T275.CIK,
         client=T275._FakeCompanyFactsClient(T275._payload()),
     )
-    assert build.requirement.fact_source_sha256 == "b" * 64
+    assert len(build.requirement.fact_source_sha256 or "") == 64
     assert len(build.requirement.composition_with_selection.selections) == 3
 
 
@@ -548,9 +563,21 @@ def pipeline_seams(monkeypatch, msft_data):
 def _run_pipeline(monkeypatch, requirement):
     import analysis.production_sec_evidence as sec_mod
 
+    import analysis.ttm_production_identity as identity_mod
+    bound_identity = getattr(
+        getattr(requirement, "capability", None), "request_identity", None
+    )
+    if bound_identity is not None:
+        monkeypatch.setattr(
+            identity_mod, "new_production_request_identity",
+            lambda **k: bound_identity,
+        )
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",
-        lambda *a, **k: SimpleNamespace(requirement=requirement),
+        lambda *a, **k: SimpleNamespace(
+            requirement=requirement,
+            request_identity=bound_identity,
+        ),
     )
     return asyncio.run(__import__(
         "telegram_bot.telegram_bot", fromlist=["ValuationPipeline"]
