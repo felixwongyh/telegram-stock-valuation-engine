@@ -167,7 +167,11 @@ def test_real_refusal_path_depth_beyond_256_sanitizes_both_outputs(msft_data):
     assert imp.sec_evidence_verified is False
     assert _gva_keys(imp.solver_meta) == set()
     assert _gva_keys(result.breakdown["solver_meta"]) == set()
-    assert imp.solver_meta is result.breakdown["solver_meta"]
+    # Both outputs exist, are independently GVA-free, and agree in content.
+    # Do NOT require object identity: a future safe deep-copy must still pass.
+    assert imp.solver_meta is not None
+    assert result.breakdown["solver_meta"] is not None
+    assert imp.solver_meta == result.breakdown["solver_meta"]
     # Original caller-owned structure is unchanged.
     probe = deep
     for _ in range(300):
