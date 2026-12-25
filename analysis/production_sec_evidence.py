@@ -426,6 +426,7 @@ def build_production_sec_evidence_requirement(
         composition_with_selection=composition,
         acquirer=acquirer,
         fiscal_progression_ok=True,
+        fact_source_sha256=str(getattr(outcome, "sha256", "") or "") or None,
     )
     return ProductionSecEvidenceBuild(
         requirement=requirement,

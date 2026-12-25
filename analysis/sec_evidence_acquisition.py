@@ -75,6 +75,10 @@ class AcquiredSecEvidence:
     instance_document: str = ""
     primary_binding: Optional[_binding.SubmissionArtifactBinding] = None
     instance_binding: Optional[_binding.SubmissionArtifactBinding] = None
+    #: Exact instance bytes acquired and bound above. Immutable bytes are kept
+    #: so the TTM fact verifier can re-parse the artifact at gate time; they are
+    #: never a caller-supplied value.
+    instance_bytes: bytes = b""
     refusal_code: Optional[AcquisitionRefusal] = None
     reason: str = ""
     evidence: Tuple[str, ...] = field(default_factory=tuple)
@@ -270,6 +274,7 @@ class SecEvidenceAcquirer:
             filing_date=filing_date, submissions_source=source,
             primary_document=primary_document, instance_document=instance_name,
             primary_binding=primary.binding, instance_binding=instance.binding,
+            instance_bytes=bytes(instance_bytes),
             evidence=(
                 f"submissions_source={source}",
                 "primary_document_bound",

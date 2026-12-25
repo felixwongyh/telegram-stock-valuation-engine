@@ -56,6 +56,10 @@ class SecQualificationReport:
     ttm_value: Optional[float]
     constituents: Tuple[ConstituentSecStatus, ...] = field(default_factory=tuple)
     notes: Tuple[str, ...] = field(default_factory=tuple)
+    #: T304 fact-level outcome; empty means not applicable (legacy lower-level
+    #: composition with no selection records) or no failure.
+    refusal: str = ""
+    fact_verification: Any = None
 
     @property
     def qualified(self) -> bool:
@@ -74,6 +78,12 @@ class SecQualificationReport:
                 for c in self.constituents
             ],
             "notes": list(self.notes),
+            "refusal": self.refusal,
+            "fact_verification": (
+                self.fact_verification.as_dict()
+                if getattr(self.fact_verification, "as_dict", None) is not None
+                else self.fact_verification
+            ),
         }
 
 
@@ -83,6 +93,7 @@ def evaluate_ttm_sec_evidence(
     policy: SecEvidencePolicy = SecEvidencePolicy.DISABLED,
     acquirer: Optional[_acq.SecEvidenceAcquirer] = None,
     fiscal_progression_ok: bool = True,
+    expected_source_sha256: Optional[str] = None,
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy."""
     ttm_value = None
@@ -109,9 +120,12 @@ def evaluate_ttm_sec_evidence(
         )
 
     statuses: list[ConstituentSecStatus] = []
+    evidence_by_role: dict[str, Any] = {}
     all_ok = True
+    identity_failure = False
     for c in constituents:
         ev = acquirer.acquire(c.cik, c.accession_number)
+        evidence_by_role[str(getattr(c, "role", ""))] = ev
         if not ev.ok:
             statuses.append(ConstituentSecStatus(
                 role=c.role, acquisition=ev.status.value,
@@ -134,6 +148,10 @@ def evaluate_ttm_sec_evidence(
         ))
         if q.status is not EvidenceTrustStatus.PROCESS_ATTESTED:
             all_ok = False
+            if q.refusal_code is not None and q.refusal_code.value in {
+                "CIK_MISMATCH", "ACCESSION_MISMATCH", "OBSERVATION_BINDING_MISMATCH",
+            }:
+                identity_failure = True
 
     if not all_ok:
         return SecQualificationReport(
@@ -141,12 +159,50 @@ def evaluate_ttm_sec_evidence(
             overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
             constituents=tuple(statuses),
             notes=("at least one constituent failed SEC evidence qualification",),
+            refusal="TTM_FACT_UNVERIFIED" if identity_failure else "",
+        )
+
+    # T304: qualification of the acquired documents is not proof that the TTM
+    # numeric values are facts in the acquired instance. Re-derive every
+    # constituent against the exact acquired bytes and selected observations.
+    from analysis.ttm_fact_verification import verify_ttm_fact_binding
+    try:
+        fact = verify_ttm_fact_binding(
+            composition_with_selection, evidence_by_role,
+            expected_source_sha256=expected_source_sha256,
+        )
+    except Exception as e:  # noqa: BLE001 - unverifiable fact is a refusal
+        fact = None
+        fact_error = f"TTM fact verification error ({type(e).__name__})"
+    else:
+        fact_error = ""
+    if fact is not None and not fact.ok:
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            constituents=tuple(statuses),
+            notes=(f"TTM fact verification failed: {fact.refusal}: {fact.detail}",),
+            refusal=fact.refusal,
+            fact_verification=fact,
+        )
+    if fact_error:
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            constituents=tuple(statuses),
+            notes=(fact_error,),
+            refusal="TTM_FACT_UNVERIFIED",
+            fact_verification=None,
         )
     return SecQualificationReport(
         policy=policy.value, sec_enforced=True,
         overall=OverallSecStatus.SEC_EVIDENCE_QUALIFIED, ttm_value=ttm_value,
         constituents=tuple(statuses),
-        notes=("all constituents PROCESS_ATTESTED (process-local; not SEC-origin)",),
+        notes=(
+            "all constituents PROCESS_ATTESTED (process-local; not SEC-origin)"
+            + ("; all TTM constituents matched acquired XBRL facts" if fact is not None else ""),
+        ),
+        fact_verification=fact,
     )
 
 
@@ -187,6 +243,10 @@ class SecEvidenceRequirement:
     composition_with_selection: Any = None
     acquirer: Any = None
     fiscal_progression_ok: bool = False
+    #: Company Facts source digest the production builder used to extract the
+    #: selected observations. Optional for lower-level callers; when supplied,
+    #: T304 requires every selected observation to carry this exact digest.
+    fact_source_sha256: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -244,11 +304,13 @@ def enforce_production_sec_evidence(
         policy=SecEvidencePolicy.ENABLED,
         acquirer=requirement.acquirer,
         fiscal_progression_ok=requirement.fiscal_progression_ok,
+        expected_source_sha256=getattr(requirement, "fact_source_sha256", None),
     )
     if not report.qualified:
         return ProductionSecDecision(
             enforced=True, status=report.overall.value, qualified=False,
-            refusal="SEC_EVIDENCE_REJECTED", report=report)
+            refusal=(getattr(report, "refusal", "") or "SEC_EVIDENCE_REJECTED"),
+            report=report)
 
     if (expected_ttm_value is not None and report.ttm_value is not None
             and abs(report.ttm_value - expected_ttm_value)
