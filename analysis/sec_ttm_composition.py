@@ -156,6 +156,12 @@ class TtmConstituent:
     cik: str
     source_sha256: str
     availability: datetime | None
+    # T306: identity retained from the authoritative composition observation.
+    # Defaults keep older serialized/constructed records readable, but the
+    # production fact verifier requires them to be populated.
+    concept: str = ""
+    taxonomy: str | None = None
+    dimensions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +179,13 @@ class TtmComposition:
     cutoff: datetime
     alignment_evidence: tuple[str, ...] = ()
     fiscal_progression_proof: FiscalProgressionProof | None = None
+    # T306: authoritative metric identity from the composed observation.
+    # The verifier compares every selected observation and constituent against
+    # these fields so mutating only selected/requested metadata cannot change
+    # the economic meaning of the TTM.
+    concept: str = ""
+    taxonomy: str | None = None
+    dimensions: tuple[tuple[str, str], ...] = ()
 
     def recompute(self) -> float:
         """Independently recompute the value from the retained constituents.
@@ -311,6 +324,9 @@ def _constituent(role: str, obs: FilingFactObservation) -> TtmConstituent:
         cik=prov.cik,
         source_sha256=prov.source_sha256,
         availability=obs.availability,
+        concept=str(prov.concept),
+        taxonomy=getattr(prov, "taxonomy", None),
+        dimensions=tuple(getattr(prov, "dimensions", ()) or ()),
     )
 
 
@@ -732,6 +748,9 @@ def compose_ttm(
         cutoff=cutoff,
         alignment_evidence=evidence,
         fiscal_progression_proof=proof_used,
+        concept=str(current_ytd.provenance.concept),
+        taxonomy=getattr(current_ytd.provenance, "taxonomy", None),
+        dimensions=tuple(getattr(current_ytd.provenance, "dimensions", ()) or ()),
     )
     # Validate the retained result recomputes to the same value.
     if not math.isclose(composition.recompute(), composition.value, rel_tol=0.0, abs_tol=0.0):

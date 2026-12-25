@@ -384,6 +384,15 @@ def _fact_dims_key(fact: Fact) -> Tuple[Tuple[Any, ...], ...]:
 
 
 def _values_equal(obs_value: Any, fact_value: Optional[Decimal]) -> bool:
+    """Exact numeric identity between a Company Facts value and an XBRL fact.
+
+    This is deliberately exact ``Decimal(str(observation)) == fact_value``.
+    ``Fact.decimals`` is retained as metadata but is **not** used to establish
+    equivalence: a valid fact reported at coarser precision can therefore be
+    refused when the observation carries a different rounded value. That is a
+    fail-closed false refusal, never a false acceptance. A decimals-aware
+    equivalence policy would require a separate accounting-policy decision.
+    """
     if fact_value is None:
         return False
     if isinstance(obs_value, bool) or not isinstance(obs_value, (int, float)):

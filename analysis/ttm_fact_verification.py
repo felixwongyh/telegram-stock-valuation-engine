@@ -18,8 +18,11 @@ or same-process malicious code.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Sequence
+
+from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS
 
 from analysis.sec_submission_binding import (
     SubmissionArtifactBinding,
@@ -49,6 +52,8 @@ TTM_FACT_VERIFIED = "TTM_FACT_VERIFIED"
 TTM_FACT_UNVERIFIED = "TTM_FACT_UNVERIFIED"
 TTM_FACT_MISMATCH = "TTM_FACT_MISMATCH"
 TTM_FACT_AMBIGUOUS = "TTM_FACT_AMBIGUOUS"
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -87,12 +92,92 @@ def _selection_observations(composition_with_selection: Any) -> Optional[tuple[A
     return tuple(getattr(composition_with_selection, "selections", ()) or ())
 
 
-def _selected_observation(selections: Sequence[Any], role: str) -> Optional[FilingFactObservation]:
+def _selection_for_role(selections: Sequence[Any], role: str) -> Any:
     idx = _ROLE_TO_SELECTION_INDEX.get(role)
     if idx is None or idx >= len(selections):
         return None
-    selected = getattr(selections[idx], "selected", None)
+    return selections[idx]
+
+
+def _selected_observation(selection: Any) -> Optional[FilingFactObservation]:
+    selected = getattr(selection, "selected", None)
     return selected if isinstance(selected, FilingFactObservation) else None
+
+
+def _local_name(concept: Any) -> str:
+    return str(concept or "").strip().split(":")[-1]
+
+
+def _concept_parts(concept: Any) -> tuple[Optional[str], str]:
+    text = str(concept or "").strip()
+    if ":" in text:
+        taxonomy, local = text.split(":", 1)
+        return taxonomy.strip() or None, local.strip()
+    return None, text
+
+
+def _valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and _SHA256_RE.fullmatch(value) is not None
+
+
+def _selection_identity_matches(
+    selection: Any,
+    observation: FilingFactObservation,
+    composition: Any,
+) -> tuple[bool, str, str]:
+    """Bind the selected observation to its selection and composition identity."""
+    requested = str(getattr(selection, "requested_concept", "") or "").strip()
+    requested_unit = str(getattr(selection, "requested_unit", "") or "").strip()
+    if not requested or not requested_unit:
+        return False, TTM_FACT_UNVERIFIED, "selection concept/unit identity is missing"
+    req_taxonomy, req_local = _concept_parts(requested)
+    prov = observation.provenance
+    obs_local = _local_name(prov.concept)
+    if not obs_local or obs_local != req_local:
+        return False, TTM_FACT_MISMATCH, "selected concept differs from requested concept"
+    if req_taxonomy is not None and str(prov.taxonomy or "") != req_taxonomy:
+        return False, TTM_FACT_MISMATCH, "selected taxonomy differs from requested taxonomy"
+    if str(prov.unit) != requested_unit:
+        return False, TTM_FACT_MISMATCH, "selected unit differs from requested unit"
+
+    selection_cik = str(getattr(selection, "issuer_cik", "") or "")
+    if not selection_cik:
+        return False, TTM_FACT_UNVERIFIED, "selection issuer identity is missing"
+    if str(prov.cik) != selection_cik:
+        return False, TTM_FACT_MISMATCH, "selected issuer differs from selection issuer"
+    sel_start = getattr(selection, "period_start", None)
+    sel_end = getattr(selection, "period_end", None)
+    if sel_start is None or sel_end is None:
+        return False, TTM_FACT_UNVERIFIED, "selection period identity is missing"
+    if prov.period_start != sel_start:
+        return False, TTM_FACT_MISMATCH, "selected period start differs from selection"
+    if prov.period_end != sel_end:
+        return False, TTM_FACT_MISMATCH, "selected period end differs from selection"
+
+    comp_concept = _local_name(getattr(composition, "concept", ""))
+    if not comp_concept or obs_local != comp_concept:
+        return False, TTM_FACT_MISMATCH, "selected concept differs from composition concept"
+    comp_taxonomy = getattr(composition, "taxonomy", None)
+    if comp_taxonomy is not None and str(prov.taxonomy or "") != str(comp_taxonomy):
+        return False, TTM_FACT_MISMATCH, "selected taxonomy differs from composition taxonomy"
+    if str(prov.unit) != str(getattr(composition, "unit", "")):
+        return False, TTM_FACT_MISMATCH, "selected unit differs from composition unit"
+
+    comp_dims = tuple(getattr(composition, "dimensions", ()) or ())
+    obs_dims = tuple(getattr(prov, "dimensions", ()) or ())
+    if comp_dims:
+        return False, TTM_FACT_UNVERIFIED, "composition is dimensioned"
+    if obs_dims:
+        return False, TTM_FACT_UNVERIFIED, "selected observation is dimensioned"
+    if obs_dims != comp_dims:
+        return False, TTM_FACT_UNVERIFIED, "selected dimensions differ from composition"
+
+    allowed = ALLOWED_SEC_CONCEPTS.get(getattr(composition, "metric", None))
+    if not allowed:
+        return False, TTM_FACT_UNVERIFIED, "composition metric has no concept policy"
+    if comp_concept not in allowed or obs_local not in allowed or req_local not in allowed:
+        return False, TTM_FACT_UNVERIFIED, "concept is not allowed for composition metric"
+    return True, "", ""
 
 
 def _bound_from_evidence(evidence: Any) -> tuple[Any, str, str]:
@@ -170,6 +255,11 @@ def _constituent_matches_observation(constituent: Any, observation: FilingFactOb
             and float(constituent.value) == float(observation.value)
             and str(constituent.unit) == str(prov.unit)
             and str(constituent.source_sha256) == str(prov.source_sha256)
+            and str(getattr(constituent, "concept", "")) == str(prov.concept)
+            and str(getattr(constituent, "taxonomy", "") or "")
+            == str(getattr(prov, "taxonomy", "") or "")
+            and tuple(getattr(constituent, "dimensions", ()) or ())
+            == tuple(getattr(prov, "dimensions", ()) or ())
         )
     except Exception:  # noqa: BLE001 - malformed identity is a mismatch
         return False
@@ -200,6 +290,11 @@ def verify_ttm_fact_binding(
         return None
     if len(selections) != 3:
         return _fail(TTM_FACT_UNVERIFIED, "TTM selection does not contain FY/CUR/PY")
+    if not _valid_sha256(expected_source_sha256):
+        return _fail(
+            TTM_FACT_UNVERIFIED,
+            "verifier-owned Company Facts source digest is missing or malformed",
+        )
 
     composition = getattr(getattr(composition_with_selection, "composition", None), "composition", None)
     if composition is None:
@@ -222,23 +317,34 @@ def verify_ttm_fact_binding(
     failures: list[str] = []
     for constituent in constituents:
         role = str(constituent.role)
-        observation = _selected_observation(selections, role)
+        selection = _selection_for_role(selections, role)
+        observation = _selected_observation(selection)
         if observation is None:
             failures.append(f"{role}: selected observation missing")
             continue
+        identity_ok, identity_code, identity_detail = _selection_identity_matches(
+            selection, observation, composition
+        )
+        if not identity_ok:
+            return _fail(identity_code, f"{role}: {identity_detail}", failures=tuple(failures))
         if not _constituent_matches_observation(constituent, observation):
             return _fail(
                 TTM_FACT_MISMATCH,
                 f"{role}: constituent does not match selected observation",
                 failures=tuple(failures),
             )
-        if expected_source_sha256 is not None:
-            if str(observation.provenance.source_sha256) != str(expected_source_sha256):
-                return _fail(
-                    TTM_FACT_MISMATCH,
-                    f"{role}: observation source digest differs from verifier-owned source",
-                    failures=tuple(failures),
-                )
+        if str(observation.provenance.source_sha256) != str(expected_source_sha256):
+            return _fail(
+                TTM_FACT_MISMATCH,
+                f"{role}: observation source digest differs from verifier-owned source",
+                failures=tuple(failures),
+            )
+        if str(constituent.source_sha256) != str(expected_source_sha256):
+            return _fail(
+                TTM_FACT_MISMATCH,
+                f"{role}: constituent source digest differs from verifier-owned source",
+                failures=tuple(failures),
+            )
         evidence = evidence_by_role.get(role)
         if evidence is None:
             failures.append(f"{role}: acquired evidence missing")

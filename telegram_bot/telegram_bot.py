@@ -337,6 +337,7 @@ class ValuationPipeline:
             ValuationPipeline._stable_state(comp),
             bool(getattr(requirement, "fiscal_progression_ok", False)),
             ValuationPipeline._acquirer_state(getattr(requirement, "acquirer", None)),
+            ValuationPipeline._stable_state(getattr(requirement, "fact_source_sha256", None)),
         )
 
     @staticmethod
@@ -575,6 +576,7 @@ class ValuationPipeline:
                 composition_with_selection=_sec_requirement.composition_with_selection,
                 acquirer=SnapshotSecEvidenceAcquirer(_sec_requirement.acquirer),
                 fiscal_progression_ok=_sec_requirement.fiscal_progression_ok,
+                fact_source_sha256=_sec_requirement.fact_source_sha256,
             )
 
         _sec_verifier_requirement = None

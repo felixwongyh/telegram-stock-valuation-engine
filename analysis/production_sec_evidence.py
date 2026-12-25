@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -366,6 +367,17 @@ def build_production_sec_evidence_requirement(
         raise ProductionSecEvidenceUnavailable(
             "SEC_COMPANYFACTS_FAILED", f"Company Facts fetch failed: {status}"
         )
+    source_sha256 = str(getattr(outcome, "sha256", "") or "")
+    if not source_sha256:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_SOURCE_DIGEST_MISSING",
+            "Company Facts acquisition outcome carries no source digest",
+        )
+    if re.fullmatch(r"[0-9a-f]{64}", source_sha256) is None:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_SOURCE_DIGEST_INVALID",
+            "Company Facts source digest is not 64 lowercase hex characters",
+        )
     try:
         payload = outcome.json()
     except Exception as exc:  # noqa: BLE001 - malformed payload is a refusal
@@ -426,7 +438,7 @@ def build_production_sec_evidence_requirement(
         composition_with_selection=composition,
         acquirer=acquirer,
         fiscal_progression_ok=True,
-        fact_source_sha256=str(getattr(outcome, "sha256", "") or "") or None,
+        fact_source_sha256=source_sha256,
     )
     return ProductionSecEvidenceBuild(
         requirement=requirement,

@@ -129,7 +129,14 @@ def _cws(observations):
     ).CanonicalMetric.REVENUE, cutoff=CUTOFF)
     assert result.status is TtmCompositionStatus.COMPOSED
     selections = tuple(
-        SimpleNamespace(selected=obs)
+        SimpleNamespace(
+            selected=obs,
+            requested_concept=obs.provenance.concept,
+            requested_unit=obs.provenance.unit,
+            issuer_cik=obs.provenance.cik,
+            period_start=obs.provenance.period_start,
+            period_end=obs.provenance.period_end,
+        )
         for obs in observations
     )
     return SimpleNamespace(composition=result, selections=selections)
