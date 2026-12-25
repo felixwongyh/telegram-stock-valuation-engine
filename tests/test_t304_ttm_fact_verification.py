@@ -27,7 +27,8 @@ from analysis.sec_ttm_composition import (
 )
 from analysis.ttm_production_identity import (
     ProductionRequestIdentity,
-    _issue_capability,
+    _acquirer_state,
+    _issue_test_capability,
 )
 from analysis.ttm_fact_verification import (
     TTM_FACT_AMBIGUOUS,
@@ -177,14 +178,16 @@ def _req(cws, evidence, *, source="a" * 64):
             "analysis.metric_reconciliation", fromlist=["CanonicalMetric"]
         ).CanonicalMetric.REVENUE,
     )
-    capability = _issue_capability(
+    acquirer = _MapAcquirer(evidence)
+    capability = _issue_test_capability(
         cws, request_identity=identity, source_bytes=None,
-        source_sha256=source or "",
+        source_sha256=source or "", fiscal_progression_ok=True,
+        acquirer_state=_acquirer_state(acquirer),
     )
     return SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=cws,
-        acquirer=_MapAcquirer(evidence),
+        acquirer=acquirer,
         fiscal_progression_ok=True,
         fact_source_sha256=source,
         capability=capability,
@@ -192,7 +195,9 @@ def _req(cws, evidence, *, source="a" * 64):
 
 
 def _evaluate(req):
-    return enforce_production_sec_evidence(req)
+    return enforce_production_sec_evidence(
+        req, allow_test_capability=True
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +507,9 @@ def test_reverse_dcf_fact_failure_returns_no_numeric(msft_data):
         object.__setattr__(observation, "value", float(observation.value) * factor)
     req = _req(_cws(obs), _evidence_map(obs, values={1: float(obs[1].value) + 1.0}))
     profile = BusinessClassifier().classify(msft_data)
-    result = ReverseDCFModel().calculate(msft_data, profile, sec_evidence=req)
+    result = ReverseDCFModel().calculate(
+        msft_data, profile, sec_evidence=req, allow_test_capability=True
+    )
     assert result.status is SolverStatus.INSUFFICIENT_DATA
     assert result.value_per_share is None
     assert result.breakdown["sec_evidence"]["refusal"] == TTM_FACT_MISMATCH
@@ -519,6 +526,7 @@ def test_expectation_fact_failure_has_no_numeric_or_gva(msft_data):
     profile = BusinessClassifier().classify(msft_data)
     implied = ExpectationAnalyzer().implied_expectations(
         msft_data, profile, sec_evidence=req, expected_ttm_value=target,
+        allow_test_capability=True,
     )
     assert implied.implied_revenue_cagr is None
     assert implied.implied_fcf_cagr is None
@@ -581,7 +589,7 @@ def _run_pipeline(monkeypatch, requirement):
     )
     return asyncio.run(__import__(
         "telegram_bot.telegram_bot", fromlist=["ValuationPipeline"]
-    ).ValuationPipeline.run("MSFT", skip_monte_carlo=True))
+    ).ValuationPipeline.run("MSFT", skip_monte_carlo=True, allow_test_capability=True))
 
 
 def test_full_pipeline_positive_control(monkeypatch, msft_data, pipeline_seams):

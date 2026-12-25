@@ -166,7 +166,7 @@ def test_signer_rotation_between_pre_and_final_verification_is_refused(monkeypat
 
 
 def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
-                     request_identity=None):
+                     request_identity=None, allow_test_capability=False):
     import asyncio
     import data as data_pkg
     import classification.ml_classifier as cls_mod
@@ -197,7 +197,10 @@ def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
     )
     monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
     monkeypatch.delenv("UVE_ALLOW_LEGACY_SEC_EVIDENCE", raising=False)
-    return asyncio.run(ValuationPipeline.run("MSFT", skip_monte_carlo=True))
+    return asyncio.run(ValuationPipeline.run(
+        "MSFT", skip_monte_carlo=True,
+        allow_test_capability=allow_test_capability,
+    ))
 
 
 def test_valid_unmodified_requirement_renders_real_report(monkeypatch, msft_data):

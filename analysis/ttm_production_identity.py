@@ -41,10 +41,11 @@ class ProductionTtmCapability:
     mac: str
     epoch: str
     request_identity: ProductionRequestIdentity
-    # ``None`` is used only by legacy/test capabilities that have no raw source
-    # bytes. Production issuance always supplies exact bytes.
     source_bytes: Optional[bytes]
     source_sha256: str
+    fiscal_progression_ok: bool = False
+    acquirer_state: str = ""
+    test_only: bool = False
 
 
 def new_production_request_identity(
@@ -137,6 +138,8 @@ def _payload(
     request_identity: ProductionRequestIdentity,
     source_bytes: Optional[bytes],
     source_sha256: str,
+    fiscal_progression_ok: bool = False,
+    acquirer_state: str = "",
 ) -> bytes:
     actual_source_sha = hashlib.sha256(source_bytes).hexdigest() if source_bytes is not None else None
     document = {
@@ -153,34 +156,60 @@ def _payload(
             "bytes_length": len(source_bytes) if source_bytes is not None else None,
         },
         "composition": _composition_payload(composition_with_selection),
+        "fiscal_progression_ok": bool(fiscal_progression_ok),
+        "acquirer_state": str(acquirer_state),
     }
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def _issue_capability(
+def _acquirer_state(acquirer: Any) -> str:
+    """Stable, non-address representation of the acquisition binding."""
+    if acquirer is None:
+        return "none"
+    base = getattr(acquirer, "_base", None)
+    if base is not None and type(acquirer).__name__ == "SnapshotSecEvidenceAcquirer":
+        return _acquirer_state(base)
+    expected = getattr(acquirer, "_expected", None)
+    if expected is not None:
+        try:
+            return "constituent:" + repr(sorted(expected.items()))
+        except Exception:  # noqa: BLE001
+            return "constituent:" + type(acquirer).__name__
+    evidence = getattr(acquirer, "_evidence", None)
+    if evidence is not None:
+        try:
+            return "map:" + repr(sorted(evidence.keys()))
+        except Exception:  # noqa: BLE001
+            return "map:" + type(acquirer).__name__
+    return "type:" + type(acquirer).__name__
+
+
+def _issue_test_capability(
     composition_with_selection: Any,
     *,
     request_identity: ProductionRequestIdentity,
     source_bytes: Optional[bytes],
     source_sha256: str,
+    fiscal_progression_ok: bool = False,
+    acquirer_state: str = "",
 ) -> ProductionTtmCapability:
-    """Private issuance used only by the production evidence builder/tests."""
+    """Explicit test-only issuance; never accepted by a production Gate."""
     if type(request_identity) is not ProductionRequestIdentity:
         raise TypeError("request identity must be an exact ProductionRequestIdentity")
-    if source_bytes is not None and not isinstance(source_bytes, (bytes, bytearray)):
-        raise TypeError("source bytes must be bytes or None")
     if source_bytes is not None:
         source_bytes = bytes(source_bytes)
         if hashlib.sha256(source_bytes).hexdigest() != str(source_sha256):
             raise ValueError("source digest does not match source bytes")
-    payload = _payload(composition_with_selection, request_identity, source_bytes, str(source_sha256))
+    payload = _payload(
+        composition_with_selection, request_identity, source_bytes,
+        str(source_sha256), fiscal_progression_ok, acquirer_state,
+    )
     mac, epoch = _sign(payload)
     return ProductionTtmCapability(
-        mac=mac,
-        epoch=epoch,
-        request_identity=request_identity,
-        source_bytes=source_bytes,
-        source_sha256=str(source_sha256),
+        mac=mac, epoch=epoch, request_identity=request_identity,
+        source_bytes=source_bytes, source_sha256=str(source_sha256),
+        fiscal_progression_ok=bool(fiscal_progression_ok),
+        acquirer_state=str(acquirer_state), test_only=True,
     )
 
 
@@ -190,10 +219,17 @@ def verify_capability(
     *,
     expected_request_identity: Optional[ProductionRequestIdentity] = None,
     expected_source_sha256: Optional[str] = None,
+    expected_fiscal_progression_ok: Optional[bool] = None,
+    expected_acquirer_state: Optional[str] = None,
+    allow_test_capability: bool = False,
 ) -> tuple[bool, str, str]:
     """Verify the capability against live content and the original request."""
     if type(capability) is not ProductionTtmCapability:
         return False, "TTM_CAPABILITY_MISSING", "production TTM capability is missing or not exact"
+    if capability.test_only and not allow_test_capability:
+        return False, "TTM_CAPABILITY_TEST_ONLY", "test-only capability cannot authorize production"
+    if not capability.test_only and expected_request_identity is None:
+        return False, "TTM_REQUEST_CONTEXT_MISSING", "production capability requires a request context"
     request_identity = getattr(capability, "request_identity", None)
     if type(request_identity) is not ProductionRequestIdentity:
         return False, "TTM_CAPABILITY_INVALID", "capability request identity is invalid"
@@ -204,6 +240,8 @@ def verify_capability(
             return False, "TTM_CAPABILITY_REQUEST_MISMATCH", "capability belongs to a different request"
     source_bytes = getattr(capability, "source_bytes", None)
     source_sha256 = str(getattr(capability, "source_sha256", "") or "")
+    if not capability.test_only and not source_bytes:
+        return False, "TTM_SOURCE_BYTES_MISSING", "production capability requires exact source bytes"
     if source_bytes is not None:
         if not isinstance(source_bytes, (bytes, bytearray)):
             return False, "TTM_CAPABILITY_INVALID", "capability source bytes are invalid"
@@ -212,7 +250,16 @@ def verify_capability(
             return False, "TTM_SOURCE_BYTES_MISMATCH", "capability source bytes do not match digest"
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
-    payload = _payload(composition_with_selection, request_identity, source_bytes, source_sha256)
+    if (expected_fiscal_progression_ok is not None
+            and bool(capability.fiscal_progression_ok) is not bool(expected_fiscal_progression_ok)):
+        return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof differs from capability"
+    if (expected_acquirer_state is not None
+            and str(capability.acquirer_state) != str(expected_acquirer_state)):
+        return False, "TTM_ACQUIRER_MISMATCH", "acquisition context differs from capability"
+    payload = _payload(
+        composition_with_selection, request_identity, source_bytes, source_sha256,
+        capability.fiscal_progression_ok, capability.acquirer_state,
+    )
     if not verify_payload(payload, str(getattr(capability, "mac", "")), str(getattr(capability, "epoch", ""))):
         return False, "TTM_CAPABILITY_INVALID", "capability MAC/epoch does not verify"
     return True, "", ""

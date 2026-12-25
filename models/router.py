@@ -61,6 +61,8 @@ class ModelRouter:
         qualification_context: Any = None,
         qualified_snapshot: Any = None,
         sec_evidence: Any = None,
+        sec_request_context: Any = None,
+        allow_test_capability: bool = False,
     ) -> Dict[str, ValuationResult]:
         results: Dict[str, ValuationResult] = {}
         names = model_names or profile.applicable_models
@@ -79,6 +81,8 @@ class ModelRouter:
                         model_kwargs["qualified_snapshot"] = qualified_snapshot
                     if sec_evidence is not None:
                         model_kwargs["sec_evidence"] = sec_evidence
+                        model_kwargs["sec_request_context"] = sec_request_context
+                        model_kwargs["allow_test_capability"] = allow_test_capability
                 r = mdl.run(data, profile, **model_kwargs)
                 results[name] = r
             except Exception as e:

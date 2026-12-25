@@ -359,6 +359,7 @@ class ValuationPipeline:
         data: Any, result: Any, requirement: Any, *,
         expected_status: Any = None,
         expected_request_identity: Any = None,
+        allow_test_capability: bool = False,
     ) -> tuple[Any, str, str]:
         """Independently re-run the T274 gate; never trust model booleans."""
         from analysis.sec_evidence_gate import enforce_production_sec_evidence
@@ -395,6 +396,7 @@ class ValuationPipeline:
         decision = enforce_production_sec_evidence(
             requirement, expected_ttm_value=revenue,
             expected_request_identity=expected_request_identity,
+            allow_test_capability=allow_test_capability,
         )
         if not decision.enforced or not decision.qualified:
             return decision, decision.refusal or "SEC_EVIDENCE_REJECTED", (
@@ -456,7 +458,8 @@ class ValuationPipeline:
         return decision, "", ""
 
     @staticmethod
-    async def run(ticker: str, skip_monte_carlo: bool = False) -> str:
+    async def run(ticker: str, skip_monte_carlo: bool = False,
+                  allow_test_capability: bool = False) -> str:
         from analysis.expectation import ExpectationAnalyzer
         from analysis.model_agreement import ModelAgreementAnalyzer
         from analysis.risk import RiskAnalyzer
@@ -623,6 +626,7 @@ class ValuationPipeline:
                         getattr(_data_snapshot, "ttm", None), "revenue", None
                     ),
                     expected_request_identity=_sec_request_identity,
+                    allow_test_capability=allow_test_capability,
                 )
             except Exception as e:  # noqa: BLE001 - pre-verification is fail-closed
                 return ValuationPipeline._sec_evidence_refusal_report(
@@ -693,6 +697,8 @@ class ValuationPipeline:
         }
         if _sec_requirement is not None:
             _router_kwargs["sec_evidence"] = _sec_requirement
+            _router_kwargs["sec_request_context"] = _sec_request_identity
+            _router_kwargs["allow_test_capability"] = allow_test_capability
         model_results = router.run_all(data, profile, **_router_kwargs)
 
         if _sec_requirement_state is not None:
@@ -768,6 +774,7 @@ class ValuationPipeline:
                     ValuationPipeline._verify_reverse_dcf_result(
                         _data_snapshot, _rd_result, _sec_verifier_requirement,
                         expected_request_identity=_sec_request_identity,
+                        allow_test_capability=allow_test_capability,
                     )
                 )
                 if _code:
@@ -803,6 +810,7 @@ class ValuationPipeline:
                     _data_snapshot, _rd_snapshot, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
                     expected_request_identity=_sec_request_identity,
+                    allow_test_capability=allow_test_capability,
                 )
             )
             if _code:
@@ -858,6 +866,8 @@ class ValuationPipeline:
         implied, gap = expectation_analyzer.gap_analysis(
             data, profile, valuation_cutoff=valuation_cutoff,
             sec_evidence=_authoritative_sec, expected_ttm_value=_authoritative_ttm,
+            sec_request_context=_sec_request_identity,
+            allow_test_capability=allow_test_capability,
         )
 
         sensitivity_analyzer = SensitivityAnalyzer()
@@ -942,6 +952,7 @@ class ValuationPipeline:
                     _data_snapshot, _rd_final, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
                     expected_request_identity=_sec_request_identity,
+                    allow_test_capability=allow_test_capability,
                 )
             )
             if _code:

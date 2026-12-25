@@ -575,11 +575,16 @@ class ReverseDCFModel(ValuationModel):
         # production change. See analysis/valuation_qualification.py.
         qualification_context = kwargs.pop("qualification_context", None)
         qualified_snapshot = kwargs.pop("qualified_snapshot", None)
-        # T274: production SEC evidence gate (explicit policy; fail-closed).
+        # T274/T310: production SEC evidence gate requires the Pipeline-owned
+        # request context; test-only capabilities are never production-qualified.
         from analysis.sec_evidence_gate import enforce_production_sec_evidence
+        _sec_request_context = kwargs.pop("sec_request_context", None)
+        _allow_test_capability = bool(kwargs.pop("allow_test_capability", False))
         _sec_decision = enforce_production_sec_evidence(
             kwargs.pop("sec_evidence", None),
             expected_ttm_value=getattr(getattr(data, "ttm", None), "revenue", None),
+            expected_request_identity=_sec_request_context,
+            allow_test_capability=_allow_test_capability,
         )
         if _sec_decision.enforced and not _sec_decision.qualified:
             return ValuationResult(

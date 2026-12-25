@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Any, Optional, Tuple
 
 from analysis import sec_evidence_acquisition as _acq
+from analysis.ttm_production_identity import _acquirer_state
 from analysis.sec_evidence_qualification import (
     EvidenceTrustStatus,
     qualify_sec_evidence,
@@ -97,6 +98,7 @@ def evaluate_ttm_sec_evidence(
     capability: Any = None,
     expected_request_identity: Any = None,
     require_capability: bool = False,
+    allow_test_capability: bool = False,
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy."""
     ttm_value = None
@@ -138,6 +140,9 @@ def evaluate_ttm_sec_evidence(
                 composition_with_selection,
                 expected_request_identity=expected_request_identity,
                 expected_source_sha256=expected_source_sha256,
+                expected_fiscal_progression_ok=fiscal_progression_ok,
+                expected_acquirer_state=_acquirer_state(acquirer),
+                allow_test_capability=allow_test_capability,
             )
             if not capability_ok:
                 return SecQualificationReport(
@@ -307,6 +312,7 @@ def enforce_production_sec_evidence(
     expected_ttm_value: Optional[float] = None,
     ttm_rel_tol: float = 1e-6,
     expected_request_identity: Any = None,
+    allow_test_capability: bool = False,
 ) -> ProductionSecDecision:
     """Recompute the SEC-evidence verdict for a production Reverse DCF run.
 
@@ -340,6 +346,7 @@ def enforce_production_sec_evidence(
         capability=getattr(requirement, "capability", None),
         expected_request_identity=expected_request_identity,
         require_capability=True,
+        allow_test_capability=allow_test_capability,
     )
     if not report.qualified:
         return ProductionSecDecision(

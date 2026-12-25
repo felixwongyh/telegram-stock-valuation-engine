@@ -39,7 +39,9 @@ from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
 from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_compose
 from analysis.ttm_production_identity import (
     ProductionRequestIdentity,
-    _issue_capability,
+    _acquirer_state,
+    _issue_test_capability,
+    _payload,
     new_production_request_identity,
 )
 from data.filing_facts import FilingAvailabilityPolicy, FilingFactObservation, extract_facts
@@ -360,6 +362,7 @@ def build_production_sec_evidence_requirement(
     ``SecEdgarClient``. No numeric result is returned here.
     """
     cik = _resolve_cik(data, ticker=ticker, cik_resolver=cik_resolver)
+    client_was_supplied = client is not None
     if request_identity is None:
         request_identity = new_production_request_identity(
             ticker=ticker, cutoff=cutoff, metric=CanonicalMetric.REVENUE
@@ -462,12 +465,29 @@ def build_production_sec_evidence_requirement(
         SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(_raw_fetch(client))),
         composition,
     )
-    capability = _issue_capability(
-        composition,
-        request_identity=request_identity,
-        source_bytes=source_bytes,
-        source_sha256=source_sha256,
-    )
+    acquirer_state = _acquirer_state(acquirer)
+    if client_was_supplied:
+        capability = _issue_test_capability(
+            composition,
+            request_identity=request_identity,
+            source_bytes=source_bytes,
+            source_sha256=source_sha256,
+            fiscal_progression_ok=True,
+            acquirer_state=acquirer_state,
+        )
+    else:
+        from analysis.ttm_production_identity import ProductionTtmCapability
+        from analysis.sec_artifact_signer import _sign
+        mac, epoch = _sign(_payload(
+            composition, request_identity, source_bytes, source_sha256,
+            True, acquirer_state,
+        ))
+        capability = ProductionTtmCapability(
+            mac=mac, epoch=epoch, request_identity=request_identity,
+            source_bytes=source_bytes, source_sha256=source_sha256,
+            fiscal_progression_ok=True, acquirer_state=acquirer_state,
+            test_only=False,
+        )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=composition,

@@ -218,6 +218,8 @@ class ExpectationAnalyzer:
         self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
         sec_evidence: Any = None,
         expected_ttm_value: Optional[float] = None,
+        sec_request_context: Any = None,
+        allow_test_capability: bool = False,
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -237,7 +239,9 @@ class ExpectationAnalyzer:
         # T18-A08: the implied solve is judged against the parent task cutoff,
         # so the reverse-DCF gate cannot read a different clock than the models.
         result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
-                       sec_evidence=sec_evidence)
+                       sec_evidence=sec_evidence,
+                       sec_request_context=sec_request_context,
+                       allow_test_capability=allow_test_capability)
         # T284: the model-reported breakdown is deliberately NOT consulted for
         # qualification. Model flags are untrusted; the authoritative decision is
         # an independent re-evaluation of the requirement (same gate the
@@ -261,7 +265,9 @@ class ExpectationAnalyzer:
                     else getattr(getattr(data, "ttm", None), "revenue", None)
                 )
                 _sec_decision = enforce_production_sec_evidence(
-                    sec_evidence, expected_ttm_value=_sec_expected
+                    sec_evidence, expected_ttm_value=_sec_expected,
+                    expected_request_identity=sec_request_context,
+                    allow_test_capability=allow_test_capability,
                 )
             except Exception:  # noqa: BLE001 - cannot verify -> not qualified
                 _sec_decision = None
@@ -532,10 +538,14 @@ class ExpectationAnalyzer:
         self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
         sec_evidence: Any = None,
         expected_ttm_value: Optional[float] = None,
+        sec_request_context: Any = None,
+        allow_test_capability: bool = False,
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
         implied = self.implied_expectations(
             data, profile, valuation_cutoff=valuation_cutoff,
             sec_evidence=sec_evidence, expected_ttm_value=expected_ttm_value,
+            sec_request_context=sec_request_context,
+            allow_test_capability=allow_test_capability,
         )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")
