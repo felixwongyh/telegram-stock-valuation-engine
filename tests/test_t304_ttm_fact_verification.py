@@ -572,6 +572,7 @@ def _run_pipeline(monkeypatch, requirement):
     import analysis.production_sec_evidence as sec_mod
 
     import analysis.ttm_production_identity as identity_mod
+    from analysis.ttm_production_identity import ProductionIssuanceContext
     bound_identity = getattr(
         getattr(requirement, "capability", None), "request_identity", None
     )
@@ -579,6 +580,13 @@ def _run_pipeline(monkeypatch, requirement):
         monkeypatch.setattr(
             identity_mod, "new_production_request_identity",
             lambda **k: bound_identity,
+        )
+        monkeypatch.setattr(
+            identity_mod, "new_production_issuance_context",
+            lambda **k: ProductionIssuanceContext(
+                request_identity=bound_identity, nonce="test-nonce",
+                acquirer_token="test-token", test_only=True,
+            ),
         )
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",

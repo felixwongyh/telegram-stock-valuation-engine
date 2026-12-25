@@ -34,6 +34,17 @@ class ProductionRequestIdentity:
     metric: CanonicalMetric
 
 
+@dataclass
+class ProductionIssuanceContext:
+    """Pipeline-owned issuance authority. The nonce is not stored in the capability."""
+
+    request_identity: ProductionRequestIdentity
+    nonce: str
+    acquirer_token: str
+    acquirer_id: Optional[int] = None
+    test_only: bool = False
+
+
 @dataclass(frozen=True)
 class ProductionTtmCapability:
     """Process-local capability issued for one production request."""
@@ -45,6 +56,7 @@ class ProductionTtmCapability:
     source_sha256: str
     fiscal_progression_ok: bool = False
     acquirer_state: str = ""
+    acquirer_token_hash: str = ""
     test_only: bool = False
 
 
@@ -56,6 +68,20 @@ def new_production_request_identity(
         ticker=str(ticker),
         cutoff=cutoff,
         metric=metric,
+    )
+
+
+def new_production_issuance_context(
+    *, ticker: str, cutoff: datetime, metric: CanonicalMetric = CanonicalMetric.REVENUE,
+    test_only: bool = False,
+) -> ProductionIssuanceContext:
+    return ProductionIssuanceContext(
+        request_identity=new_production_request_identity(
+            ticker=ticker, cutoff=cutoff, metric=metric
+        ),
+        nonce=secrets.token_hex(32),
+        acquirer_token=secrets.token_hex(32),
+        test_only=bool(test_only),
     )
 
 
@@ -140,6 +166,9 @@ def _payload(
     source_sha256: str,
     fiscal_progression_ok: bool = False,
     acquirer_state: str = "",
+    context_nonce: str = "",
+    acquirer_token_hash: str = "",
+    acquirer_id: Optional[int] = None,
 ) -> bytes:
     actual_source_sha = hashlib.sha256(source_bytes).hexdigest() if source_bytes is not None else None
     document = {
@@ -158,6 +187,9 @@ def _payload(
         "composition": _composition_payload(composition_with_selection),
         "fiscal_progression_ok": bool(fiscal_progression_ok),
         "acquirer_state": str(acquirer_state),
+        "context_nonce": str(context_nonce),
+        "acquirer_token_hash": str(acquirer_token_hash),
+        "acquirer_id": None if acquirer_id is None else int(acquirer_id),
     }
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -192,6 +224,9 @@ def _issue_test_capability(
     source_sha256: str,
     fiscal_progression_ok: bool = False,
     acquirer_state: str = "",
+    context_nonce: str = "",
+    acquirer_token_hash: str = "",
+    acquirer_id: Optional[int] = None,
 ) -> ProductionTtmCapability:
     """Explicit test-only issuance; never accepted by a production Gate."""
     if type(request_identity) is not ProductionRequestIdentity:
@@ -203,13 +238,15 @@ def _issue_test_capability(
     payload = _payload(
         composition_with_selection, request_identity, source_bytes,
         str(source_sha256), fiscal_progression_ok, acquirer_state,
+        context_nonce, acquirer_token_hash, acquirer_id,
     )
     mac, epoch = _sign(payload)
     return ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=request_identity,
         source_bytes=source_bytes, source_sha256=str(source_sha256),
         fiscal_progression_ok=bool(fiscal_progression_ok),
-        acquirer_state=str(acquirer_state), test_only=True,
+        acquirer_state=str(acquirer_state),
+        acquirer_token_hash=str(acquirer_token_hash), test_only=True,
     )
 
 
@@ -221,6 +258,9 @@ def verify_capability(
     expected_source_sha256: Optional[str] = None,
     expected_fiscal_progression_ok: Optional[bool] = None,
     expected_acquirer_state: Optional[str] = None,
+    expected_context_nonce: Optional[str] = None,
+    expected_acquirer_token_hash: Optional[str] = None,
+    expected_acquirer_id: Optional[int] = None,
     allow_test_capability: bool = False,
 ) -> tuple[bool, str, str]:
     """Verify the capability against live content and the original request."""
@@ -230,6 +270,8 @@ def verify_capability(
         return False, "TTM_CAPABILITY_TEST_ONLY", "test-only capability cannot authorize production"
     if not capability.test_only and expected_request_identity is None:
         return False, "TTM_REQUEST_CONTEXT_MISSING", "production capability requires a request context"
+    if not capability.test_only and not expected_context_nonce:
+        return False, "TTM_REQUEST_CONTEXT_MISSING", "production capability requires the Pipeline nonce"
     request_identity = getattr(capability, "request_identity", None)
     if type(request_identity) is not ProductionRequestIdentity:
         return False, "TTM_CAPABILITY_INVALID", "capability request identity is invalid"
@@ -248,17 +290,40 @@ def verify_capability(
         source_bytes = bytes(source_bytes)
         if hashlib.sha256(source_bytes).hexdigest() != source_sha256:
             return False, "TTM_SOURCE_BYTES_MISMATCH", "capability source bytes do not match digest"
+    if not capability.test_only:
+        try:
+            import json as _json
+            _parsed = _json.loads(bytes(source_bytes).decode("utf-8"))
+        except Exception:
+            return False, "TTM_SOURCE_BYTES_INVALID", "production source bytes are not valid Company Facts JSON"
+        if not isinstance(_parsed, dict) or not _parsed.get("facts"):
+            return False, "TTM_SOURCE_FACTS_MISSING", "production source bytes contain no Company Facts facts"
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
     if (expected_fiscal_progression_ok is not None
             and bool(capability.fiscal_progression_ok) is not bool(expected_fiscal_progression_ok)):
         return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof differs from capability"
+    if not capability.test_only:
+        from analysis.production_sec_evidence import _fiscal_progression_ok
+        if not _fiscal_progression_ok(getattr(composition_with_selection, "composition", None)):
+            return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof is absent or invalid"
     if (expected_acquirer_state is not None
             and str(capability.acquirer_state) != str(expected_acquirer_state)):
         return False, "TTM_ACQUIRER_MISMATCH", "acquisition context differs from capability"
+    if (not capability.test_only and expected_acquirer_token_hash is not None
+            and str(capability.acquirer_token_hash) != str(expected_acquirer_token_hash)):
+        return False, "TTM_ACQUIRER_MISMATCH", "acquisition authority differs from capability"
+    if (not capability.test_only and expected_acquirer_id is not None
+            and getattr(capability, "request_identity", None) is not None):
+        # Acquirer identity is bound into the MAC payload below; comparison is
+        # made against the live acquirer in the Gate.
+        pass
     payload = _payload(
         composition_with_selection, request_identity, source_bytes, source_sha256,
         capability.fiscal_progression_ok, capability.acquirer_state,
+        "" if capability.test_only else (expected_context_nonce or ""),
+        capability.acquirer_token_hash,
+        None if capability.test_only else expected_acquirer_id,
     )
     if not verify_payload(payload, str(getattr(capability, "mac", "")), str(getattr(capability, "epoch", ""))):
         return False, "TTM_CAPABILITY_INVALID", "capability MAC/epoch does not verify"

@@ -583,7 +583,10 @@ class ReverseDCFModel(ValuationModel):
         _sec_decision = enforce_production_sec_evidence(
             kwargs.pop("sec_evidence", None),
             expected_ttm_value=getattr(getattr(data, "ttm", None), "revenue", None),
-            expected_request_identity=_sec_request_context,
+            expected_request_identity=getattr(
+                _sec_request_context, "request_identity", _sec_request_context
+            ),
+            request_context=_sec_request_context,
             allow_test_capability=_allow_test_capability,
         )
         if _sec_decision.enforced and not _sec_decision.qualified:

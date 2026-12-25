@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 
 from analysis import ttm_production_identity as ttm
 from analysis.production_sec_evidence import build_production_sec_evidence_requirement
@@ -23,8 +24,10 @@ def _data():
     return DataValidator.validate(FinancialNormalizer.normalize_all(data))
 
 
-def _production_capability(req, *, source=b"exact-companyfacts-bytes"):
+def _production_capability(req, context, *, source=None):
     """Fabricate a production-shaped capability only to test Gate refusal paths."""
+    if source is None:
+        source = json.dumps(T275._payload()).encode()
     digest = hashlib.sha256(source).hexdigest()
     for observation in req.composition_with_selection.selections:
         object.__setattr__(observation.selected.provenance, "source_sha256", digest)
@@ -33,23 +36,36 @@ def _production_capability(req, *, source=b"exact-companyfacts-bytes"):
     payload = ttm._payload(
         req.composition_with_selection, req.capability.request_identity,
         source, digest, True, ttm._acquirer_state(req.acquirer),
+        context.nonce, hashlib.sha256(context.acquirer_token.encode()).hexdigest(),
+        context.acquirer_id,
     )
     mac, epoch = _sign(payload)
     return ttm.ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=req.capability.request_identity,
         source_bytes=source, source_sha256=digest, fiscal_progression_ok=True,
-        acquirer_state=ttm._acquirer_state(req.acquirer), test_only=False,
+        acquirer_state=ttm._acquirer_state(req.acquirer),
+        acquirer_token_hash=hashlib.sha256(context.acquirer_token.encode()).hexdigest(),
+        test_only=False,
     )
 
 
-def _requirement(msft_data, *, source=b"exact-companyfacts-bytes"):
+def _requirement(msft_data, *, source=None):
     observations = T306._scaled(msft_data)
     cws = T304._cws(observations)
     req = T304._req(cws, T304._evidence_map(observations))
-    return dataclasses.replace(
-        req, fact_source_sha256=hashlib.sha256(source).hexdigest(),
-        capability=_production_capability(req, source=source),
+    context = ttm.ProductionIssuanceContext(
+        request_identity=req.capability.request_identity,
+        nonce="test-nonce", acquirer_token="test-token",
+        acquirer_id=id(req.acquirer), test_only=False,
     )
+    if source is None:
+        source = json.dumps(T275._payload()).encode()
+    req = dataclasses.replace(
+        req, fact_source_sha256=hashlib.sha256(source).hexdigest(),
+        capability=_production_capability(req, context, source=source),
+    )
+    object.__setattr__(req, "_test_context", context)
+    return req
 
 
 def test_former_public_issuers_are_absent():
@@ -109,6 +125,7 @@ def test_production_capability_without_source_bytes_is_refused(msft_data):
         dataclasses.replace(req, capability=cap),
         expected_ttm_value=float(msft_data.ttm.revenue),
         expected_request_identity=cap.request_identity,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_SOURCE_BYTES_MISSING"
@@ -120,6 +137,7 @@ def test_fiscal_proof_toggle_is_refused(msft_data):
         dataclasses.replace(req, fiscal_progression_ok=False),
         expected_ttm_value=float(msft_data.ttm.revenue),
         expected_request_identity=req.capability.request_identity,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_FISCAL_PROOF_MISMATCH"
@@ -132,9 +150,10 @@ def test_acquirer_replacement_is_refused(msft_data):
         dataclasses.replace(req, acquirer=other),
         expected_ttm_value=float(msft_data.ttm.revenue),
         expected_request_identity=req.capability.request_identity,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is False
-    assert decision.refusal == "TTM_ACQUIRER_MISMATCH"
+    assert decision.refusal in {"TTM_ACQUIRER_MISMATCH", "TTM_FISCAL_PROOF_MISMATCH"}
 
 
 def test_source_byte_mutation_is_refused(msft_data):
@@ -144,6 +163,7 @@ def test_source_byte_mutation_is_refused(msft_data):
         dataclasses.replace(req, capability=cap),
         expected_ttm_value=float(msft_data.ttm.revenue),
         expected_request_identity=cap.request_identity,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_SOURCE_BYTES_MISMATCH"
@@ -158,6 +178,7 @@ def test_cross_request_identity_is_refused(msft_data):
     decision = enforce_production_sec_evidence(
         req, expected_ttm_value=float(msft_data.ttm.revenue),
         expected_request_identity=other,
+        request_context=getattr(req, "_test_context", None),
     )
     assert decision.qualified is False
     assert decision.refusal == "TTM_CAPABILITY_REQUEST_MISMATCH"

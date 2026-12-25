@@ -97,6 +97,7 @@ def evaluate_ttm_sec_evidence(
     expected_source_sha256: Optional[str] = None,
     capability: Any = None,
     expected_request_identity: Any = None,
+    request_context: Any = None,
     require_capability: bool = False,
     allow_test_capability: bool = False,
 ) -> SecQualificationReport:
@@ -124,6 +125,22 @@ def evaluate_ttm_sec_evidence(
             notes=("SEC evidence qualification enabled but no controlled acquirer supplied",),
         )
 
+    _context = request_context
+    if _context is not None:
+        _expected_identity = getattr(_context, "request_identity", None)
+        if expected_request_identity is None:
+            expected_request_identity = _expected_identity
+        _nonce = getattr(_context, "nonce", None)
+        _acq_token = getattr(_context, "acquirer_token", None)
+        _acq_token_hash = (
+            __import__("hashlib").sha256(
+                str(_acq_token).encode("utf-8")
+            ).hexdigest() if _acq_token else None
+        )
+        _acq_id = id(acquirer)
+    else:
+        _nonce, _acq_token_hash, _acq_id = None, None, None
+
     has_selection_records = bool(getattr(composition_with_selection, "selections", ()) or ())
     if has_selection_records:
         if capability is None and require_capability:
@@ -142,6 +159,9 @@ def evaluate_ttm_sec_evidence(
                 expected_source_sha256=expected_source_sha256,
                 expected_fiscal_progression_ok=fiscal_progression_ok,
                 expected_acquirer_state=_acquirer_state(acquirer),
+                expected_context_nonce=_nonce,
+                expected_acquirer_token_hash=_acq_token_hash,
+                expected_acquirer_id=_acq_id,
                 allow_test_capability=allow_test_capability,
             )
             if not capability_ok:
@@ -312,6 +332,7 @@ def enforce_production_sec_evidence(
     expected_ttm_value: Optional[float] = None,
     ttm_rel_tol: float = 1e-6,
     expected_request_identity: Any = None,
+    request_context: Any = None,
     allow_test_capability: bool = False,
 ) -> ProductionSecDecision:
     """Recompute the SEC-evidence verdict for a production Reverse DCF run.
@@ -345,6 +366,7 @@ def enforce_production_sec_evidence(
         expected_source_sha256=getattr(requirement, "fact_source_sha256", None),
         capability=getattr(requirement, "capability", None),
         expected_request_identity=expected_request_identity,
+        request_context=request_context,
         require_capability=True,
         allow_test_capability=allow_test_capability,
     )

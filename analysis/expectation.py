@@ -266,7 +266,10 @@ class ExpectationAnalyzer:
                 )
                 _sec_decision = enforce_production_sec_evidence(
                     sec_evidence, expected_ttm_value=_sec_expected,
-                    expected_request_identity=sec_request_context,
+                    expected_request_identity=getattr(
+                        sec_request_context, "request_identity", sec_request_context
+                    ),
+                    request_context=sec_request_context,
                     allow_test_capability=allow_test_capability,
                 )
             except Exception:  # noqa: BLE001 - cannot verify -> not qualified

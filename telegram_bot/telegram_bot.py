@@ -359,6 +359,7 @@ class ValuationPipeline:
         data: Any, result: Any, requirement: Any, *,
         expected_status: Any = None,
         expected_request_identity: Any = None,
+        request_context: Any = None,
         allow_test_capability: bool = False,
     ) -> tuple[Any, str, str]:
         """Independently re-run the T274 gate; never trust model booleans."""
@@ -396,6 +397,7 @@ class ValuationPipeline:
         decision = enforce_production_sec_evidence(
             requirement, expected_ttm_value=revenue,
             expected_request_identity=expected_request_identity,
+            request_context=request_context,
             allow_test_capability=allow_test_capability,
         )
         if not decision.enforced or not decision.qualified:
@@ -526,7 +528,7 @@ class ValuationPipeline:
             load_production_sec_evidence_config,
         )
         from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
-        from analysis.ttm_production_identity import new_production_request_identity
+        from analysis.ttm_production_identity import new_production_issuance_context
 
         try:
             _sec_cfg = load_production_sec_evidence_config()
@@ -540,14 +542,16 @@ class ValuationPipeline:
         _sec_requirement = None
         _sec_gate_line = None
         _sec_request_identity = None
+        _sec_issuance_context = None
         if _sec_cfg.enforced and _reverse_dcf_applicable:
             try:
-                _sec_request_identity = new_production_request_identity(
+                _sec_issuance_context = new_production_issuance_context(
                     ticker=ticker, cutoff=valuation_cutoff
                 )
+                _sec_request_identity = _sec_issuance_context.request_identity
                 _sec_build = build_production_sec_evidence_requirement(
                     data, ticker=ticker, cutoff=valuation_cutoff,
-                    request_identity=_sec_request_identity,
+                    issuance_context=_sec_issuance_context,
                 )
                 _built_request_identity = getattr(
                     _sec_build, "request_identity", None
@@ -626,6 +630,7 @@ class ValuationPipeline:
                         getattr(_data_snapshot, "ttm", None), "revenue", None
                     ),
                     expected_request_identity=_sec_request_identity,
+                    request_context=_sec_issuance_context,
                     allow_test_capability=allow_test_capability,
                 )
             except Exception as e:  # noqa: BLE001 - pre-verification is fail-closed
@@ -697,7 +702,7 @@ class ValuationPipeline:
         }
         if _sec_requirement is not None:
             _router_kwargs["sec_evidence"] = _sec_requirement
-            _router_kwargs["sec_request_context"] = _sec_request_identity
+            _router_kwargs["sec_request_context"] = _sec_issuance_context
             _router_kwargs["allow_test_capability"] = allow_test_capability
         model_results = router.run_all(data, profile, **_router_kwargs)
 
@@ -774,6 +779,7 @@ class ValuationPipeline:
                     ValuationPipeline._verify_reverse_dcf_result(
                         _data_snapshot, _rd_result, _sec_verifier_requirement,
                         expected_request_identity=_sec_request_identity,
+                        request_context=_sec_issuance_context,
                         allow_test_capability=allow_test_capability,
                     )
                 )
@@ -810,6 +816,7 @@ class ValuationPipeline:
                     _data_snapshot, _rd_snapshot, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
                     expected_request_identity=_sec_request_identity,
+                    request_context=_sec_issuance_context,
                     allow_test_capability=allow_test_capability,
                 )
             )
@@ -866,7 +873,7 @@ class ValuationPipeline:
         implied, gap = expectation_analyzer.gap_analysis(
             data, profile, valuation_cutoff=valuation_cutoff,
             sec_evidence=_authoritative_sec, expected_ttm_value=_authoritative_ttm,
-            sec_request_context=_sec_request_identity,
+            sec_request_context=_sec_issuance_context,
             allow_test_capability=allow_test_capability,
         )
 
@@ -952,6 +959,7 @@ class ValuationPipeline:
                     _data_snapshot, _rd_final, _sec_verifier_requirement,
                     expected_status=_reverse_dcf_status,
                     expected_request_identity=_sec_request_identity,
+                    request_context=_sec_issuance_context,
                     allow_test_capability=allow_test_capability,
                 )
             )

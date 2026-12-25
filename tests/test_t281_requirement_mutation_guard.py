@@ -174,6 +174,7 @@ def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
     import analysis.production_sec_evidence as sec_mod
 
     import analysis.ttm_production_identity as identity_mod
+    from analysis.ttm_production_identity import ProductionIssuanceContext
     bound_identity = request_identity or getattr(
         getattr(req, "capability", None), "request_identity", None
     )
@@ -181,6 +182,13 @@ def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
         monkeypatch.setattr(
             identity_mod, "new_production_request_identity",
             lambda **k: bound_identity,
+        )
+        monkeypatch.setattr(
+            identity_mod, "new_production_issuance_context",
+            lambda **k: ProductionIssuanceContext(
+                request_identity=bound_identity, nonce="test-nonce",
+                acquirer_token="test-token", test_only=True,
+            ),
         )
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",

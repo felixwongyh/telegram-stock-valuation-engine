@@ -38,11 +38,11 @@ from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
 from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
 from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_compose
 from analysis.ttm_production_identity import (
+    ProductionIssuanceContext,
     ProductionRequestIdentity,
     _acquirer_state,
     _issue_test_capability,
     _payload,
-    new_production_request_identity,
 )
 from data.filing_facts import FilingAvailabilityPolicy, FilingFactObservation, extract_facts
 
@@ -353,7 +353,7 @@ def build_production_sec_evidence_requirement(
     cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
     client: Any = None,
     mode: TtmIntegrationMode = TtmIntegrationMode.CURRENT,
-    request_identity: Optional[ProductionRequestIdentity] = None,
+    issuance_context: Any = None,
 ) -> ProductionSecEvidenceBuild:
     """Build an ENABLED requirement from actual Company Facts + filings.
 
@@ -363,14 +363,25 @@ def build_production_sec_evidence_requirement(
     """
     cik = _resolve_cik(data, ticker=ticker, cik_resolver=cik_resolver)
     client_was_supplied = client is not None
-    if request_identity is None:
-        request_identity = new_production_request_identity(
-            ticker=ticker, cutoff=cutoff, metric=CanonicalMetric.REVENUE
+    if issuance_context is None:
+        from analysis.ttm_production_identity import new_production_issuance_context
+        issuance_context = new_production_issuance_context(
+            ticker=ticker, cutoff=cutoff, metric=CanonicalMetric.REVENUE,
+            test_only=client_was_supplied,
         )
-    elif type(request_identity) is not ProductionRequestIdentity:
+    if type(issuance_context) is not ProductionIssuanceContext:
         raise ProductionSecEvidenceUnavailable(
-            "SEC_REQUEST_IDENTITY_INVALID", "production request identity is not exact"
+            "SEC_ISSUANCE_CONTEXT_INVALID", "issuance context is not exact"
         )
+    if client_was_supplied and not issuance_context.test_only:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_TEST_CONTEXT_REQUIRED", "test client requires a test-only issuance context"
+        )
+    if not client_was_supplied and issuance_context.test_only:
+        raise ProductionSecEvidenceUnavailable(
+            "SEC_PRODUCTION_CONTEXT_REQUIRED", "production acquisition requires a production issuance context"
+        )
+    request_identity = issuance_context.request_identity
     if client is None:
         try:
             from data.sec_edgar_client import SecEdgarClient
@@ -466,6 +477,10 @@ def build_production_sec_evidence_requirement(
         composition,
     )
     acquirer_state = _acquirer_state(acquirer)
+    issuance_context.acquirer_id = id(acquirer)
+    acquirer_token_hash = hashlib.sha256(
+        issuance_context.acquirer_token.encode("utf-8")
+    ).hexdigest()
     if client_was_supplied:
         capability = _issue_test_capability(
             composition,
@@ -474,19 +489,23 @@ def build_production_sec_evidence_requirement(
             source_sha256=source_sha256,
             fiscal_progression_ok=True,
             acquirer_state=acquirer_state,
+            context_nonce=issuance_context.nonce,
+            acquirer_token_hash=acquirer_token_hash,
+            acquirer_id=issuance_context.acquirer_id,
         )
     else:
         from analysis.ttm_production_identity import ProductionTtmCapability
         from analysis.sec_artifact_signer import _sign
         mac, epoch = _sign(_payload(
             composition, request_identity, source_bytes, source_sha256,
-            True, acquirer_state,
+            True, acquirer_state, issuance_context.nonce, acquirer_token_hash,
+            issuance_context.acquirer_id,
         ))
         capability = ProductionTtmCapability(
             mac=mac, epoch=epoch, request_identity=request_identity,
             source_bytes=source_bytes, source_sha256=source_sha256,
             fiscal_progression_ok=True, acquirer_state=acquirer_state,
-            test_only=False,
+            acquirer_token_hash=acquirer_token_hash, test_only=False,
         )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
