@@ -1098,4 +1098,3 @@ def test_alias_concept_names_are_not_silently_merged():
     r = _compose([fy, cy, cy_alias, py])
     _assert_no_numeric_ttm(r)
     assert r.refusal.code is TtmRefusalCode.CONCEPT_MISMATCH
-
