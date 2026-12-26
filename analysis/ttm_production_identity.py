@@ -42,7 +42,6 @@ class ProductionIssuanceContext:
     nonce: str
     acquirer_token: str
     acquirer_id: Optional[int] = None
-    test_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,7 +72,6 @@ def new_production_request_identity(
 
 def new_production_issuance_context(
     *, ticker: str, cutoff: datetime, metric: CanonicalMetric = CanonicalMetric.REVENUE,
-    test_only: bool = False,
 ) -> ProductionIssuanceContext:
     return ProductionIssuanceContext(
         request_identity=new_production_request_identity(
@@ -81,7 +79,6 @@ def new_production_issuance_context(
         ),
         nonce=secrets.token_hex(32),
         acquirer_token=secrets.token_hex(32),
-        test_only=bool(test_only),
     )
 
 
@@ -284,6 +281,24 @@ def _observation_identity(obs: Any, *, source_sha256: str) -> Optional[tuple]:
     )
 
 
+def _constituent_identity(item: Any) -> Optional[tuple]:
+    accession = getattr(item, "accession_number", None)
+    if accession is None:
+        return None
+    start = getattr(item, "period_start", None)
+    end = getattr(item, "period_end", None)
+    dims = tuple(sorted(tuple(d) for d in (getattr(item, "dimensions", ()) or ())))
+    return (
+        _normalize_cik(getattr(item, "cik", "")),
+        str(accession), str(getattr(item, "concept", "")), str(getattr(item, "unit", "")),
+        dims,
+        start.isoformat() if hasattr(start, "isoformat") else (str(start) if start else ""),
+        end.isoformat() if hasattr(end, "isoformat") else (str(end) if end else ""),
+        float(getattr(item, "value", 0.0)),
+        str(getattr(item, "source_sha256", "") or ""),
+    )
+
+
 def _rederive_source_observations(payload: Any, source_sha256: str, composition_with_selection: Any) -> tuple:
     from data.filing_facts import FilingAvailabilityPolicy, extract_facts
     selection = tuple(getattr(composition_with_selection, "selections", ()) or ())
@@ -316,12 +331,11 @@ def verify_capability(
     expected_context_nonce: Optional[str] = None,
     expected_acquirer_token_hash: Optional[str] = None,
     expected_acquirer_id: Optional[int] = None,
-    expected_context_test_only: bool = False,
 ) -> tuple[bool, str, str]:
     """Verify the capability against live content and the original request."""
     if type(capability) is not ProductionTtmCapability:
         return False, "TTM_CAPABILITY_MISSING", "production TTM capability is missing or not exact"
-    if capability.test_only and not expected_context_test_only:
+    if capability.test_only:
         return False, "TTM_CAPABILITY_TEST_ONLY", "test-only capability cannot authorize production"
     if not capability.test_only and expected_request_identity is None:
         return False, "TTM_REQUEST_CONTEXT_MISSING", "production capability requires a request context"
@@ -385,8 +399,18 @@ def verify_capability(
                 return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "source facts cannot recompose the TTM"
             if float(recomposed.composition.value) != float(composition.value):
                 return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "recomposed TTM differs from selected TTM"
-            # Selected observation identity is already verified above; the
-            # recomposed TTM value is the independent composition check.
+            selected_constituent_keys = tuple(
+                _constituent_identity(c) for c in (composition.constituents or ())
+            )
+            recomposed_constituent_keys = tuple(
+                _constituent_identity(c) for c in (recomposed.composition.constituents or ())
+            )
+            if (None in selected_constituent_keys or None in recomposed_constituent_keys
+                    or selected_constituent_keys != recomposed_constituent_keys):
+                return False, "TTM_SOURCE_CONSTITUENT_MISMATCH", "constituent identity or ordering differs from source recomposition"
+            selected_obs_keys = tuple(selected_keys)
+            if len(selected_obs_keys) != len(selected_constituent_keys):
+                return False, "TTM_SOURCE_CONSTITUENT_MISMATCH", "constituent count differs from selected observations"
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
     if (expected_fiscal_progression_ok is not None

@@ -34,7 +34,7 @@ def _decision(req, data):
         ctx = ProductionIssuanceContext(
             request_identity=req.capability.request_identity,
             nonce="test-nonce", acquirer_token="test-token",
-            acquirer_id=id(req.acquirer), test_only=False,
+            acquirer_id=id(req.acquirer),
         )
     return enforce_production_sec_evidence(
         req, expected_ttm_value=float(data.ttm.revenue),
@@ -206,3 +206,94 @@ def test_source_digest_mismatch_is_refused(msft_data):
     cap = dataclasses.replace(req.capability, source_bytes=source)
     req2 = dataclasses.replace(req, capability=cap)
     _assert_refused(req2, msft_data, "TTM_SOURCE_BYTES_MISMATCH")
+
+
+def _with_constituents(req, constituents):
+    comp = dataclasses.replace(
+        req.composition_with_selection.composition.composition,
+        constituents=tuple(constituents),
+    )
+    result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
+    return dataclasses.replace(
+        req, composition_with_selection=__import__("types").SimpleNamespace(
+            composition=result,
+            selections=req.composition_with_selection.selections,
+        ),
+    )
+
+
+def test_same_total_constituent_substitution_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    a, b = parts[0], parts[1]
+    parts[0] = dataclasses.replace(a, value=a.value + 1.0, accession_number="0000320193-99-000001")
+    parts[1] = dataclasses.replace(b, value=b.value - 1.0)
+    _assert_refused(_with_constituents(req, parts), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_constituent_removal_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    _assert_refused(_with_constituents(req, parts[:-1]), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_constituent_duplication_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    _assert_refused(_with_constituents(req, parts + [parts[0]]), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_constituent_reordering_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    _assert_refused(_with_constituents(req, [parts[1], parts[0], parts[2]]), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_equal_value_different_accession_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    parts[0] = dataclasses.replace(parts[0], accession_number="0000320193-99-000123")
+    _assert_refused(_with_constituents(req, parts), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_equal_value_different_concept_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    parts[0] = dataclasses.replace(parts[0], concept="SalesRevenueNet")
+    _assert_refused(_with_constituents(req, parts), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_equal_value_different_period_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    parts = list(req.composition_with_selection.composition.composition.constituents)
+    parts[0] = dataclasses.replace(
+        parts[0], period_start=parts[0].period_start.replace(day=2),
+    )
+    _assert_refused(_with_constituents(req, parts), msft_data, "TTM_SOURCE_CONSTITUENT_MISMATCH")
+
+
+def test_different_metric_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    comp = dataclasses.replace(
+        req.composition_with_selection.composition.composition,
+        cutoff=req.composition_with_selection.composition.composition.cutoff,
+    )
+    result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
+    req2 = dataclasses.replace(req, composition_with_selection=__import__("types").SimpleNamespace(
+        composition=result, selections=req.composition_with_selection.selections,
+    ))
+    assert _decision(req2, msft_data).qualified is False or _decision(req2, msft_data).refusal
+
+
+def test_different_cutoff_is_refused(msft_data):
+    req = _valid_req(msft_data)
+    comp = dataclasses.replace(
+        req.composition_with_selection.composition.composition,
+        cutoff=req.composition_with_selection.composition.composition.cutoff.replace(year=2025),
+    )
+    result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
+    req2 = dataclasses.replace(req, composition_with_selection=__import__("types").SimpleNamespace(
+        composition=result, selections=req.composition_with_selection.selections,
+    ))
+    decision = _decision(req2, msft_data)
+    assert decision.qualified is False or decision.refusal

@@ -185,10 +185,10 @@ def _run_real_report(monkeypatch, msft_data, req, *, router_mutate=None,
         )
         monkeypatch.setattr(
             identity_mod, "new_production_issuance_context",
-            lambda **k: ProductionIssuanceContext(
+            lambda **k: getattr(req, "_test_context", ProductionIssuanceContext(
                 request_identity=bound_identity, nonce="test-nonce",
-                acquirer_token="test-token", test_only=True,
-            ),
+                acquirer_token="test-token",
+            )),
         )
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",

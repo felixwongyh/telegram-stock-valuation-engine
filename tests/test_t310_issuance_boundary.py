@@ -77,7 +77,7 @@ def _requirement(msft_data, *, source=None):
     context = ttm.ProductionIssuanceContext(
         request_identity=req.capability.request_identity,
         nonce="test-nonce", acquirer_token="test-token",
-        acquirer_id=id(req.acquirer), test_only=False,
+        acquirer_id=id(req.acquirer),
     )
     if source is None:
         source = _companyfacts_from_observations(observations)

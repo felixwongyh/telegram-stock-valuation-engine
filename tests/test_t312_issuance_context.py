@@ -40,7 +40,7 @@ def _forged_without_context(req):
     cap = ttm.ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=req.capability.request_identity,
         source_bytes=source, source_sha256=digest, fiscal_progression_ok=True,
-        acquirer_state=ttm._acquirer_state(req.acquirer), test_only=False,
+        acquirer_state=ttm._acquirer_state(req.acquirer),
     )
     return dataclasses.replace(req, capability=cap)
 

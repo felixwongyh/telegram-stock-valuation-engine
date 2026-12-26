@@ -24,7 +24,7 @@ import tests.test_t306_ttm_identity_digest as T306
 def _production_context(identity):
     return ProductionIssuanceContext(
         request_identity=identity, nonce="test-nonce",
-        acquirer_token="test-token", test_only=False,
+        acquirer_token="test-token",
     )
 
 
@@ -78,6 +78,10 @@ def test_test_only_capability_fails_with_production_context(msft_data):
     req = T304._req(
         T304._cws(T306._scaled(msft_data)),
         T304._evidence_map(T306._scaled(msft_data)),
+    )
+    import dataclasses
+    req = dataclasses.replace(
+        req, capability=dataclasses.replace(req.capability, test_only=True),
     )
     decision = enforce_production_sec_evidence(
         req, expected_ttm_value=float(msft_data.ttm.revenue),

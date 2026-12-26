@@ -367,19 +367,10 @@ def build_production_sec_evidence_requirement(
         from analysis.ttm_production_identity import new_production_issuance_context
         issuance_context = new_production_issuance_context(
             ticker=ticker, cutoff=cutoff, metric=CanonicalMetric.REVENUE,
-            test_only=client_was_supplied,
         )
     if type(issuance_context) is not ProductionIssuanceContext:
         raise ProductionSecEvidenceUnavailable(
             "SEC_ISSUANCE_CONTEXT_INVALID", "issuance context is not exact"
-        )
-    if client_was_supplied and not issuance_context.test_only:
-        raise ProductionSecEvidenceUnavailable(
-            "SEC_TEST_CONTEXT_REQUIRED", "test client requires a test-only issuance context"
-        )
-    if not client_was_supplied and issuance_context.test_only:
-        raise ProductionSecEvidenceUnavailable(
-            "SEC_PRODUCTION_CONTEXT_REQUIRED", "production acquisition requires a production issuance context"
         )
     request_identity = issuance_context.request_identity
     if client is None:

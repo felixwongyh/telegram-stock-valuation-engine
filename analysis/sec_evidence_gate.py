@@ -139,7 +139,6 @@ def evaluate_ttm_sec_evidence(
         _acq_id = id(acquirer)
     else:
         _nonce, _acq_token_hash, _acq_id = None, None, None
-    _context_test_only = bool(getattr(_context, "test_only", False)) if _context is not None else False
 
     has_selection_records = bool(getattr(composition_with_selection, "selections", ()) or ())
     if has_selection_records:
@@ -162,7 +161,6 @@ def evaluate_ttm_sec_evidence(
                 expected_context_nonce=_nonce,
                 expected_acquirer_token_hash=_acq_token_hash,
                 expected_acquirer_id=_acq_id,
-                expected_context_test_only=_context_test_only,
             )
             if not capability_ok:
                 return SecQualificationReport(
