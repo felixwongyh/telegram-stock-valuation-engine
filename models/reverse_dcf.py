@@ -566,6 +566,8 @@ class ReverseDCFModel(ValuationModel):
     def calculate(
         self, data: FinancialData, profile: Any, **kwargs
     ) -> ValuationResult:
+        if "allow_test_capability" in kwargs:
+            raise TypeError("allow_test_capability has been removed; Production Gate rejects test-only capabilities unconditionally")
         # ---- T18-A04 evidence qualification (opt-in, fail-closed) ----------
         # When the caller supplies a ``qualification_context``, every core input
         # must be authorized by the real M2/M3/M4 evidence chain, and the number
@@ -575,6 +577,34 @@ class ReverseDCFModel(ValuationModel):
         # production change. See analysis/valuation_qualification.py.
         qualification_context = kwargs.pop("qualification_context", None)
         qualified_snapshot = kwargs.pop("qualified_snapshot", None)
+        # T274/T310: production SEC evidence gate requires the Pipeline-owned
+        # request context; test-only capabilities are never production-qualified.
+        from analysis.sec_evidence_gate import enforce_production_sec_evidence
+        _sec_request_context = kwargs.pop("sec_request_context", None)
+        _sec_decision = enforce_production_sec_evidence(
+            kwargs.pop("sec_evidence", None),
+            expected_ttm_value=getattr(getattr(data, "ttm", None), "revenue", None),
+            expected_request_identity=getattr(
+                _sec_request_context, "request_identity", _sec_request_context
+            ),
+            request_context=_sec_request_context,
+        )
+        if _sec_decision.enforced and not _sec_decision.qualified:
+            return ValuationResult(
+                model_name=self.model_name,
+                status=SolverStatus.INSUFFICIENT_DATA,
+                notes=[
+                    "SEC evidence gate refused: "
+                    f"{_sec_decision.refusal} ({_sec_decision.status})"
+                ],
+                assumptions=[],
+                breakdown={
+                    "sec_evidence": _sec_decision.as_dict(),
+                    "base_fcf": None,
+                    "fcf_source": "sec_evidence_gate",
+                },
+                data_quality_score=data.quality.data_quality_score,
+            )
         qualification_breakdown = None
         if qualification_context is not None:
             refused, qualification_breakdown = self._qualification_gate(
@@ -1259,6 +1289,7 @@ class ReverseDCFModel(ValuationModel):
                 GrowthBandVerdict.EXTREME_GROWTH,
             ):
                 band_verdict = GrowthBandVerdict.DATA_QUALITY_WARNING
+        breakdown["sec_evidence"] = _sec_decision.as_dict()
         breakdown["growth_band_verdict"] = band_verdict.value
 
         # ---- Solver input dependencies (Session #52) ------------------------

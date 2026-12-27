@@ -93,6 +93,10 @@ class SecIngestionStatus(str, Enum):
     #: T61: the valuation cutoff is missing, naive, or malformed. A tz-aware
     #: cutoff is mandatory so the availability gate can never be skipped.
     CUTOFF_INVALID = "CUTOFF_INVALID"
+    #: T202: a Company Facts observation could not be bound to SEC Submissions
+    #: metadata (Tier 1). Fail-closed: the evidence is not independent filing
+    #: evidence; no qualification is possible.
+    SUBMISSIONS_BINDING_FAILED = "SUBMISSIONS_BINDING_FAILED"
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,10 @@ class SecIngestionResult:
     #: ingestion path. Never serialised; the bridge verifies it before trusting the
     #: result. Not derived from the public ``independent`` boolean.
     provenance: Optional[Any] = None
+    #: T202: Tier-1 Submissions accession binding (filing-metadata only). Set on
+    #: the production path; ``None`` when the binder did not run (e.g. a
+    #: caller-injected, non-independent client).
+    submissions_binding: Optional[Any] = None
 
     @property
     def reconciled(self) -> bool:
@@ -467,6 +475,7 @@ def ingest_sec_evidence(
     ticker: Optional[str] = None,
     cik_resolver: Optional[Callable[[str], Optional[str]]] = None,
     require_real_client: bool = True,
+    verify_submissions: bool = False,
 ) -> SecIngestionResult:
     """Fetch, extract, select and reconcile the issuer's SEC facts (RA-2).
 
@@ -535,6 +544,35 @@ def ingest_sec_evidence(
         # Caller/test-supplied client: reconciliation input only, never proof of
         # independent SEC provenance.
         independent = False
+
+    # T210/T211: Submissions verification requires the controlled production-
+    # independent client. ``independent`` is True ONLY for the internally
+    # constructed ``client=None`` path. A caller-injected client — even an actual
+    # SecEdgarClient with an injected transport — is NOT production-independent
+    # and must fail closed HERE, before any Company Facts or Submissions network
+    # fetch. The real-client type check remains as an additional guard.
+    if verify_submissions:
+        if not independent:
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=("SUBMISSIONS_VERIFICATION_REQUIRES_PRODUCTION_INDEPENDENCE",),
+                signer_status=signer_status,
+            )
+        try:
+            from data.sec_edgar_client import SecEdgarClient as _SecEdgarClient
+
+            if not isinstance(client, _SecEdgarClient):
+                return SecIngestionResult(
+                    status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                    reasons=("SUBMISSIONS_VERIFICATION_REQUIRES_REAL_CLIENT",),
+                    signer_status=signer_status,
+                )
+        except Exception as exc:  # noqa: BLE001 - a missing client type is a refusal
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=(f"SEC_CLIENT_UNAVAILABLE:{type(exc).__name__}",),
+                signer_status=signer_status,
+            )
 
     # Resolve the issuer CIK. A caller CIK that conflicts with the data is a
     # refusal: evidence must be bound to the issuer being valued.
@@ -631,6 +669,44 @@ def ingest_sec_evidence(
             independent=independent,
         )
 
+    # T210: Tier-1 Submissions binding. Runs on the complete cutoff-filtered
+    # observation set (the exact set that can flow into M3 composition, annual
+    # history, balance-sheet context facts and the bridge) via the SAME controlled
+    # client that fetched Company Facts — never a second client. Fail-closed: any
+    # acquisition/parse/binding failure refuses the whole bundle; no provenance is
+    # minted and the result is never EVIDENCE_READY. Tier-1 is filing-metadata
+    # association only (it does not authenticate the underlying fact).
+    submissions_binding: Optional[Any] = None
+    if verify_submissions:
+        from analysis.submissions_accession_binder import bind_observations
+
+        try:
+            submissions_binding = bind_observations(
+                client, target_cik, observations_for_composition
+            )
+        except Exception as exc:  # noqa: BLE001 - a binder error is a refusal
+            return SecIngestionResult(
+                status=SecIngestionStatus.SUBMISSIONS_BINDING_FAILED,
+                cik=target_cik,
+                payload_sha256=getattr(outcome, "sha256", None),
+                source_id=getattr(outcome, "source_id", None),
+                reasons=(f"SUBMISSIONS_BINDING_ERROR:{type(exc).__name__}",),
+                signer_status=signer_status,
+                independent=independent,
+            )
+        if not getattr(submissions_binding, "ok", False):
+            return SecIngestionResult(
+                status=SecIngestionStatus.SUBMISSIONS_BINDING_FAILED,
+                cik=target_cik,
+                payload_sha256=getattr(outcome, "sha256", None),
+                source_id=getattr(outcome, "source_id", None),
+                reasons=tuple(getattr(submissions_binding, "reasons", ()) or ())
+                or ("SUBMISSIONS_BINDING_REFUSED",),
+                signer_status=signer_status,
+                independent=independent,
+                submissions_binding=submissions_binding,
+            )
+
     # T59: production annual metrics MUST pass through the T55/T57 M3 composer.
     # The direct concept->metric grouping (``_select_annual``) is no longer on
     # this path. Only observations extracted from the independently fetched
@@ -658,6 +734,7 @@ def ingest_sec_evidence(
             debt_selection_ok=debt_selection_ok,
             composition_refusals=tuple(composition_refusals),
             composition=composition,
+            submissions_binding=submissions_binding,
         )
     if missing:
         _bs_facts, _bs_collision = _balance_sheet_context_facts(composition)
@@ -679,6 +756,7 @@ def ingest_sec_evidence(
             debt_selection_ok=debt_selection_ok,
             composition_refusals=tuple(composition_refusals),
             composition=composition,
+            submissions_binding=submissions_binding,
         )
 
     # Reconcile the provider's ANNUAL history (the six drivers the forecast
@@ -718,6 +796,7 @@ def ingest_sec_evidence(
         **{k: v[0] for k, v in annual.items() if v},
         **_bs_facts,
     }
+
     accession = next(
         (getattr(o.provenance, "accession_number", None) for o in latest.values()),
         None,
@@ -735,6 +814,7 @@ def ingest_sec_evidence(
         debt_selection_ok=debt_selection_ok,
         composition_refusals=tuple(composition_refusals),
         composition=composition,
+        submissions_binding=submissions_binding,
     )
     if refusal_reasons:
         return SecIngestionResult(

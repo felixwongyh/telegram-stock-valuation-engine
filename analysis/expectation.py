@@ -4,6 +4,7 @@ analysis/expectation.py - Market-Implied Expectations & Gap Analysis
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import ScenarioType, get_logger, resolve_forecast_horizon
@@ -62,6 +63,20 @@ class ImpliedExpectations:
     implied_wacc_status: Optional[str] = None
     implied_terminal_growth: Optional[float] = None
     implied_terminal_growth_status: Optional[str] = None
+    # T277: direct/non-production calls may omit sec_evidence. The result must
+    # say so rather than silently presenting legacy numbers as enforced.
+    sec_evidence_enforced: Optional[bool] = None
+    sec_evidence_status: Optional[str] = None
+    # T284: the status above is derived from an INDEPENDENT re-evaluation of the
+    # SEC requirement (never from model-reported breakdown flags).
+    sec_evidence_verified: Optional[bool] = None
+    # Advisory identity/diagnostic metadata only. Deterministic and useful to
+    # distinguish requirement states or detect reuse/context mismatch *when
+    # explicitly compared*. It is NOT enforced by any report/dashboard consumer
+    # and is NOT a tamper-evident security boundary or authenticity proof. The
+    # authoritative production controls remain the independent SEC qualification
+    # gate and the Pipeline requirement-state / snapshot guards (T281).
+    sec_evidence_requirement_fingerprint: Optional[str] = None
     # True when a solve returned its own base input, because the growth anchor
     # already reproduces the target EV. The value is real but tautological, so
     # the report must not present it as an independent market expectation.
@@ -111,11 +126,99 @@ class ExpectationGap:
     notes: List[str] = field(default_factory=list)
 
 
+_GVA_EXACT_ALIASES = frozenset({
+    "gva", "gvaattribution", "growthvalueattr", "gvatotal",
+})
+_GVA_PREFIX_SUFFIXES = (
+    "attribution", "total", "block", "lines", "payload", "summary",
+    "detail", "breakdown", "values", "data", "alias", "aliases",
+)
+_MAX_SANITIZE_DEPTH = 256
+_UNSUPPORTED = "<unsupported>"
+
+
+def _is_gva_key(key: Any) -> bool:
+    """True only for confirmed growth-value-attribution keys.
+
+    A key qualifies when it contains ``growthvalueattribution``, equals a
+    confirmed alias, or is ``gva`` followed by an explicit GVA suffix. The
+    earlier broad ``startswith("gva")`` rule wrongly deleted unrelated keys
+    such as ``gva_notes`` and ``gvariance``.
+    """
+    n = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+    if "growthvalueattribution" in n:
+        return True
+    if n in _GVA_EXACT_ALIASES:
+        return True
+    return n.startswith("gva") and n[3:] in _GVA_PREFIX_SUFFIXES
+
+
+def _strip_gva(value: Any, depth: int = 0, seen: Optional[set] = None) -> Any:
+    """Recursively remove GVA keys from JSON-like diagnostics.
+
+    Supported containers: any ``collections.abc.Mapping`` (returned as a plain
+    dict), ``list`` and ``tuple``. Cycles are cut; values deeper than
+    ``_MAX_SANITIZE_DEPTH`` or of unsupported type become a deterministic
+    ``"<unsupported>"`` marker (never a numeric payload). Caller-owned objects
+    are never mutated.
+    """
+    if seen is None:
+        seen = set()
+    if depth > _MAX_SANITIZE_DEPTH:
+        return _UNSUPPORTED
+    if isinstance(value, Mapping):
+        if id(value) in seen:
+            return _UNSUPPORTED
+        seen = seen | {id(value)}
+        out = {}
+        for key, item in value.items():
+            if _is_gva_key(key):
+                continue
+            out[key] = _strip_gva(item, depth + 1, seen)
+        return out
+    if isinstance(value, (list, tuple)):
+        if id(value) in seen:
+            return _UNSUPPORTED
+        seen = seen | {id(value)}
+        items = [_strip_gva(item, depth + 1, seen) for item in value]
+        return tuple(items) if isinstance(value, tuple) else items
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return _UNSUPPORTED
+
+
+def _suppress_refused_solver_meta(value: Any) -> Optional[Dict[str, Any]]:
+    """Drop all GVA structures from refused-requirement diagnostics.
+
+    Malformed/non-mapping metadata is discarded rather than rendered: the
+    caller cannot prove that it contains no numeric GVA payload.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return None
+    try:
+        stripped = _strip_gva(value)
+    except Exception:  # noqa: BLE001 - malformed diagnostics are dropped
+        return None
+    return stripped if isinstance(stripped, dict) else None
+
+
+SEC_REFUSED_STATUS = "SEC_EVIDENCE_NOT_QUALIFIED"
+# The fingerprint is advisory/diagnostic only; no report/dashboard consumer
+# compares it, so it is not a tamper-evident boundary. The authoritative
+# controls are the independent SEC gate and the Pipeline state/snapshot guards.
+SEC_FINGERPRINT_ENFORCED_DOWNSTREAM = False
+
+
 class ExpectationAnalyzer:
     """Compares historical actuals, base forecast, and market-implied expectations."""
 
     def implied_expectations(
-        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
+        sec_evidence: Any = None,
+        expected_ttm_value: Optional[float] = None,
+        sec_request_context: Any = None,
     ) -> ImpliedExpectations:
         r = ReverseDCFModel()
         ok, reasons = r.applicability_check(data, profile)
@@ -124,6 +227,9 @@ class ExpectationAnalyzer:
                 current_price=data.market.current_price,
                 reverse_dcf_status="Not Applicable",
                 notes=reasons,
+                sec_evidence_enforced=False,
+                sec_evidence_status="NOT_APPLICABLE",
+                sec_evidence_verified=False,
             )
         # ``run`` is the gated entry point: it applies the share-basis gate to
         # the per-share output. Calling ``calculate`` directly (as this method
@@ -131,7 +237,69 @@ class ExpectationAnalyzer:
         # a confident "Solved" implied margin / WACC.
         # T18-A08: the implied solve is judged against the parent task cutoff,
         # so the reverse-DCF gate cannot read a different clock than the models.
-        result = r.run(data, profile, valuation_cutoff=valuation_cutoff)
+        result = r.run(data, profile, valuation_cutoff=valuation_cutoff,
+                       sec_evidence=sec_evidence,
+                       sec_request_context=sec_request_context)
+        # T284: the model-reported breakdown is deliberately NOT consulted for
+        # qualification. Model flags are untrusted; the authoritative decision is
+        # an independent re-evaluation of the requirement (same gate the
+        # production Pipeline uses), bound to the pre-model expected TTM.
+        _sec_enforced = False
+        _sec_verified = False
+        _sec_refused = False
+        _sec_fingerprint = None
+        if sec_evidence is None:
+            _sec_status = "LEGACY_NOT_ENFORCED_DIRECT_CALL"
+            _sec_note = "SEC 证据未强制：直接调用 ExpectationAnalyzer（legacy / 非生产）"
+        elif getattr(getattr(sec_evidence, "policy", None), "value", None) == "DISABLED":
+            _sec_status = "LEGACY_SEC_NOT_ENFORCED"
+            _sec_note = "SEC 证据未强制：显式 legacy 模式"
+        else:
+            from analysis.sec_evidence_gate import enforce_production_sec_evidence
+
+            try:
+                _sec_expected = (
+                    expected_ttm_value if expected_ttm_value is not None
+                    else getattr(getattr(data, "ttm", None), "revenue", None)
+                )
+                _sec_decision = enforce_production_sec_evidence(
+                    sec_evidence, expected_ttm_value=_sec_expected,
+                    expected_request_identity=getattr(
+                        sec_request_context, "request_identity", sec_request_context
+                    ),
+                    request_context=sec_request_context,
+                )
+            except Exception:  # noqa: BLE001 - cannot verify -> not qualified
+                _sec_decision = None
+            if (
+                _sec_decision is not None
+                and _sec_decision.enforced
+                and _sec_decision.qualified
+            ):
+                _sec_enforced = True
+                _sec_verified = True
+                _sec_status = _sec_decision.status
+                _sec_note = ""
+            else:
+                _sec_enforced = False
+                _sec_refused = True
+                _sec_status = (
+                    getattr(_sec_decision, "status", None)
+                    or "SEC_EVIDENCE_NOT_QUALIFIED"
+                )
+                _sec_note = "SEC 证据未取得独立资格：隐含值不得作为生产估值结论"
+            try:
+                from telegram_bot.telegram_bot import ValuationPipeline as _VP
+
+                _sec_fingerprint = repr(_VP._requirement_state(sec_evidence))
+            except Exception:  # noqa: BLE001 - uncomputable state -> fail closed
+                _sec_fingerprint = None
+                if _sec_enforced:
+                    _sec_enforced = False
+                    _sec_verified = False
+                    _sec_refused = True
+                    _sec_status = "SEC_EVIDENCE_REQUIREMENT_STATE_ERROR"
+                    _sec_note = "SEC 证据要求状态无法规范化：拒绝作为已核实"
         # The main solve can decline while the implied sub-solves still
         # "converge" — they share the same corrupted target EV (price × shares).
         # So consult the verdict itself, not just the demoted result status.
@@ -144,6 +312,10 @@ class ExpectationAnalyzer:
                 notes=list(result.notes) + [
                     "股数口径不可用：每股估值与隐含解已撤下（share-basis gate）"
                 ],
+                sec_evidence_enforced=_sec_enforced,
+                sec_evidence_status=_sec_status,
+                sec_evidence_verified=_sec_verified,
+                sec_evidence_requirement_fingerprint=_sec_fingerprint,
             )
         # T18-A07: mirror the share-basis refusal for the price basis. The
         # reverse DCF inverts price × shares into an implied growth/margin/WACC;
@@ -160,6 +332,10 @@ class ExpectationAnalyzer:
                 notes=list(result.notes) + [
                     "价格基准不可用：每股估值与隐含解已撤下（price-basis gate）"
                 ],
+                sec_evidence_enforced=_sec_enforced,
+                sec_evidence_status=_sec_status,
+                sec_evidence_verified=_sec_verified,
+                sec_evidence_requirement_fingerprint=_sec_fingerprint,
             )
         # T25 P1: an unqualified result may retain solver diagnostics internally,
         # but they are labelled diagnostic and never presented as a qualified
@@ -213,7 +389,7 @@ class ExpectationAnalyzer:
                 "Assumption Required）：隐含值仅由显式期现金流支撑，非正常永续经营价值"
             )
 
-        return ImpliedExpectations(
+        imp = ImpliedExpectations(
             implied_fcf_cagr=result.breakdown.get("implied_fcf_cagr"),
             implied_fcf_cagr_y1_to_yn=result.breakdown.get(
                 "implied_fcf_cagr_y1_to_yn"
@@ -253,11 +429,52 @@ class ExpectationAnalyzer:
             ),
             terminal_fcf_negative=bool(tv_suppressed) if tv_suppressed is not None else None,
             terminal_value_inflated=bool(tv_inflated) if tv_inflated is not None else None,
+            sec_evidence_enforced=_sec_enforced,
+            sec_evidence_status=_sec_status,
+            sec_evidence_verified=_sec_verified,
+            sec_evidence_requirement_fingerprint=_sec_fingerprint,
             implied_constraint_notes=(
                 list(constraint_notes) + ([unqualified_note] if unqualified_note else [])
+                + ([_sec_note] if _sec_note else [])
             ),
-            notes=list(result.notes) + ([unqualified_note] if unqualified_note else []),
+            notes=list(result.notes) + ([unqualified_note] if unqualified_note else [])
+            + ([_sec_note] if _sec_note else []),
         )
+        if _sec_refused:
+            # T286: an enabled-but-refused requirement must not leave ANY numeric
+            # implied output — flat fields, nested containers (anchors, bound,
+            # plausibility bands) — nor any success-like status that a consumer
+            # could read as qualified. Diagnostics (notes, solver_meta,
+            # fcf_base_quality) are kept so the refusal stays explainable.
+            for _field in (
+                "implied_fcf_cagr", "implied_fcf_cagr_y1_to_yn",
+                "implied_fcf_cagr_ttm_to_yn", "implied_fcf_cagr_anchors",
+                "implied_revenue_cagr", "implied_revenue_cagr_bound",
+                "implied_operating_margin", "implied_fcf_margin",
+                "implied_wacc", "implied_terminal_growth",
+                "economic_plausibility_band", "solver_search_band",
+            ):
+                setattr(imp, _field, None)
+            setattr(imp, "implied_base_cagr_is_bound", None)
+            for _status_field in (
+                "implied_operating_margin_status", "implied_fcf_margin_status",
+                "implied_wacc_status", "implied_terminal_growth_status",
+                "reverse_dcf_status", "final_status",
+            ):
+                setattr(imp, _status_field, SEC_REFUSED_STATUS)
+            setattr(imp, "growth_band_verdict", None)
+            # T288: solver_meta is retained as diagnostic context, but its
+            # numeric growth-value-attribution payload is not a diagnostic that
+            # may survive an enabled SEC refusal. Preserve unrelated solver
+            # metadata, and also sanitize the model breakdown so the same
+            # mutable object cannot be reached through an alias.
+            _sanitized_solver_meta = _suppress_refused_solver_meta(
+                getattr(imp, "solver_meta", None)
+            )
+            setattr(imp, "solver_meta", _sanitized_solver_meta)
+            if isinstance(getattr(result, "breakdown", None), dict):
+                result.breakdown["solver_meta"] = _sanitized_solver_meta
+        return imp
 
     def historical_cagr(self, data: FinancialData, attr: str = "revenue") -> Optional[float]:
         """CAGR across the full annual window, or None when it is undefined.
@@ -318,10 +535,15 @@ class ExpectationAnalyzer:
         return (end / start) ** (1 / n) - 1
 
     def gap_analysis(
-        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None
+        self, data: FinancialData, profile: Any, *, valuation_cutoff: Any = None,
+        sec_evidence: Any = None,
+        expected_ttm_value: Optional[float] = None,
+        sec_request_context: Any = None,
     ) -> Tuple[ImpliedExpectations, ExpectationGap]:
         implied = self.implied_expectations(
-            data, profile, valuation_cutoff=valuation_cutoff
+            data, profile, valuation_cutoff=valuation_cutoff,
+            sec_evidence=sec_evidence, expected_ttm_value=expected_ttm_value,
+            sec_request_context=sec_request_context,
         )
         hist_rev = self.historical_cagr(data, "revenue")
         hist_fcf = self.historical_cagr(data, "free_cash_flow")
