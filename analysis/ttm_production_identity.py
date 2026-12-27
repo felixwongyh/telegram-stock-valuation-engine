@@ -21,7 +21,7 @@ from datetime import date, datetime
 from typing import Any, Optional
 
 from analysis.metric_reconciliation import CanonicalMetric
-from analysis.sec_artifact_signer import _sign, verify_payload
+from analysis.sec_artifact_signer import _sign_test, verify_payload
 
 
 @dataclass(frozen=True)
@@ -166,6 +166,7 @@ def _payload(
     context_nonce: str = "",
     acquirer_token_hash: str = "",
     acquirer_id: Optional[int] = None,
+    test_only: bool = False,
 ) -> bytes:
     actual_source_sha = hashlib.sha256(source_bytes).hexdigest() if source_bytes is not None else None
     document = {
@@ -187,16 +188,45 @@ def _payload(
         "context_nonce": str(context_nonce),
         "acquirer_token_hash": str(acquirer_token_hash),
         "acquirer_id": None if acquirer_id is None else int(acquirer_id),
+        # Authorization class is part of the signed document; changing the
+        # public test_only field after issuance invalidates the MAC.
+        "test_only": bool(test_only),
     }
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _trusted_acquirer_base(acquirer: Any) -> Any:
+    """Return the exact trusted base for the one supported snapshot wrapper.
+
+    Arbitrary ``_base`` attributes and overridden acquisition methods are not
+    trusted. Only an exact SnapshotSecEvidenceAcquirer class instance whose
+    ``acquire`` is the class implementation, with one non-wrapper base, is
+    unwrapped.
+    """
+    cls = type(acquirer)
+    from analysis.production_sec_evidence import SnapshotSecEvidenceAcquirer
+    if cls is not SnapshotSecEvidenceAcquirer:
+        return acquirer
+    class_acquire = cls.__dict__.get("acquire")
+    bound = getattr(acquirer, "acquire", None)
+    if class_acquire is None or getattr(bound, "__func__", None) is not class_acquire:
+        return None
+    base = getattr(acquirer, "_base", None)
+    if base is None or type(base).__module__ == "analysis.production_sec_evidence" and type(base).__name__ == "SnapshotSecEvidenceAcquirer":
+        return None
+    return base
 
 
 def _acquirer_state(acquirer: Any) -> str:
     """Stable, non-address representation of the acquisition binding."""
     if acquirer is None:
         return "none"
-    base = getattr(acquirer, "_base", None)
-    if base is not None and type(acquirer).__name__ == "SnapshotSecEvidenceAcquirer":
+    cls = type(acquirer)
+    from analysis.production_sec_evidence import SnapshotSecEvidenceAcquirer
+    if cls is SnapshotSecEvidenceAcquirer:
+        base = _trusted_acquirer_base(acquirer)
+        if base is None:
+            return "invalid:forged-snapshot-wrapper"
         return _acquirer_state(base)
     expected = getattr(acquirer, "_expected", None)
     if expected is not None:
@@ -235,9 +265,9 @@ def _issue_test_capability(
     payload = _payload(
         composition_with_selection, request_identity, source_bytes,
         str(source_sha256), fiscal_progression_ok, acquirer_state,
-        context_nonce, acquirer_token_hash, acquirer_id,
+        context_nonce, acquirer_token_hash, acquirer_id, test_only=True,
     )
-    mac, epoch = _sign(payload)
+    mac, epoch = _sign_test(payload)
     return ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=request_identity,
         source_bytes=source_bytes, source_sha256=str(source_sha256),
@@ -437,6 +467,7 @@ def verify_capability(
         "" if capability.test_only else (expected_context_nonce or ""),
         capability.acquirer_token_hash,
         None if capability.test_only else expected_acquirer_id,
+        capability.test_only,
     )
     if not verify_payload(payload, str(getattr(capability, "mac", "")), str(getattr(capability, "epoch", ""))):
         return False, "TTM_CAPABILITY_INVALID", "capability MAC/epoch does not verify"
@@ -446,6 +477,7 @@ def verify_capability(
 __all__ = [
     "ProductionRequestIdentity",
     "ProductionTtmCapability",
+    "_trusted_acquirer_base",
     "new_production_request_identity",
     "verify_capability",
 ]

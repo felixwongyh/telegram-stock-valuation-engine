@@ -136,8 +136,9 @@ def evaluate_ttm_sec_evidence(
                 str(_acq_token).encode("utf-8")
             ).hexdigest() if _acq_token else None
         )
-        _acq_identity = getattr(acquirer, "_base", acquirer)
-        _acq_id = id(_acq_identity)
+        from analysis.ttm_production_identity import _trusted_acquirer_base
+        _acq_identity = _trusted_acquirer_base(acquirer)
+        _acq_id = id(_acq_identity) if _acq_identity is not None else None
     else:
         _nonce, _acq_token_hash, _acq_id = None, None, None
 

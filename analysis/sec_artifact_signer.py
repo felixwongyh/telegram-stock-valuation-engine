@@ -102,6 +102,10 @@ class _Issuer:
 
 
 _ISSUER = _Issuer()
+# Test-only authority is cryptographically separate. Nothing signed here can
+# verify under the production issuer, even if a test capability's flag is later
+# mutated to False.
+_TEST_ISSUER = _Issuer()
 
 
 def process_epoch() -> str:
@@ -133,11 +137,18 @@ def verify_payload(payload: bytes, mac: str, epoch: str) -> bool:
 def invalidate_signer() -> None:
     """Invalidate the signer; all subsequent signing/verification fails closed."""
     _ISSUER.invalidate()
+    _TEST_ISSUER.invalidate()
 
 
 def rotate_signer() -> None:
     """Rotate the secret + epoch (simulates a fresh process / key rotation)."""
     _ISSUER.rotate()
+    _TEST_ISSUER.rotate()
+
+
+def _sign_test(payload: bytes) -> tuple[str, str]:
+    """Private test-only issuance capability, on a separate issuer/key."""
+    return _TEST_ISSUER.sign(payload), _TEST_ISSUER.epoch
 
 
 def _sign(payload: bytes) -> tuple[str, str]:
