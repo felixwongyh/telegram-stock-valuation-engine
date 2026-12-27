@@ -56,6 +56,7 @@ class ProductionTtmCapability:
     fiscal_progression_ok: bool = False
     acquirer_state: str = ""
     acquirer_token_hash: str = ""
+    fiscal_proof_digest: str = ""
     test_only: bool = False
 
 
@@ -146,6 +147,7 @@ def _composition_payload(composition_with_selection: Any) -> dict[str, Any]:
         "taxonomy": str(getattr(composition, "taxonomy", "") or ""),
         "unit": str(getattr(composition, "unit", "") or ""),
         "dimensions": [list(pair) for pair in (getattr(composition, "dimensions", ()) or ())],
+        "cutoff": _iso(getattr(composition, "cutoff", None)),
         "value": float(getattr(composition, "value", 0.0)),
         "ttm_start": _iso(getattr(composition, "ttm_start", None)),
         "ttm_end": _iso(getattr(composition, "ttm_end", None)),
@@ -167,10 +169,11 @@ def _payload(
     acquirer_token_hash: str = "",
     acquirer_id: Optional[int] = None,
     test_only: bool = False,
+    fiscal_proof_digest: str = "",
 ) -> bytes:
     actual_source_sha = hashlib.sha256(source_bytes).hexdigest() if source_bytes is not None else None
     document = {
-        "schema": "t308-ttm-production-capability-v1",
+        "schema": "t308-ttm-production-capability-v2",
         "request": {
             "request_id": request_identity.request_id,
             "ticker": request_identity.ticker,
@@ -191,6 +194,7 @@ def _payload(
         # Authorization class is part of the signed document; changing the
         # public test_only field after issuance invalidates the MAC.
         "test_only": bool(test_only),
+        "fiscal_proof_digest": str(fiscal_proof_digest),
     }
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -254,6 +258,7 @@ def _issue_test_capability(
     context_nonce: str = "",
     acquirer_token_hash: str = "",
     acquirer_id: Optional[int] = None,
+    fiscal_proof_digest: str = "",
 ) -> ProductionTtmCapability:
     """Explicit test-only issuance; never accepted by a production Gate."""
     if type(request_identity) is not ProductionRequestIdentity:
@@ -266,6 +271,7 @@ def _issue_test_capability(
         composition_with_selection, request_identity, source_bytes,
         str(source_sha256), fiscal_progression_ok, acquirer_state,
         context_nonce, acquirer_token_hash, acquirer_id, test_only=True,
+        fiscal_proof_digest=fiscal_proof_digest,
     )
     mac, epoch = _sign_test(payload)
     return ProductionTtmCapability(
@@ -274,6 +280,7 @@ def _issue_test_capability(
         fiscal_progression_ok=bool(fiscal_progression_ok),
         acquirer_state=str(acquirer_state),
         acquirer_token_hash=str(acquirer_token_hash), test_only=True,
+        fiscal_proof_digest=str(fiscal_proof_digest),
     )
 
 
@@ -441,6 +448,23 @@ def verify_capability(
             selected_obs_keys = tuple(selected_keys)
             if len(selected_obs_keys) != len(selected_constituent_keys):
                 return False, "TTM_SOURCE_CONSTITUENT_MISMATCH", "constituent count differs from selected observations"
+            from analysis.sec_ttm_composition import (
+                fiscal_proof_digest, _exact_calendar_progression,
+            )
+            proof = getattr(composition, "fiscal_progression_proof", None)
+            expected_proof_digest = fiscal_proof_digest(proof)
+            recomposed_proof = getattr(recomposed.composition, "fiscal_progression_proof", None)
+            recomposed_digest = fiscal_proof_digest(recomposed_proof)
+            if proof is None:
+                if capability.fiscal_proof_digest:
+                    return False, "TTM_FISCAL_PROOF_MISMATCH", "capability carries a proof digest without a proof"
+                if not _exact_calendar_progression(composition):
+                    return False, "TTM_FISCAL_PROOF_MISMATCH", "no exact-calendar or fiscal proof"
+            else:
+                if capability.fiscal_proof_digest != expected_proof_digest:
+                    return False, "TTM_FISCAL_PROOF_MISMATCH", "proof digest differs from capability"
+                if recomposed_digest != expected_proof_digest:
+                    return False, "TTM_FISCAL_PROOF_MISMATCH", "proof digest differs from source re-derivation"
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
     if (expected_fiscal_progression_ok is not None
@@ -468,6 +492,7 @@ def verify_capability(
         capability.acquirer_token_hash,
         None if capability.test_only else expected_acquirer_id,
         capability.test_only,
+        capability.fiscal_proof_digest,
     )
     if not verify_payload(payload, str(getattr(capability, "mac", "")), str(getattr(capability, "epoch", ""))):
         return False, "TTM_CAPABILITY_INVALID", "capability MAC/epoch does not verify"

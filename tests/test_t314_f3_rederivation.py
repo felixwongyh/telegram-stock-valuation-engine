@@ -274,9 +274,10 @@ def test_equal_value_different_period_is_refused(msft_data):
 
 def test_different_metric_is_refused(msft_data):
     req = _valid_req(msft_data)
+    from analysis.metric_reconciliation import CanonicalMetric
     comp = dataclasses.replace(
         req.composition_with_selection.composition.composition,
-        cutoff=req.composition_with_selection.composition.composition.cutoff,
+        metric=CanonicalMetric.NET_INCOME,
     )
     result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
     req2 = dataclasses.replace(req, composition_with_selection=__import__("types").SimpleNamespace(

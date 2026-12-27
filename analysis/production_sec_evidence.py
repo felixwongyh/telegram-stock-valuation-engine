@@ -203,17 +203,16 @@ def _select_revenue_concept(
 
 
 def _fiscal_progression_ok(composition: Any) -> bool:
-    """True only for a composer-validated exact path or T264 proof."""
+    """True only for structural exact-calendar or a canonical signed proof."""
     if composition is None:
         return False
+    if getattr(composition, "composition", None) is not None:
+        composition = composition.composition
+    from analysis.sec_ttm_composition import fiscal_proof_digest, _exact_calendar_progression
     proof = getattr(composition, "fiscal_progression_proof", None)
     if proof is not None:
-        return True
-    evidence = tuple(getattr(composition, "alignment_evidence", ()) or ())
-    return any(
-        "prior_ytd.end == current_ytd.end - 1 calendar year" in line
-        for line in evidence
-    )
+        return bool(fiscal_proof_digest(proof))
+    return _exact_calendar_progression(composition)
 
 
 class _AcquisitionFlight:
@@ -455,7 +454,8 @@ def build_production_sec_evidence_requirement(
             f"{composition.refusal_reason or ''}".strip(),
         )
 
-    fiscal_ok = _fiscal_progression_ok(composition.composition.composition)
+    _fiscal_comp = composition.composition.composition
+    fiscal_ok = _fiscal_progression_ok(_fiscal_comp)
     if not fiscal_ok:
         raise ProductionSecEvidenceUnavailable(
             "FISCAL_PROGRESSION_UNPROVEN",
@@ -466,6 +466,10 @@ def build_production_sec_evidence_requirement(
     acquirer = _ConstituentBoundAcquirer(
         SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(_raw_fetch(client))),
         composition,
+    )
+    from analysis.sec_ttm_composition import fiscal_proof_digest
+    _proof_digest = fiscal_proof_digest(
+        getattr(_fiscal_comp, "fiscal_progression_proof", None)
     )
     acquirer_state = _acquirer_state(acquirer)
     issuance_context.acquirer_id = id(acquirer)
@@ -483,6 +487,7 @@ def build_production_sec_evidence_requirement(
             context_nonce=issuance_context.nonce,
             acquirer_token_hash=acquirer_token_hash,
             acquirer_id=issuance_context.acquirer_id,
+            fiscal_proof_digest=_proof_digest,
         )
     else:
         from analysis.ttm_production_identity import ProductionTtmCapability
@@ -490,13 +495,14 @@ def build_production_sec_evidence_requirement(
         mac, epoch = _sign(_payload(
             composition, request_identity, source_bytes, source_sha256,
             True, acquirer_state, issuance_context.nonce, acquirer_token_hash,
-            issuance_context.acquirer_id,
+            issuance_context.acquirer_id, fiscal_proof_digest=_proof_digest,
         ))
         capability = ProductionTtmCapability(
             mac=mac, epoch=epoch, request_identity=request_identity,
             source_bytes=source_bytes, source_sha256=source_sha256,
             fiscal_progression_ok=True, acquirer_state=acquirer_state,
             acquirer_token_hash=acquirer_token_hash, test_only=False,
+            fiscal_proof_digest=_proof_digest,
         )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,

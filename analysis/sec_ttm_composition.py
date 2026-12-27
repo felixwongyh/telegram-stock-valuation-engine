@@ -46,6 +46,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -107,6 +109,50 @@ class TtmRefusal:
     detail: str
 
 
+FISCAL_PROOF_SCHEMA_VERSION = 2
+
+
+def _proof_iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value is not None else "")
+
+
+def fiscal_proof_payload(proof: "FiscalProgressionProof") -> dict:
+    obs = proof.prior_original_observation
+    prov = obs.provenance
+    return {
+        "schema_version": int(proof.schema_version),
+        "prior_fy_start": _proof_iso(proof.prior_fy_start),
+        "prior_fy_end": _proof_iso(proof.prior_fy_end),
+        "current_ytd_start": _proof_iso(proof.current_ytd_start),
+        "current_ytd_end": _proof_iso(proof.current_ytd_end),
+        "prior_ytd_start": _proof_iso(proof.prior_ytd_start),
+        "prior_ytd_end": _proof_iso(proof.prior_ytd_end),
+        "prior_fiscal_year": proof.prior_fiscal_year,
+        "current_fiscal_year": proof.current_fiscal_year,
+        "fiscal_period": proof.fiscal_period,
+        "evidence": list(proof.evidence),
+        "prior_original_observation": {
+            "cik": str(prov.cik), "accession": str(prov.accession_number),
+            "form": str(prov.form), "filed": _proof_iso(prov.filed),
+            "period_start": _proof_iso(prov.period_start),
+            "period_end": _proof_iso(prov.period_end),
+            "concept": str(prov.concept), "unit": str(prov.unit),
+            "taxonomy": str(prov.taxonomy or ""),
+            "dimensions": [list(x) for x in (prov.dimensions or ())],
+            "source_sha256": str(prov.source_sha256),
+            "fiscal_year": prov.fiscal_year, "fiscal_period": prov.fiscal_period,
+            "value": float(obs.value),
+        },
+    }
+
+
+def fiscal_proof_digest(proof: "FiscalProgressionProof | None") -> str:
+    if proof is None:
+        return ""
+    blob = json.dumps(fiscal_proof_payload(proof), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True)
 class FiscalProgressionProof:
     """Evidence that two YTD windows represent the same fiscal progression.
@@ -139,6 +185,11 @@ class FiscalProgressionProof:
     fiscal_period: str
     prior_original_observation: FilingFactObservation
     evidence: tuple[str, ...] = ()
+    schema_version: int = FISCAL_PROOF_SCHEMA_VERSION
+
+    @property
+    def canonical_digest(self) -> str:
+        return fiscal_proof_digest(self)
 
 
 @dataclass(frozen=True)
@@ -338,6 +389,17 @@ def _same_fiscal_semantics(a: FilingFactObservation, b: FilingFactObservation) -
         and tuple(getattr(a.provenance, "dimensions", ()) or ())
         == tuple(getattr(b.provenance, "dimensions", ()) or ())
     )
+
+
+def _exact_calendar_progression(composition: Any) -> bool:
+    """Structural exact-calendar check; no alignment_evidence string trust."""
+    try:
+        by_role = {c.role: c for c in (composition.constituents or ())}
+        cur = by_role["current_ytd"]
+        prior = by_role["prior_ytd"]
+        return prior.period_end == _shift_year(cur.period_end, -1)
+    except Exception:
+        return False
 
 
 def validate_fiscal_progression(
@@ -769,5 +831,9 @@ __all__ = [
     "TtmRefusalCode",
     "FiscalProgressionProof",
     "validate_fiscal_progression",
+    "fiscal_proof_digest",
+    "fiscal_proof_payload",
+    "FISCAL_PROOF_SCHEMA_VERSION",
+    "_exact_calendar_progression",
     "compose_ttm",
 ]
