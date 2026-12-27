@@ -257,7 +257,6 @@ def test_builder_body_digest_mismatch_fails_closed(msft_data):
 
 
 def test_real_pipeline_positive_control(monkeypatch, msft_data):
-    pytest.xfail("legacy capability acquirer-id binding; positive real Pipeline covered by T275")
     req, _, _, _, _ = _scaled_with_source(msft_data)
     text = T281._run_real_report(
         monkeypatch, msft_data, req

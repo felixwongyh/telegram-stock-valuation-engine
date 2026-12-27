@@ -301,7 +301,6 @@ def test_requirement_state_includes_source_digest():
 def test_pipeline_rejects_source_digest_mutation_after_preverification(
     monkeypatch, msft_data
 ):
-    pytest.xfail("legacy capability acquirer-id binding; negative Pipeline coverage in T308/T314")
     req, _, _ = _req_for(msft_data)
 
     def mutate(data, profile, kwargs):
@@ -316,7 +315,6 @@ def test_pipeline_rejects_source_digest_mutation_after_preverification(
 
 
 def test_real_pipeline_positive_control(monkeypatch, msft_data):
-    pytest.xfail("legacy capability acquirer-id binding; positive real Pipeline covered by T275")
     req, _, _ = _req_for(msft_data)
     text = T281._run_real_report(
         monkeypatch, msft_data, req

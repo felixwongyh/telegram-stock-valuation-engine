@@ -567,7 +567,7 @@ class ReverseDCFModel(ValuationModel):
         self, data: FinancialData, profile: Any, **kwargs
     ) -> ValuationResult:
         if "allow_test_capability" in kwargs:
-            raise TypeError("allow_test_capability has been removed; test capabilities require a test-only issuance context")
+            raise TypeError("allow_test_capability has been removed; Production Gate rejects test-only capabilities unconditionally")
         # ---- T18-A04 evidence qualification (opt-in, fail-closed) ----------
         # When the caller supplies a ``qualification_context``, every core input
         # must be authorized by the real M2/M3/M4 evidence chain, and the number

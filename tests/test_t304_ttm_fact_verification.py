@@ -662,7 +662,6 @@ def _run_pipeline(monkeypatch, requirement):
 
 
 def test_full_pipeline_positive_control(monkeypatch, msft_data, pipeline_seams):
-    pytest.xfail("legacy test-only Pipeline positive; production positive is covered by T275/T314")
     obs = _calendar_triple()
     target = float(msft_data.ttm.revenue)
     factor = target / 1100.0
