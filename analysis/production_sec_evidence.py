@@ -203,16 +203,13 @@ def _select_revenue_concept(
 
 
 def _fiscal_progression_ok(composition: Any) -> bool:
-    """True only for structural exact-calendar or a canonical signed proof."""
-    if composition is None:
-        return False
-    if getattr(composition, "composition", None) is not None:
-        composition = composition.composition
-    from analysis.sec_ttm_composition import fiscal_proof_digest, _exact_calendar_progression
-    proof = getattr(composition, "fiscal_progression_proof", None)
-    if proof is not None:
-        return bool(fiscal_proof_digest(proof))
-    return _exact_calendar_progression(composition)
+    """True only for a structural exact-calendar or canonical signed proof.
+
+    Thin boolean view over :func:`analysis.sec_ttm_composition.fiscal_progression_state`
+    so there is a single derivation implementation.
+    """
+    from analysis.sec_ttm_composition import fiscal_progression_state
+    return fiscal_progression_state(composition) is True
 
 
 class _AcquisitionFlight:
@@ -482,7 +479,6 @@ def build_production_sec_evidence_requirement(
             request_identity=request_identity,
             source_bytes=source_bytes,
             source_sha256=source_sha256,
-            fiscal_progression_ok=True,
             acquirer_state=acquirer_state,
             context_nonce=issuance_context.nonce,
             acquirer_token_hash=acquirer_token_hash,
@@ -494,13 +490,13 @@ def build_production_sec_evidence_requirement(
         from analysis.sec_artifact_signer import _sign
         mac, epoch = _sign(_payload(
             composition, request_identity, source_bytes, source_sha256,
-            True, acquirer_state, issuance_context.nonce, acquirer_token_hash,
+            acquirer_state, issuance_context.nonce, acquirer_token_hash,
             issuance_context.acquirer_id, fiscal_proof_digest=_proof_digest,
         ))
         capability = ProductionTtmCapability(
             mac=mac, epoch=epoch, request_identity=request_identity,
             source_bytes=source_bytes, source_sha256=source_sha256,
-            fiscal_progression_ok=True, acquirer_state=acquirer_state,
+            acquirer_state=acquirer_state,
             acquirer_token_hash=acquirer_token_hash, test_only=False,
             fiscal_proof_digest=_proof_digest,
         )
@@ -508,7 +504,9 @@ def build_production_sec_evidence_requirement(
         policy=SecEvidencePolicy.ENABLED,
         composition_with_selection=composition,
         acquirer=acquirer,
-        fiscal_progression_ok=True,
+        # Declaration derived from the validated composition/proof state; the
+        # Gate re-derives it and can only refuse, never be authorized by it.
+        fiscal_progression_ok=fiscal_ok,
         fact_source_sha256=source_sha256,
         capability=capability,
     )
@@ -518,7 +516,7 @@ def build_production_sec_evidence_requirement(
         concept=concept,
         unit=unit,
         composition=composition,
-        fiscal_progression_ok=True,
+        fiscal_progression_ok=fiscal_ok,
         request_identity=request_identity,
         notes=(
             "SEC evidence requirement ENABLED from actual Company Facts",

@@ -35,7 +35,6 @@ def _test_cap(req):
         request_identity=req.capability.request_identity,
         source_bytes=req.capability.source_bytes,
         source_sha256=req.capability.source_sha256,
-        fiscal_progression_ok=True,
         acquirer_state=req.capability.acquirer_state,
         context_nonce=ctx.nonce,
         acquirer_token_hash=req.capability.acquirer_token_hash,

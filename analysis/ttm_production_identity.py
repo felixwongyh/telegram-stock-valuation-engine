@@ -7,9 +7,14 @@ SEC signature and does not prove SEC origin; it is a process-local capability
 against ordinary public construction/replacement of the requirement.
 
 The MAC covers the canonical live composition, selected observations, request
-identity, and source bytes/digest. A copied MAC therefore cannot authorize
-altered content, and a public ``dataclasses.replace`` or a new
-``SecEvidenceRequirement`` without a valid capability fails verification.
+identity, source bytes/digest, and the canonical fiscal-proof digest. A copied
+MAC therefore cannot authorize altered content, and a public
+``dataclasses.replace`` or a new ``SecEvidenceRequirement`` without a valid
+capability fails verification.
+
+Fiscal progression is deliberately **not** a capability field: the Gate
+re-derives it from the retained composition and the signed proof digest, so an
+unsigned boolean can never authorize production TTM.
 """
 from __future__ import annotations
 
@@ -46,14 +51,19 @@ class ProductionIssuanceContext:
 
 @dataclass(frozen=True)
 class ProductionTtmCapability:
-    """Process-local capability issued for one production request."""
+    """Process-local capability issued for one production request.
+
+    The capability binds the request identity, exact source bytes, the live
+    composition and the canonical fiscal-proof digest. Fiscal progression is
+    **not** a capability field: it is re-derived at the Gate from the retained
+    composition/source bytes, so no unsigned boolean can authorize it.
+    """
 
     mac: str
     epoch: str
     request_identity: ProductionRequestIdentity
     source_bytes: Optional[bytes]
     source_sha256: str
-    fiscal_progression_ok: bool = False
     acquirer_state: str = ""
     acquirer_token_hash: str = ""
     fiscal_proof_digest: str = ""
@@ -163,7 +173,6 @@ def _payload(
     request_identity: ProductionRequestIdentity,
     source_bytes: Optional[bytes],
     source_sha256: str,
-    fiscal_progression_ok: bool = False,
     acquirer_state: str = "",
     context_nonce: str = "",
     acquirer_token_hash: str = "",
@@ -173,7 +182,7 @@ def _payload(
 ) -> bytes:
     actual_source_sha = hashlib.sha256(source_bytes).hexdigest() if source_bytes is not None else None
     document = {
-        "schema": "t308-ttm-production-capability-v2",
+        "schema": "t308-ttm-production-capability-v3",
         "request": {
             "request_id": request_identity.request_id,
             "ticker": request_identity.ticker,
@@ -186,7 +195,6 @@ def _payload(
             "bytes_length": len(source_bytes) if source_bytes is not None else None,
         },
         "composition": _composition_payload(composition_with_selection),
-        "fiscal_progression_ok": bool(fiscal_progression_ok),
         "acquirer_state": str(acquirer_state),
         "context_nonce": str(context_nonce),
         "acquirer_token_hash": str(acquirer_token_hash),
@@ -253,7 +261,6 @@ def _issue_test_capability(
     request_identity: ProductionRequestIdentity,
     source_bytes: Optional[bytes],
     source_sha256: str,
-    fiscal_progression_ok: bool = False,
     acquirer_state: str = "",
     context_nonce: str = "",
     acquirer_token_hash: str = "",
@@ -269,7 +276,7 @@ def _issue_test_capability(
             raise ValueError("source digest does not match source bytes")
     payload = _payload(
         composition_with_selection, request_identity, source_bytes,
-        str(source_sha256), fiscal_progression_ok, acquirer_state,
+        str(source_sha256), acquirer_state,
         context_nonce, acquirer_token_hash, acquirer_id, test_only=True,
         fiscal_proof_digest=fiscal_proof_digest,
     )
@@ -277,7 +284,6 @@ def _issue_test_capability(
     return ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=request_identity,
         source_bytes=source_bytes, source_sha256=str(source_sha256),
-        fiscal_progression_ok=bool(fiscal_progression_ok),
         acquirer_state=str(acquirer_state),
         acquirer_token_hash=str(acquirer_token_hash), test_only=True,
         fiscal_proof_digest=str(fiscal_proof_digest),
@@ -363,13 +369,16 @@ def verify_capability(
     *,
     expected_request_identity: Optional[ProductionRequestIdentity] = None,
     expected_source_sha256: Optional[str] = None,
-    expected_fiscal_progression_ok: Optional[bool] = None,
     expected_acquirer_state: Optional[str] = None,
     expected_context_nonce: Optional[str] = None,
     expected_acquirer_token_hash: Optional[str] = None,
     expected_acquirer_id: Optional[int] = None,
 ) -> tuple[bool, str, str]:
-    """Verify the capability against live content and the original request."""
+    """Verify the capability against live content and the original request.
+
+    Fiscal progression is re-derived here from the retained composition and the
+    canonical proof digest; it is never read from a capability boolean.
+    """
     if type(capability) is not ProductionTtmCapability:
         return False, "TTM_CAPABILITY_MISSING", "production TTM capability is missing or not exact"
     if capability.test_only:
@@ -452,9 +461,12 @@ def verify_capability(
                 fiscal_proof_digest, _exact_calendar_progression,
             )
             proof = getattr(composition, "fiscal_progression_proof", None)
-            expected_proof_digest = fiscal_proof_digest(proof)
-            recomposed_proof = getattr(recomposed.composition, "fiscal_progression_proof", None)
-            recomposed_digest = fiscal_proof_digest(recomposed_proof)
+            try:
+                expected_proof_digest = fiscal_proof_digest(proof)
+                recomposed_proof = getattr(recomposed.composition, "fiscal_progression_proof", None)
+                recomposed_digest = fiscal_proof_digest(recomposed_proof)
+            except Exception:  # noqa: BLE001 - malformed proof is a refusal
+                return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof is malformed"
             if proof is None:
                 if capability.fiscal_proof_digest:
                     return False, "TTM_FISCAL_PROOF_MISMATCH", "capability carries a proof digest without a proof"
@@ -467,12 +479,9 @@ def verify_capability(
                     return False, "TTM_FISCAL_PROOF_MISMATCH", "proof digest differs from source re-derivation"
     if expected_source_sha256 is not None and source_sha256 != str(expected_source_sha256):
         return False, "TTM_SOURCE_DIGEST_MISMATCH", "requirement source digest differs from capability"
-    if (expected_fiscal_progression_ok is not None
-            and bool(capability.fiscal_progression_ok) is not bool(expected_fiscal_progression_ok)):
-        return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof differs from capability"
     if not capability.test_only:
-        from analysis.production_sec_evidence import _fiscal_progression_ok
-        if not _fiscal_progression_ok(getattr(composition_with_selection, "composition", None)):
+        from analysis.sec_ttm_composition import fiscal_progression_state
+        if fiscal_progression_state(getattr(composition_with_selection, "composition", None)) is not True:
             return False, "TTM_FISCAL_PROOF_MISMATCH", "fiscal progression proof is absent or invalid"
     if (expected_acquirer_state is not None
             and str(capability.acquirer_state) != str(expected_acquirer_state)):
@@ -487,7 +496,7 @@ def verify_capability(
         pass
     payload = _payload(
         composition_with_selection, request_identity, source_bytes, source_sha256,
-        capability.fiscal_progression_ok, capability.acquirer_state,
+        capability.acquirer_state,
         "" if capability.test_only else (expected_context_nonce or ""),
         capability.acquirer_token_hash,
         None if capability.test_only else expected_acquirer_id,

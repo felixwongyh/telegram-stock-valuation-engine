@@ -237,14 +237,14 @@ def _req(cws, evidence, *, source=_AUTO_SOURCE, preserve_observation_digests=Fal
         acquirer_token="test-token", acquirer_id=None,
     )
     payload = _payload(
-        cws, identity, source_bytes, digest, True, _acquirer_state(acquirer),
+        cws, identity, source_bytes, digest, _acquirer_state(acquirer),
         context.nonce, __import__("hashlib").sha256(context.acquirer_token.encode()).hexdigest(),
         id(acquirer),
     )
     mac, epoch = signer._sign(payload)
     capability = ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=identity, source_bytes=source_bytes,
-        source_sha256=digest, fiscal_progression_ok=True,
+        source_sha256=digest,
         acquirer_state=_acquirer_state(acquirer),
         acquirer_token_hash=__import__("hashlib").sha256(context.acquirer_token.encode()).hexdigest(),
     )

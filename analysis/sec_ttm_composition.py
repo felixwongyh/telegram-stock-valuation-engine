@@ -51,7 +51,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
-from typing import Any
+from typing import Any, Optional
 
 from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS, CanonicalMetric
 from data.filing_facts import AmendmentRole, FilingFactObservation
@@ -400,6 +400,82 @@ def _exact_calendar_progression(composition: Any) -> bool:
         return prior.period_end == _shift_year(cur.period_end, -1)
     except Exception:
         return False
+
+
+def _unwrap_composition(composition: Any) -> Any:
+    """Peel ``CompositionWithSelection``/``TtmCompositionResult`` wrappers."""
+    seen = 0
+    while composition is not None and seen < 3:
+        inner = getattr(composition, "composition", None)
+        if inner is None:
+            break
+        composition = inner
+        seen += 1
+    return composition
+
+
+def fiscal_progression_state(composition: Any) -> Optional[bool]:
+    """Derive fiscal-progression qualification from the composition itself.
+
+    This is the Gate-side derivation of the fiscal qualification dimension. It
+    never trusts a caller-supplied boolean or an ``alignment_evidence`` string:
+
+    * ``True``  — a canonical signed proof digest is present, or the structural
+      exact-calendar progression holds (actual endpoint dates, positive
+      durations, exactly equal current/prior YTD durations, exact one-year
+      endpoint shift).
+    * ``False`` — the composition carries fiscal structure (dates/proof) but the
+      structure is missing, malformed, inconsistent or unsupported.
+    * ``None``  — the object carries no fiscal-progression structure at all (a
+      lower-level synthetic composition). Callers must not treat ``None`` as
+      authorization for production TTM.
+
+    Accepts a bare ``TtmComposition`` or either wrapper level. A malformed or
+    arbitrary non-null proof object fails closed (``False``), never raises.
+    """
+    try:
+        return _fiscal_progression_state(composition)
+    except Exception:  # noqa: BLE001 - malformed structure is a refusal
+        return False
+
+
+def _fiscal_progression_state(composition: Any) -> Optional[bool]:
+    comp = _unwrap_composition(composition)
+    if comp is None:
+        return None
+    proof = getattr(comp, "fiscal_progression_proof", None)
+    if proof is not None:
+        # A digest alone is never authorization; it must canonicalize.
+        return bool(fiscal_proof_digest(proof))
+    constituents = tuple(getattr(comp, "constituents", ()) or ())
+    if not constituents:
+        return None
+    by_role: dict[str, Any] = {}
+    for constituent in constituents:
+        role = getattr(constituent, "role", None)
+        if role and role not in by_role:
+            by_role[str(role)] = constituent
+    cur = by_role.get("current_ytd")
+    prior = by_role.get("prior_ytd")
+    cur_end = getattr(cur, "period_end", None) if cur is not None else None
+    prior_end = getattr(prior, "period_end", None) if prior is not None else None
+    if cur_end is None and prior_end is None:
+        # No calendar structure anywhere: this object cannot be evaluated here.
+        return None
+    # Calendar structure is present: every structural condition must hold.
+    cur_start = getattr(cur, "period_start", None) if cur is not None else None
+    prior_start = getattr(prior, "period_start", None) if prior is not None else None
+    if any(not isinstance(value, date) for value in (cur_start, cur_end, prior_start, prior_end)):
+        return False
+    current_duration = cur_end - cur_start
+    prior_duration = prior_end - prior_start
+    if current_duration <= timedelta(0) or prior_duration <= timedelta(0):
+        return False
+    if current_duration != prior_duration:
+        return False
+    if prior_end != _shift_year(cur_end, -1):
+        return False
+    return True
 
 
 def validate_fiscal_progression(
@@ -833,6 +909,7 @@ __all__ = [
     "validate_fiscal_progression",
     "fiscal_proof_digest",
     "fiscal_proof_payload",
+    "fiscal_progression_state",
     "FISCAL_PROOF_SCHEMA_VERSION",
     "_exact_calendar_progression",
     "compose_ttm",

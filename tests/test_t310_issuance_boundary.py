@@ -33,14 +33,14 @@ def _production_capability(req, context, *, source=None):
         object.__setattr__(constituent, "source_sha256", digest)
     payload = ttm._payload(
         req.composition_with_selection, req.capability.request_identity,
-        source, digest, True, ttm._acquirer_state(req.acquirer),
+        source, digest, ttm._acquirer_state(req.acquirer),
         context.nonce, hashlib.sha256(context.acquirer_token.encode()).hexdigest(),
         context.acquirer_id,
     )
     mac, epoch = _sign(payload)
     return ttm.ProductionTtmCapability(
         mac=mac, epoch=epoch, request_identity=req.capability.request_identity,
-        source_bytes=source, source_sha256=digest, fiscal_progression_ok=True,
+        source_bytes=source, source_sha256=digest,
         acquirer_state=ttm._acquirer_state(req.acquirer),
         acquirer_token_hash=hashlib.sha256(context.acquirer_token.encode()).hexdigest(),
         test_only=False,

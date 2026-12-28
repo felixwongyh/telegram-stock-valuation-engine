@@ -88,6 +88,26 @@ class SecQualificationReport:
         }
 
 
+def _fiscal_declaration_and_derivation(
+    composition_with_selection: Any, declared: bool,
+) -> Tuple[bool, Optional[bool]]:
+    """Return ``(declared, derived_state)`` for the fiscal dimension.
+
+    ``derived_state`` is ``True`` when the retained composition carries a
+    canonical proof digest or a strict exact-calendar structure, ``False`` when
+    fiscal structure is present but missing/malformed/inconsistent/unsupported,
+    and ``None`` when the object carries no fiscal structure at all (a
+    lower-level synthetic composition that cannot be evaluated here).
+
+    The declaration may only veto: ``declared=False`` always refuses, and
+    ``declared=True`` cannot authorize a composition whose derived state is
+    ``False``.
+    """
+    from analysis.sec_ttm_composition import fiscal_progression_state
+
+    return bool(declared), fiscal_progression_state(composition_with_selection)
+
+
 def evaluate_ttm_sec_evidence(
     composition_with_selection: Any,
     *,
@@ -100,7 +120,13 @@ def evaluate_ttm_sec_evidence(
     request_context: Any = None,
     require_capability: bool = False,
 ) -> SecQualificationReport:
-    """Evaluate SEC evidence for a composed SEC TTM under an explicit policy."""
+    """Evaluate SEC evidence for a composed SEC TTM under an explicit policy.
+
+    Fiscal progression is re-derived from the retained composition (canonical
+    proof digest or strict exact-calendar structure). The ``fiscal_progression_ok``
+    argument is a fail-closed declaration: ``False`` always refuses, ``True``
+    never authorizes a composition whose derived state is ``False``.
+    """
     ttm_value = None
     constituents: Tuple[Any, ...] = ()
     if getattr(composition_with_selection, "composition", None) is not None:
@@ -116,6 +142,14 @@ def evaluate_ttm_sec_evidence(
             notes=("SEC evidence qualification NOT enforced (legacy mode); "
                    "legacy evidence is not PROCESS_ATTESTED",),
         )
+
+    # Gate-side derivation: fiscal progression is derived from the actual
+    # composition / validated proof state, never trusted from a caller flag.
+    # The refusal is deferred until after capability verification so that a
+    # more specific source/identity mismatch is reported first.
+    declared_fiscal, derived_fiscal = _fiscal_declaration_and_derivation(
+        composition_with_selection, fiscal_progression_ok,
+    )
 
     if acquirer is None:
         return SecQualificationReport(
@@ -158,7 +192,6 @@ def evaluate_ttm_sec_evidence(
                 composition_with_selection,
                 expected_request_identity=expected_request_identity,
                 expected_source_sha256=expected_source_sha256,
-                expected_fiscal_progression_ok=fiscal_progression_ok,
                 expected_acquirer_state=_acquirer_state(acquirer),
                 expected_context_nonce=_nonce,
                 expected_acquirer_token_hash=_acq_token_hash,
@@ -171,6 +204,21 @@ def evaluate_ttm_sec_evidence(
                     notes=(f"production TTM capability refused: {capability_detail}",),
                     refusal=capability_code,
                 )
+
+    if not declared_fiscal:
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            notes=("fiscal progression was not declared for this requirement",),
+            refusal="TTM_FISCAL_PROOF_MISMATCH",
+        )
+    if derived_fiscal is False:
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            notes=("composition fiscal structure is missing, malformed or inconsistent",),
+            refusal="FISCAL_PROGRESSION_REQUIRED",
+        )
 
     statuses: list[ConstituentSecStatus] = []
     evidence_by_role: dict[str, Any] = {}
@@ -190,7 +238,10 @@ def evaluate_ttm_sec_evidence(
             continue
         obs = _obs(c)
         q = qualify_sec_evidence(
-            obs, binding=ev.primary_binding, fiscal_progression_ok=fiscal_progression_ok,
+            obs, binding=ev.primary_binding,
+            # Gate-derived: the declared veto and the structural derivation above
+            # both passed, so fiscal progression is qualified here.
+            fiscal_progression_ok=True,
             instance_binding=ev.instance_binding, require_instance=True,
         )
         statuses.append(ConstituentSecStatus(
@@ -290,6 +341,11 @@ class SecEvidenceRequirement:
     ``policy`` is required for enforcement; ``None`` is treated as a missing
     policy at the production boundary. ``qualified``-style fields are deliberately
     absent: the gate recomputes the verdict and never trusts a caller flag.
+
+    ``fiscal_progression_ok`` is a *declaration*, not authorization. It can only
+    veto (a ``False`` declaration always refuses); the Gate re-derives fiscal
+    progression from ``composition_with_selection`` and the signed proof digest,
+    so setting it ``True`` cannot authorize invalid or absent proof.
     """
 
     policy: Optional[SecEvidencePolicy] = None
@@ -339,6 +395,10 @@ def enforce_production_sec_evidence(
     Never trusts a caller-supplied status/qualified flag. Missing policy on an
     explicitly-enforcing request fails closed; an explicit DISABLED policy is
     legacy (labelled non-enforced). ENABLED never falls back to legacy.
+
+    The requirement's ``fiscal_progression_ok`` is a fail-closed declaration
+    only: the Gate re-derives fiscal progression from the retained composition
+    and the signed proof digest, and a declaration can veto but never authorize.
     """
     if requirement is None:
         return ProductionSecDecision(
@@ -361,7 +421,7 @@ def enforce_production_sec_evidence(
         requirement.composition_with_selection,
         policy=SecEvidencePolicy.ENABLED,
         acquirer=requirement.acquirer,
-        fiscal_progression_ok=requirement.fiscal_progression_ok,
+        fiscal_progression_ok=bool(getattr(requirement, "fiscal_progression_ok", False)),
         expected_source_sha256=getattr(requirement, "fact_source_sha256", None),
         capability=getattr(requirement, "capability", None),
         expected_request_identity=expected_request_identity,

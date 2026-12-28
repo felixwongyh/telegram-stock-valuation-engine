@@ -38,11 +38,9 @@ def test_capability_payload_binds_proof_digest():
         metric=CanonicalMetric.REVENUE,
     )
     assert _payload(
-        None, identity, None, "", False, "", "", "", None,
-        fiscal_proof_digest=digest,
+        None, identity, None, "", fiscal_proof_digest=digest,
     ) != _payload(
-        None, identity, None, "", False, "", "", "", None,
-        fiscal_proof_digest="",
+        None, identity, None, "", fiscal_proof_digest="",
     )
     assert digest == fiscal_proof_digest(proof2)
 
