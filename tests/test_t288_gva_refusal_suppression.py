@@ -63,6 +63,7 @@ def _run(data, profile, req, result):
         return ExpectationAnalyzer().implied_expectations(
             data, profile, sec_evidence=req,
             expected_ttm_value=data.ttm.revenue,
+            sec_request_context=T286._PF.context(req),
         )
     finally:
         ReverseDCFModel.run = original

@@ -1,7 +1,27 @@
 # 🤖 AGENT.md
-Version: 4.32
-Last Updated: 2026-11-19 (Session #57 — P0-3 银行 `operating_income` 抑制：三条生成路径全部强制；50 股门禁 47/50 零漂移，3 只可解释；U-1 关闭，U-2 / U-2b 保持 OPEN)
-Project Status: 🟢 Session #57 — **银行不再输出被误标为营业利润的 EBIT；不填 PPNR，宁可为空。50/50 全量复测通过，JPM/BAC/GS 估值逐位不变。全套 1328 passed / 2 skipped。U-2（非银行季度 EBIT 静默推断）与 U-2b（推断值缺 provenance）维持 OPEN。**
+Version: 4.34
+Last Updated: 2026-12-28 (T341 — T340 F-8 findings F-1/F-3/F-5/F-8 remediated in production code)
+Project Status: 🟡 T341 — **F-1, F-3, F-5 and the F-8 fixture-pinning gap are FIXED. F-8 itself stays OPEN/BLOCKED**: the trust bundle binds bytes this process acquired (no SEC-origin anchor), so it cannot close F-8 alone. Capability v4 trust-bundle binding is now a **Gate invariant** (the Gate re-derives the canonical digest from its own acquisitions and refuses on mismatch), every production SEC endpoint uses the bounded streaming path (no unbounded `get()` left in the production client), the transport policy has a single factory, and every real SEC fixture — including the filing index — is digest-pinned. Full suite: see CHANGELOG (T341 entry). Do not start M5.
+
+T341 notes:
+- F-1 `analysis/sec_evidence_gate.py` — before `SEC_EVIDENCE_QUALIFIED`, when the capability claims a bundle (or the transport configuration requires v4) the Gate recomputes `trust_bundle_from_evidence(source_sha256, its own acquisitions)` and refuses `TTM_TRUST_BUNDLE_MISMATCH` / `TTM_TRUST_BUNDLE_REQUIRED`. A valid MAC over a false digest cannot authorize; `require_trust_bundle` is also threaded through `enforce_production_sec_evidence(..., require_trust_bundle=)`.
+- F-1 `analysis/production_sec_evidence.py` — a production build (no caller-supplied client) binds the bundle over the artifacts it acquired; an acquisition failure is `SEC_TRUST_BUNDLE_UNAVAILABLE` (a capability is never minted over a partial set).
+- F-3 `data/sec_edgar_client.py` — `fetch_companyfacts` / `fetch_submissions` / `fetch_raw` all go through `_fetch_bounded_endpoint` (streaming, hard cap, redirect refusal, bounded failure bodies). The legacy unbounded `_fetch` is now a bounded shim. `fetch_raw_bounded` keeps the stricter streaming-only contract.
+- F-5 `build_production_sec_client()` is the single production transport factory (`UVE_SEC_TLS_PROFILE`); `data/filing_share_extractor.py` uses it; an invalid trust policy surfaces as `ProductionSecEvidenceConfigError`.
+- F-8 (partial) `tests/_f8_sec_fixtures.py` verifies every pinned digest including `idx_*.json`; the manifest now covers all 9 index fixtures.
+- Still open: no external SEC-origin anchor; `PROCESS_ATTESTED` remains process-local; an independent Role-B audit (T332-style) is required before F-4/F-8 can be declared closed.
+
+Version: 4.33
+Last Updated: 2026-12-28 (T339 — F-8 remediation phase: controlled SEC transport, trust-policy scaffold, capability v4 digest binding, real-SEC fixture validation)
+Project Status: 🟡 T339 — **F-8 remains OPEN.** Added OFF/CONTROLLED SEC TLS transport profile (explicit CA bundle, `trust_env=False`, redirects refused, host allowlist, bounded fetch), OFF/SHADOW trust-policy scaffolding (`REQUIRED` intentionally unreachable), optional capability v4 `trust_bundle_sha256` MAC binding with canonical artifact-set digest, and real-SEC fixtures (AAPL/MSFT/COST/DECK) proving both positive T304 fact binding on clean filings and fail-closed behavior on malformed/tampered instances. No external SEC-origin cryptographic anchor exists; `PROCESS_ATTESTED` remains process-local, and the trust-bundle digest is not yet independently verified by the Gate. Full suite: **7133 passed / 30 skipped**. Do not start M5.
+
+T339 notes:
+- `analysis/sec_trust.py` — `SecTrustPolicy` OFF/SHADOW; `REQUIRED` rejected by `resolve_sec_trust_policy`.
+- `data/sec_edgar_client.py` — `SecTlsProfile.CONTROLLED`: explicit CA bundle only, `trust_env=False`, no redirects, HTTPS + host allowlist, bounded reads.
+- `analysis/ttm_production_identity.py` — `CAPABILITY_SCHEMA_V4` + `canonical_trust_bundle_sha256`; optional digest is MAC-bound; v3/v4 verifier compatibility retained. This binds a caller-asserted artifact-set digest, **not** an SEC signature or external attestation.
+- `analysis/tier2_fact_matcher.py` / `analysis/ttm_fact_verification.py` — `strict_dimensions=True` for T304 consolidated TTM verification; legacy matcher ambiguity semantics preserved.
+- `tests/test_t339_*` + `tests/fixtures/f8_sec` — real SEC fixtures are pinned by raw/gzip SHA-256; DECK proves a full clean positive; AAPL/MSFT prove fail-closed on real malformed/partial data.
+- F-8 cannot be closed by SEC-published artifacts alone; F-8 stays BLOCKED pending an external trust anchor/attestation and a Gate-side verification of the bundled artifact set.
 
 53. **变异存活不等于测试有效：9 个「存活」里 8 个是映射错误，1 个是真弱点（本轮 §10 收口）**：初跑 16 个变异有 9 个存活。逐个用 `scripts/triage_mutation_survivors.py` 在变异体下跑**全量套件**，判定它们是 MISATTRIBUTED（缺陷其实被**另一个**测试抓到，只是映射表指错了测试名）还是 UNCOVERED（真的没有测试能抓）。结论：8 个属前者，重映射即可；**M05 属后者**——原测试比较 `partial` 与 `full` 两个**同时被污染**的 beta，对整体偏移完全失明（正确实现下的偏移仅 0.00033，远小于 0.05 容差）。已改为断言**绝对** beta 恢复到已知 β=1.3。教训：**「变异被杀死」只能证明某处有测试覆盖，不能证明映射表上那个测试有效**；存活项必须区分「测错了地方」与「没测」。
 

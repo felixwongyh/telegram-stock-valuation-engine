@@ -23,6 +23,8 @@ from config import SolverStatus
 from models.reverse_dcf import ReverseDCFModel
 from models.router import ModelRouter
 
+import tests._t333s_production_fixture as _PF
+
 CIK = "320193"
 ACC = "0000320193-26-000020"
 FORM = "10-Q"
@@ -75,20 +77,76 @@ def _profile(data):
     return BusinessClassifier().classify(data)
 
 
-def test_a_production_valid_evidence_gate_runs(msft_data):
+def test_a_selection_less_legacy_composition_is_refused_at_production_boundary(msft_data):
+    # T333: a selection-less / date-less legacy composition (no FY/CUR/PY records,
+    # no capability, no derivable fiscal state) can no longer be authorized at the
+    # production boundary. This replaces the earlier assertion that encoded the O1
+    # bypass (a caller fiscal flag + bare acquirer reaching QUALIFIED).
     profile = _profile(msft_data)
     res = ReverseDCFModel().calculate(msft_data, profile, sec_evidence=_req(msft_data))
     assert res.breakdown["sec_evidence"]["sec_enforced"] is True
-    assert res.breakdown["sec_evidence"]["qualified"] is True
+    assert res.breakdown["sec_evidence"]["qualified"] is False
+    assert res.status is SolverStatus.INSUFFICIENT_DATA
+    assert res.value_per_share is None
+    assert res.breakdown["sec_evidence"]["refusal"] in {
+        "TTM_SELECTION_RECORDS_MISSING", "FISCAL_PROGRESSION_REQUIRED",
+    }
 
 
 def test_b_production_rejected_evidence_no_numeric(msft_data):
+    # T335: genuine acquisition failure with an *unchanged* capability binding
+    # (same acquirer object/id/state, refused acquisitions) exercises the
+    # acquisition path and its exact production refusal code.
     profile = _profile(msft_data)
+    req = _PF.failing_acquisition_requirement(msft_data)
     res = ReverseDCFModel().calculate(
-        msft_data, profile, sec_evidence=_req(msft_data, fail="/submissions/"))
+        msft_data, profile, sec_evidence=req,
+        sec_request_context=_PF.context(req),
+    )
     assert res.status is SolverStatus.INSUFFICIENT_DATA
     assert res.value_per_share is None
+    assert res.breakdown["sec_evidence"]["qualified"] is False
     assert res.breakdown["sec_evidence"]["refusal"] == "SEC_EVIDENCE_REJECTED"
+
+
+def test_b2_acquirer_binding_mismatch_is_refused_separately(msft_data):
+    # A swapped acquirer without re-signing is an acquirer-binding mismatch, a
+    # distinct refusal from genuine acquisition failure.
+    profile = _profile(msft_data)
+    req = _PF.acquirer_replaced_requirement(msft_data)
+    res = ReverseDCFModel().calculate(
+        msft_data, profile, sec_evidence=req,
+        sec_request_context=_PF.context(req),
+    )
+    assert res.status is SolverStatus.INSUFFICIENT_DATA
+    assert res.value_per_share is None
+    assert res.breakdown["sec_evidence"]["qualified"] is False
+    assert res.breakdown["sec_evidence"]["refusal"] == "TTM_ACQUIRER_MISMATCH"
+
+
+
+def test_b3_production_valid_evidence_independently_qualifies(msft_data):
+    # T335 (A2): restore the focused positive control — a valid, correctly bound
+    # production requirement qualifies through the real Gate and the Reverse DCF
+    # model sees a qualified, numeric result at the market price.
+    profile = _profile(msft_data)
+    req = _PF.production_requirement(msft_data)
+    ctx = _PF.context(req)
+
+    decision = enforce_production_sec_evidence(
+        req, expected_ttm_value=float(msft_data.ttm.revenue),
+        expected_request_identity=ctx.request_identity, request_context=ctx,
+    )
+    assert decision.qualified is True
+    assert decision.refusal == ""
+    assert decision.ttm_value == pytest.approx(msft_data.ttm.revenue)
+
+    res = ReverseDCFModel().calculate(
+        msft_data, profile, sec_evidence=req, sec_request_context=ctx,
+    )
+    assert res.breakdown["sec_evidence"]["sec_enforced"] is True
+    assert res.breakdown["sec_evidence"]["qualified"] is True
+    assert res.value_per_share == pytest.approx(msft_data.market.current_price)
 
 
 def test_c_production_missing_policy_fails_closed(msft_data):

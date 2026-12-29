@@ -1,3 +1,74 @@
+## T341 — T340 F-8 findings remediated (production trust boundary)
+
+### Scope
+Production code only (no valuation-model changes, no M5, no external trust-anchor claim).
+
+### Fixed
+- **F-1 — capability v4 trust bundle is a Gate invariant.** `analysis/sec_evidence_gate.py` now
+  recomputes `trust_bundle_from_evidence(source_sha256, <the Gate's own acquisitions>)` before
+  returning `SEC_EVIDENCE_QUALIFIED` and refuses `TTM_TRUST_BUNDLE_MISMATCH` on any difference;
+  a v3 capability is refused (`TTM_TRUST_BUNDLE_REQUIRED`) when the transport configuration
+  requires v4. `enforce_production_sec_evidence(..., require_trust_bundle=)` exposes it.
+  `analysis/production_sec_evidence.py` binds the bundle at issuance (a production build with no
+  caller-supplied client) and refuses `SEC_TRUST_BUNDLE_UNAVAILABLE` when an artifact cannot be
+  acquired. `trust_bundle_from_evidence` treats one accession backing several roles as one
+  acquisition and refuses *conflicting* bytes under one accession.
+- **F-3 — one bounded acquisition path.** `fetch_companyfacts` / `fetch_submissions` /
+  `fetch_raw` all use `_fetch_bounded_endpoint` (streaming, hard byte cap, redirect refusal,
+  bounded failure bodies); the legacy unbounded `_fetch` is now a bounded shim, so no unbounded
+  `client.get()` remains in the production client. `fetch_raw_bounded` keeps streaming-only.
+- **F-5 — single transport factory / contained trust errors.** `build_production_sec_client()`
+  is the only production constructor (`data/filing_share_extractor.py` uses it); an invalid
+  `UVE_SEC_TRUST_POLICY` becomes `ProductionSecEvidenceConfigError`.
+- **F-8 (fixture pinning) —** `tests/_f8_sec_fixtures.py::index()` verifies the pinned digest and
+  the manifest now lists all 9 index fixtures (2 were missing).
+
+### Tests
+- `tests/test_t341_f8_trust_boundary.py` (61 cases): endpoint boundedness, factory/trust-config
+  containment, bundle derivation (index included, conflict refusal), Gate invariant
+  (positive control, false bundle, foreign artifacts, v4-required, SHADOW neutrality), verifier
+  digest hygiene, production builder binding, fixture pinning.
+- Re-targeted `tests/audit/test_t18_a03_m1_sec_fetcher_mutations.py` mutations to the bounded
+  classifier/empty-body guards they now describe (mutation sensitivity preserved).
+
+### Verified
+- Full suite + ruff + `git diff --check` recorded in the T341 final report.
+
+### Limitations
+- No SEC-origin authentication or external trust anchor: the bundle binds process-acquired bytes.
+- F-8 and F-4 remain formally OPEN pending an independent Role-B audit (T332).
+
+## T339 — F-8 remediation phase (transport hardening + trust scaffolding + capability v4)
+
+### Scope
+F-8 remains OPEN. No M5, no valuation-model changes, no production trust anchor claim.
+
+### Added
+- `analysis/sec_trust.py`: OFF/SHADOW policy scaffold; `REQUIRED` intentionally unreachable.
+- `data/sec_edgar_client.py`: `SecTlsProfile.CONTROLLED` (explicit CA bundle, `trust_env=False`,
+  redirect refusal, HTTPS/host allowlist, bounded fetch); `OFF` preserves legacy behavior.
+- `analysis/ttm_production_identity.py`: `CAPABILITY_SCHEMA_V4`, `canonical_trust_bundle_sha256`,
+  optional MAC-bound `trust_bundle_sha256`; v3 capabilities remain verifiable.
+- `tests/test_t339_transport_hardening.py`, `test_t339_capability_v4.py`,
+  `test_t339_trust_policy.py`, `test_t339_real_sec_fixtures.py`; pinned real SEC fixtures
+  (`tests/fixtures/f8_sec`) and TLS fixtures (`tests/fixtures/f8_tls`).
+
+### Fixed
+- T304 consolidated-TTM verification now requests `strict_dimensions=True`, so segment facts
+  cannot satisfy a consolidated observation; the legacy matcher retains its ambiguity semantics.
+- Real clean DECK 10-K/10-Q fixtures yield a positive T304 binding; AAPL/MSFT malformed or
+  tampered instances fail closed with no numeric TTM.
+
+### Verified
+- Full suite: **7133 passed / 30 skipped**.
+- Ruff (`E4,E7,E9,F`) on changed T339 files: **All checks passed**.
+
+### Limitations
+- The v4 trust-bundle digest is caller-asserted and MAC-bound; the Gate does not yet independently
+  recompute it from the acquired artifact set.
+- `PROCESS_ATTESTED` remains process-local, not SEC-origin authentication.
+- No external signer/KMS/HSM/replay store/AAS trust anchor exists.
+
 ## T115 — Role A: D1 ShareFact→Evidence Provenance Bridge
 
 ### Scope

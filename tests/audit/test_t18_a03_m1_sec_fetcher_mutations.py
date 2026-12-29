@@ -105,7 +105,12 @@ def test_m1_empty_body_guard_is_load_bearing():
     # Real path refuses.
     assert client.fetch_companyfacts("789019").status is SecFetchStatus.EMPTY_BODY
 
+    # T341: the empty-body refusal now exists at two layers (bounded acceptance
+    # for every endpoint, and the JSON classifier for the JSON endpoints). A
+    # mutation must remove *both* to make the defect observable; removing one is
+    # already sufficient to keep the payload out, which is the point.
     original = SecEdgarClient._classify_success
+    original_once = SecEdgarClient._bounded_materialized_once
 
     def classify_without_empty_guard(self, url, source_id, body, attempts):
         # Pretend an empty body is fine as long as JSON parse is skipped.
@@ -113,7 +118,18 @@ def test_m1_empty_body_guard_is_load_bearing():
             return self._finish(SecFetchStatus.OK, url, source_id, 200, body, "", attempts)
         return original(self, url, source_id, body, attempts)
 
-    with patch.object(SecEdgarClient, "_classify_success", classify_without_empty_guard):
+    def once_without_empty_guard(self, client_, url, source_id, max_bytes, attempts, headers):
+        action, payload = original_once(
+            self, client_, url, source_id, max_bytes, attempts, headers,
+        )
+        if getattr(payload, "status", None) is SecFetchStatus.EMPTY_BODY:
+            return ("return", self._finish(
+                SecFetchStatus.OK, url, source_id, 200, b"", "", attempts,
+            ))
+        return action, payload
+
+    with patch.object(SecEdgarClient, "_classify_success", classify_without_empty_guard), \
+            patch.object(SecEdgarClient, "_bounded_materialized_once", once_without_empty_guard):
         out = client.fetch_companyfacts("789019")
     assert out.ok, "empty-body guard is dead — empty 200 admitted as OK"
 
@@ -142,25 +158,21 @@ class _No404BranchClient(SecEdgarClient):
     through to the generic ``HTTP_ERROR`` branch. 403/429/5xx handling is left
     unchanged, so this mutation isolates the 404 classification only."""
 
-    def _fetch(self, url, *, source_id):
-        client = self._client
-        resp = client.get(url, headers={"User-Agent": self._ua})
-        code = int(getattr(resp, "status_code", 0) or 0)
-        body = getattr(resp, "content", None)
-        if code == 200:
-            return self._classify_success(url, source_id, body, 1)
+    def _non_200(self, code, url, source_id, attempts, *, body=None):
+        # T341: every production endpoint now classifies through ``_non_200``, so
+        # the mutation lives here. 5xx/429/403 are unchanged.
         if 500 <= code <= 599:
-            return self._finish(SecFetchStatus.SERVER_ERROR, url, source_id, code,
-                                body, f"HTTP {code}", 1)
+            return ("return", self._finish(SecFetchStatus.SERVER_ERROR, url, source_id,
+                                           code, body, f"HTTP {code}", attempts))
         if code == 429:
-            return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id, code,
-                                body, "HTTP 429", 1)
+            return ("return", self._finish(SecFetchStatus.RATE_LIMITED, url, source_id,
+                                           code, body, "HTTP 429", attempts))
         # MUTATION: no 404 branch — 404 falls through to HTTP_ERROR below.
         if code == 403:
-            return self._finish(SecFetchStatus.FORBIDDEN, url, source_id, code,
-                                body, "HTTP 403", 1)
-        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
-                            f"HTTP {code}", 1)
+            return ("return", self._finish(SecFetchStatus.FORBIDDEN, url, source_id,
+                                           code, body, "HTTP 403", attempts))
+        return ("return", self._finish(SecFetchStatus.HTTP_ERROR, url, source_id,
+                                       code, body, f"HTTP {code}", attempts))
 
 
 def test_m3_404_not_treated_as_success():
@@ -311,21 +323,12 @@ class _NoInitBoundaryClient(SecEdgarClient):
     failure therefore escapes to the caller instead of becoming CLIENT_INIT_ERROR.
     This is a real mutation implementation, not a re-assertion of the original."""
 
-    def _fetch(self, url, *, source_id):
-        if self._client is not None:
-            client, close = self._client, False
-        else:
-            client, close = self._build_http_client(), True  # raises here, uncaught
-        try:
-            resp = client.get(url, headers={"User-Agent": self._ua})
-        finally:
-            if close:
-                client.close()
-        # Minimal remainder (unreachable in this mutation's test path).
-        code = int(getattr(resp, "status_code", 0) or 0)
-        body = getattr(resp, "content", None)
-        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
-                            f"HTTP {code}", 1)
+    def _fetch_bounded(self, url, **kwargs):
+        # MUTATION: construction is hoisted out of the try/except, so a build
+        # failure escapes instead of becoming CLIENT_INIT_ERROR.
+        if self._client is None:
+            self._build_http_client()
+        return super()._fetch_bounded(url, **kwargs)
 
 
 def test_m8_client_init_boundary_is_load_bearing():
@@ -360,25 +363,20 @@ class _No5xxBranchClient(SecEdgarClient):
     entirely, so 501/505/599 fall through to HTTP_ERROR. Retry policy is left
     untouched; classification is what this mutation removes."""
 
-    def _fetch(self, url, *, source_id):
-        client = self._client
-        resp = client.get(url, headers={"User-Agent": self._ua})
-        code = int(getattr(resp, "status_code", 0) or 0)
-        body = getattr(resp, "content", None)
-        if code == 200:
-            return self._classify_success(url, source_id, body, 1)
+    def _non_200(self, code, url, source_id, attempts, *, body=None):
+        # T341: classification-only mutation at the bounded classifier.
         # MUTATION: no 5xx branch. Non-5xx handling below is unchanged.
         if code == 429:
-            return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id, code,
-                                body, "HTTP 429", 1)
+            return ("return", self._finish(SecFetchStatus.RATE_LIMITED, url, source_id,
+                                           code, body, "HTTP 429", attempts))
         if code == 404:
-            return self._finish(SecFetchStatus.NOT_FOUND, url, source_id, code,
-                                body, "HTTP 404", 1)
+            return ("return", self._finish(SecFetchStatus.NOT_FOUND, url, source_id,
+                                           code, body, "HTTP 404", attempts))
         if code == 403:
-            return self._finish(SecFetchStatus.FORBIDDEN, url, source_id, code,
-                                body, "HTTP 403", 1)
-        return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id, code, body,
-                            f"HTTP {code}", 1)
+            return ("return", self._finish(SecFetchStatus.FORBIDDEN, url, source_id,
+                                           code, body, "HTTP 403", attempts))
+        return ("return", self._finish(SecFetchStatus.HTTP_ERROR, url, source_id,
+                                       code, body, f"HTTP {code}", attempts))
 
 
 def _mutant_client(mutant_cls, resp):

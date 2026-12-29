@@ -319,8 +319,11 @@ def _build_fiscal_progression_proof(
     prior_ytd: FilingFactObservation,
     cutoff: datetime,
 ) -> tuple[FiscalProgressionProof | None, str | None]:
-    """Build a proof only from an independent original prior-YTD filing.
+    """Build a proof only from a separate original prior-YTD observation.
 
+    "Separate" means a different accession *inside the supplied Company Facts
+    payload*, not an independently acquired filing: this function never fetches
+    anything and cannot attest that the named accession was retrieved by us (O-7).
     The current filing's comparative is never accepted as proof of the prior
     period's own FY/FP identity.
 

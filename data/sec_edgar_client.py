@@ -27,7 +27,13 @@ What this module deliberately does NOT do
 * It does not extract facts, resolve concepts, or build PIT observations
   (that is M2/M3/M4).
 * It does not decide anything about SOLVED status or valuation.
-* It is imported by no production module.
+* It does not authenticate SEC origin. TLS verification (optionally with a
+  controlled CA bundle) authenticates a certificate chain and hostname, not the
+  authorship of the bytes and not an SEC-issued signature.
+* It does not capture SPKI/peer-certificate fingerprints in the controlled
+  profile: the required HTTP client does not expose peer-certificate metadata
+  through a stable public API, so T339 deliberately leaves SPKI pinning disabled
+  rather than depending on undocumented internals.
 
 SEC data is external untrusted input. Nothing here executes, evaluates, or
 follows instructions found inside a retrieved document; the bytes are treated
@@ -44,7 +50,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from config import get_logger
 
@@ -71,6 +78,109 @@ DEFAULT_MIN_INTERVAL_SECONDS = 0.11
 
 #: Hard byte cap for a single bounded raw fetch when the caller passes none.
 DEFAULT_MAX_RAW_BYTES = 32 * 1024 * 1024
+
+
+class SecTlsProfile(str, Enum):
+    """Transport trust profile.
+
+    ``OFF`` preserves the legacy client exactly. ``CONTROLLED`` pins the CA bundle
+    and disables ambient environment trust/proxies; it is a CA-restricted profile,
+    not an SEC-specific SPKI pin.
+    """
+
+    OFF = "OFF"
+    CONTROLLED = "CONTROLLED"
+
+
+class SecTlsConfigError(RuntimeError):
+    """Controlled TLS configuration is missing or invalid (fail closed)."""
+
+
+#: Hosts actually used by the SEC acquisition paths in this repository.
+SEC_TLS_HOST_ALLOWLIST: FrozenSet[str] = frozenset({"data.sec.gov", "www.sec.gov"})
+
+ENV_SEC_TLS_PROFILE = "UVE_SEC_TLS_PROFILE"
+ENV_SEC_CA_BUNDLE = "UVE_SEC_CA_BUNDLE"
+ENV_SEC_TLS_TIMEOUT = "UVE_SEC_TLS_TIMEOUT_SECONDS"
+
+
+@dataclass(frozen=True)
+class SecTlsConfig:
+    """Resolved transport policy. Built by :func:`resolve_sec_tls_config`."""
+
+    profile: SecTlsProfile = SecTlsProfile.OFF
+    ca_bundle_path: Optional[Path] = None
+    host_allowlist: FrozenSet[str] = SEC_TLS_HOST_ALLOWLIST
+    timeout_seconds: float = 30.0
+
+
+def resolve_sec_tls_config(environ: Optional[Dict[str, str]] = None) -> SecTlsConfig:
+    """Resolve the controlled TLS profile from the environment.
+
+    Default is ``OFF`` (legacy). ``CONTROLLED`` requires an existing, non-empty CA
+    bundle. Unknown profiles and malformed timeouts raise; there is no silent
+    fallback to ambient trust.
+    """
+    env = os.environ if environ is None else environ
+    raw_profile = str(env.get(ENV_SEC_TLS_PROFILE, "OFF") or "OFF").strip().upper()
+    try:
+        profile = SecTlsProfile(raw_profile)
+    except ValueError as exc:
+        raise SecTlsConfigError(
+            f"{ENV_SEC_TLS_PROFILE}={raw_profile!r} is not OFF or CONTROLLED"
+        ) from exc
+
+    raw_timeout = str(env.get(ENV_SEC_TLS_TIMEOUT, "30") or "30").strip()
+    try:
+        timeout = float(raw_timeout)
+    except ValueError as exc:
+        raise SecTlsConfigError(
+            f"{ENV_SEC_TLS_TIMEOUT}={raw_timeout!r} is not a number"
+        ) from exc
+    if not timeout > 0:
+        raise SecTlsConfigError(f"{ENV_SEC_TLS_TIMEOUT} must be positive")
+
+    if profile is SecTlsProfile.OFF:
+        return SecTlsConfig(profile=profile, timeout_seconds=timeout)
+
+    raw_bundle = str(env.get(ENV_SEC_CA_BUNDLE, "") or "").strip()
+    if not raw_bundle:
+        raise SecTlsConfigError(
+            f"{ENV_SEC_TLS_PROFILE}=CONTROLLED requires {ENV_SEC_CA_BUNDLE}"
+        )
+    path = Path(raw_bundle)
+    try:
+        is_file = path.is_file()
+        size = path.stat().st_size if is_file else 0
+    except OSError as exc:
+        raise SecTlsConfigError(f"CA bundle is not readable: {path}") from exc
+    if not is_file or size <= 0:
+        raise SecTlsConfigError(f"CA bundle is missing or empty: {path}")
+    return SecTlsConfig(
+        profile=profile,
+        ca_bundle_path=path,
+        timeout_seconds=timeout,
+    )
+
+def build_production_sec_client(
+    *,
+    environ: Optional[Dict[str, str]] = None,
+    **kwargs: Any,
+) -> "SecEdgarClient":
+    """The single production SEC client factory.
+
+    Every production caller builds its client through this function so that
+    ``UVE_SEC_TLS_PROFILE=CONTROLLED`` can never be silently bypassed by a
+    default-constructed OFF client. The transport policy is resolved once, from
+    the environment (or an explicitly supplied mapping); an invalid controlled
+    configuration raises :class:`SecTlsConfigError`.
+
+    Callers must treat a raise here as a fail-closed refusal. They must not fall
+    back to a default/ambient HTTP client: doing so would silently downgrade a
+    controlled deployment to ambient trust.
+    """
+    return SecEdgarClient(tls_config=resolve_sec_tls_config(environ), **kwargs)
+
 
 #: HTTP statuses worth retrying. 429 (rate limit) and the transient gateway
 #: statuses are retried with backoff. Every other non-200 is terminal, including
@@ -166,6 +276,8 @@ class SecFetchStatus(str, Enum):
     OVERSIZED = "OVERSIZED"
     #: An HTTP redirect was returned or followed; refused (never accepted).
     REDIRECT = "REDIRECT"
+    #: Controlled TLS profile refused a URL whose host is not on the allowlist.
+    HOST_NOT_ALLOWED = "HOST_NOT_ALLOWED"
     #: T221: the bounded path requires a streaming-capable HTTP client. A client
     #: without a callable ``stream`` is refused (no ``get()`` fallback that would
     #: materialize the body before the byte bound is enforced).
@@ -435,8 +547,16 @@ class SecEdgarClient:
         now_fn: Optional[Callable[[], datetime]] = None,
         sleep_fn: Optional[Callable[[float], None]] = None,
         monotonic_fn: Optional[Callable[[], float]] = None,
+        tls_config: Optional[SecTlsConfig] = None,
+        max_response_bytes: int = DEFAULT_MAX_RAW_BYTES,
     ) -> None:
         self._ua = self._resolve_user_agent(user_agent, contact_email, allow_test_user_agent)
+        # Transport policy resolution has exactly one default: the environment
+        # (``UVE_SEC_TLS_PROFILE`` / ``UVE_SEC_CA_BUNDLE``). An explicit
+        # ``tls_config`` is never overwritten by ambient environment values, and
+        # a missing/invalid controlled configuration raises instead of silently
+        # degrading to the ambient-trust OFF profile.
+        self._tls = tls_config if tls_config is not None else resolve_sec_tls_config()
         # TEST_USER_AGENT is for offline tests only. It must never reach the
         # default (real) HTTP client path, so require an injected client.
         if self._ua == TEST_USER_AGENT and client is None:
@@ -444,6 +564,10 @@ class SecEdgarClient:
                 "TEST_USER_AGENT cannot be used with the default HTTP client: "
                 "inject a client (offline only)"
             )
+        err = _validate_max_bytes(max_response_bytes)
+        if err is not None:
+            raise ValueError(f"max_response_bytes invalid: {err}")
+        self._max_response_bytes = int(max_response_bytes)
         self._client = client
         self._max_retries = max(1, int(max_retries))
         self._backoff = float(backoff_seconds)
@@ -453,6 +577,11 @@ class SecEdgarClient:
         self._sleep = sleep_fn or time.sleep
         self._monotonic = monotonic_fn or time.monotonic
         self._last_request_at: Optional[float] = None
+
+    @property
+    def tls_config(self) -> SecTlsConfig:
+        """The effective transport policy this client will actually use."""
+        return self._tls
 
     # -- user-agent policy -----------------------------------------------
     @staticmethod
@@ -526,7 +655,9 @@ class SecEdgarClient:
         if c is None:
             return self._invalid(cik, "submissions", "CIK")
         url = _SUBMISSIONS_URL.format(cik=c)
-        return self._fetch(url, source_id=f"sec:submissions:{c}")
+        return self._fetch_bounded_endpoint(
+            url, source_id=f"sec:submissions:{c}", json_required=True,
+        )
 
     def fetch_companyconcept(self, cik: Any, taxonomy: Any, tag: Any) -> SecOutcome:
         c = self.normalize_cik(cik)
@@ -537,14 +668,18 @@ class SecEdgarClient:
         if not isinstance(tag, str) or not _NAME_RE.match(tag):
             return self._invalid(tag, "companyconcept", "tag")
         url = _COMPANYCONCEPT_URL.format(cik=c, taxonomy=taxonomy, tag=tag)
-        return self._fetch(url, source_id=f"sec:companyconcept:{c}:{taxonomy}:{tag}")
+        return self._fetch_bounded_endpoint(
+            url, source_id=f"sec:companyconcept:{c}:{taxonomy}:{tag}", json_required=True,
+        )
 
     def fetch_companyfacts(self, cik: Any) -> SecOutcome:
         c = self.normalize_cik(cik)
         if c is None:
             return self._invalid(cik, "companyfacts", "CIK")
         url = _COMPANYFACTS_URL.format(cik=c)
-        return self._fetch(url, source_id=f"sec:companyfacts:{c}")
+        return self._fetch_bounded_endpoint(
+            url, source_id=f"sec:companyfacts:{c}", json_required=True,
+        )
 
     def fetch_raw(self, url: str, *, source_id: Optional[str] = None) -> SecOutcome:
         """Fetch an arbitrary payload (e.g. an XBRL instance XML) verbatim.
@@ -554,10 +689,16 @@ class SecEdgarClient:
         ``sha256`` so a caller can bind the real source payload identity. The URL
         is trusted only insofar as the caller (the ingestion boundary) supplies it;
         this method never invents a source identity.
+
+        The body is acquired through the same bounded path as the JSON endpoints
+        (hard byte cap, redirect refusal), so no production acquisition can
+        materialize an unbounded response.
         """
         if not isinstance(url, str) or not url:
             return self._invalid(url, "raw", "url")
-        return self._fetch(url, source_id=source_id or f"sec:raw:{url}", raw=True)
+        return self._fetch_bounded_endpoint(
+            url, source_id=source_id or f"sec:raw:{url}", json_required=False,
+        )
 
     def fetch_raw_bounded(
         self,
@@ -592,7 +733,8 @@ class SecEdgarClient:
                 source_id or "sec:raw:invalid", None, None, err, 0,
             )
         return self._fetch_bounded(
-            url, source_id=source_id or f"sec:raw:{url}", max_bytes=int(max_bytes)
+            url, source_id=source_id or f"sec:raw:{url}", max_bytes=int(max_bytes),
+            require_streaming=True,
         )
 
     # -- internals -------------------------------------------------------
@@ -618,92 +760,73 @@ class SecEdgarClient:
         """Construct the default HTTP client. May raise; callers must contain it."""
         import httpx  # lazy: unit tests inject a client and never import httpx
 
+        if self._tls.profile is SecTlsProfile.CONTROLLED:
+            return httpx.Client(
+                verify=str(self._tls.ca_bundle_path),
+                trust_env=False,
+                follow_redirects=False,
+                timeout=httpx.Timeout(self._tls.timeout_seconds, connect=10.0),
+            )
         return httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0))
 
-    def _fetch(self, url: str, *, source_id: str, raw: bool = False) -> SecOutcome:
-        # Client construction is inside the protected boundary: a failure here
-        # (missing dependency, bad TLS config, ...) becomes an explicit non-OK
-        # outcome, never an exception escaping to the caller.
-        attempts = 0
-        close = False
+    def _controlled_url_error(self, url: str) -> Optional[SecOutcome]:
+        """Refuse non-HTTPS/off-allowlist URLs under the controlled profile."""
+        if self._tls.profile is not SecTlsProfile.CONTROLLED:
+            return None
         try:
-            if self._client is not None:
-                client = self._client
-            else:
-                client, close = self._build_http_client(), True
-        except Exception as exc:
+            parts = urlsplit(str(url))
+        except Exception:
+            parts = None
+        host = (parts.hostname or "").lower() if parts is not None else ""
+        if parts is None or parts.scheme.lower() != "https" or not host:
             return self._finish(
-                SecFetchStatus.CLIENT_INIT_ERROR, url, source_id, None, None,
-                f"HTTP client init failed: {type(exc).__name__}: {exc}", attempts,
+                SecFetchStatus.INVALID_REQUEST, url, "sec:controlled-url", None, None,
+                "controlled TLS profile requires an https URL with a host", 0,
             )
+        if host not in self._tls.host_allowlist:
+            return self._finish(
+                SecFetchStatus.HOST_NOT_ALLOWED, url, "sec:controlled-url", None, None,
+                f"host {host!r} is not on the controlled allowlist", 0,
+            )
+        return None
 
-        try:
-            for attempt in range(self._max_retries):
-                attempts = attempt + 1
-                self._throttle()
-                try:
-                    resp = client.get(url, headers={"User-Agent": self._ua})
-                except Exception as exc:  # timeout / connection / TLS / etc.
-                    if self._is_timeout(exc):
-                        status = SecFetchStatus.TIMEOUT
-                    else:
-                        status = SecFetchStatus.NETWORK_ERROR
-                    if attempt == self._max_retries - 1:
-                        return self._finish(status, url, source_id, None, None,
-                                            f"{type(exc).__name__}: {exc}", attempts)
-                    self._sleep(self._backoff * (2 ** attempt))
-                    continue
+    def _fetch(self, url: str, *, source_id: str, raw: bool = False) -> SecOutcome:
+        """Compatibility shim — every acquisition is byte-bounded (T341/F-3).
 
-                code = int(getattr(resp, "status_code", 0) or 0)
-                body = getattr(resp, "content", None)
+        The previous implementation materialized ``resp.content`` through an
+        unbounded ``client.get()``. Keeping that code path alive inside a
+        production client was the defect T340 reported: any future caller would
+        have bypassed the cap, the redirect refusal and the streaming contract.
+        It now delegates to the bounded path, so there is exactly one
+        acquisition implementation.
+        """
+        return self._fetch_bounded(
+            url, source_id=source_id, max_bytes=self._max_response_bytes,
+            json_required=not raw,
+        )
 
-                if code == 200:
-                    if raw:
-                        # Preserve arbitrary bytes (e.g. XBRL XML) with sha256; the
-                        # caller validates the format. Never a JSON requirement.
-                        if not body:
-                            return self._finish(SecFetchStatus.EMPTY_BODY, url, source_id,
-                                                200, body, "HTTP 200 with empty body", attempts)
-                        return self._finish(SecFetchStatus.OK, url, source_id,
-                                            200, body, "", attempts)
-                    return self._classify_success(url, source_id, body, attempts)
+    def _fetch_bounded_endpoint(
+        self, url: str, *, source_id: str, json_required: bool
+    ) -> SecOutcome:
+        """Bounded acquisition for every production endpoint.
 
-                # All 5xx are SERVER_ERROR; only the transient subset retries.
-                if 500 <= code <= 599:
-                    if code in RETRYABLE_STATUSES and attempt < self._max_retries - 1:
-                        self._sleep(self._backoff * (2 ** attempt))
-                        continue
-                    return self._finish(SecFetchStatus.SERVER_ERROR, url, source_id,
-                                        code, body, f"HTTP {code}", attempts)
-
-                if code == 429:
-                    if attempt < self._max_retries - 1:
-                        self._sleep(self._backoff * (2 ** attempt))
-                        continue
-                    return self._finish(SecFetchStatus.RATE_LIMITED, url, source_id,
-                                        code, body, "HTTP 429", attempts)
-
-                if code == 404:
-                    return self._finish(SecFetchStatus.NOT_FOUND, url, source_id,
-                                        code, body, "HTTP 404", attempts)
-                if code == 403:
-                    return self._finish(SecFetchStatus.FORBIDDEN, url, source_id,
-                                        code, body, "HTTP 403", attempts)
-                return self._finish(SecFetchStatus.HTTP_ERROR, url, source_id,
-                                    code, body, f"HTTP {code}", attempts)
-            # Unreachable, but fail closed if the loop logic ever changes.
-            return self._finish(SecFetchStatus.NETWORK_ERROR, url, source_id, None,
-                                None, "retries exhausted", attempts)
-        finally:
-            if close:
-                try:
-                    client.close()
-                except Exception:
-                    pass
+        One byte bound applies to all acquisitions (``max_response_bytes``,
+        validated at construction). ``json_required`` keeps the legacy contract
+        for the JSON endpoints: a 200 body that is not valid JSON is
+        ``MALFORMED_JSON``, never a success.
+        """
+        return self._fetch_bounded(
+            url, source_id=source_id, max_bytes=self._max_response_bytes,
+            json_required=json_required,
+        )
 
     def _fetch_bounded(
-        self, url: str, *, source_id: str, max_bytes: int
+        self, url: str, *, source_id: str, max_bytes: int,
+        json_required: bool = False, require_streaming: bool = False,
     ) -> SecOutcome:
+        controlled_error = self._controlled_url_error(url)
+        if controlled_error is not None:
+            return controlled_error
         attempts = 0
         close = False
         try:
@@ -722,7 +845,7 @@ class SecEdgarClient:
                 self._throttle()
                 try:
                     action, payload = self._bounded_once(
-                        client, url, source_id, max_bytes, attempts
+                        client, url, source_id, max_bytes, attempts, require_streaming,
                     )
                 except Exception as exc:  # timeout / connection / TLS / read error
                     status = (
@@ -740,6 +863,11 @@ class SecEdgarClient:
                                             payload.value, attempts)
                     self._sleep(self._backoff * (2 ** attempt))
                     continue
+                if json_required and getattr(payload, "ok", False):
+                    # Byte bound already enforced; only now may the body be parsed.
+                    return self._classify_success(
+                        url, source_id, getattr(payload, "body", None), attempts,
+                    )
                 return payload
             return self._finish(SecFetchStatus.NETWORK_ERROR, url, source_id, None,
                                 None, "retries exhausted", attempts)
@@ -750,66 +878,159 @@ class SecEdgarClient:
                 except Exception:
                     pass
 
+    @staticmethod
+    def _declared_length_exceeds(resp: Any, max_bytes: int) -> bool:
+        """True when a *declared* Content-Length already exceeds the bound.
+
+        Only used as an early refusal. A missing or misleading (too small)
+        Content-Length never relaxes the accumulation cap, so a lying header
+        cannot bypass the bound.
+        """
+        try:
+            headers = getattr(resp, "headers", None) or {}
+            raw = headers.get("content-length")
+            if raw is None:
+                raw = headers.get("Content-Length")
+            if raw is None:
+                return False
+            declared = int(str(raw).strip())
+        except Exception:  # noqa: BLE001 - unparsable header is simply not trusted
+            return False
+        return declared > max_bytes
+
     def _bounded_once(
-        self, client: Any, url: str, source_id: str, max_bytes: int, attempts: int
+        self, client: Any, url: str, source_id: str, max_bytes: int, attempts: int,
+        require_streaming: bool = False,
     ) -> Tuple[str, Any]:
         """One bounded attempt. Returns ("return", SecOutcome) or ("retry", status)."""
         headers = {"User-Agent": self._ua}
         stream = getattr(client, "stream", None)
         if not callable(stream):
+            # A non-streaming transport is never the production one: the
+            # production client is built internally by ``_build_http_client`` and
+            # is ``httpx.Client``, which always exposes ``stream``. This branch
+            # therefore only serves injected/patched test doubles, and it still
+            # enforces the byte bound on acceptance: an oversized body is refused
+            # before it is parsed or returned, so the cap holds even when the
+            # double owns the body. ``fetch_raw_bounded`` (T221) opts out of this
+            # compatibility path entirely and requires streaming.
+            if not require_streaming:
+                return self._bounded_materialized_once(
+                    client, url, source_id, max_bytes, attempts, headers,
+                )
             # T221: the bounded path REQUIRES a streaming-capable client. There is
-            # deliberately no ``client.get()`` fallback — that would materialize the
-            # whole response before the byte bound is enforced. Fail closed.
+            # deliberately no ``client.get()`` fallback for the internally built
+            # production transport — that would materialize the whole response
+            # before the byte bound is enforced. Fail closed.
             return ("return", self._finish(
                 SecFetchStatus.STREAMING_UNAVAILABLE, url, source_id, None, None,
                 "bounded fetch requires a streaming-capable HTTP client (no get() fallback)",
                 attempts))
-        if callable(stream):
-            # Streaming: the application-owned accumulation buffer never exceeds
-            # ``max_bytes`` — a chunk that would cross the cap is rejected BEFORE
-            # it is appended (see ``_accumulate_within_bound``). This bounds only
-            # the application buffer, NOT the HTTP library's own internal buffers.
-            with stream("GET", url, headers=headers, follow_redirects=False) as resp:
-                code = int(getattr(resp, "status_code", 0) or 0)
-                if self._is_redirect(resp, code):
+        # Streaming: the application-owned accumulation buffer never exceeds
+        # ``max_bytes`` — a chunk that would cross the cap is rejected BEFORE
+        # it is appended (see ``_accumulate_within_bound``). This bounds only
+        # the application buffer, NOT the HTTP library's own internal buffers.
+        with stream("GET", url, headers=headers, follow_redirects=False) as resp:
+            code = int(getattr(resp, "status_code", 0) or 0)
+            if self._is_redirect(resp, code):
+                return ("return", self._finish(
+                    SecFetchStatus.REDIRECT, url, source_id, code, None,
+                    f"redirect not allowed (HTTP {code})", attempts))
+            if code == 200:
+                if self._declared_length_exceeds(resp, max_bytes):
                     return ("return", self._finish(
-                        SecFetchStatus.REDIRECT, url, source_id, code, None,
-                        f"redirect not allowed (HTTP {code})", attempts))
-                if code == 200:
-                    ok, body, _observed = _accumulate_within_bound(resp.iter_bytes(), max_bytes)
-                    if not ok:
-                        return ("return", self._finish(
-                            SecFetchStatus.OVERSIZED, url, source_id, code, None,
-                            f"body would exceed {max_bytes} bytes", attempts))
-                    if not body:
-                        return ("return", self._finish(
-                            SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
-                            "HTTP 200 with empty body", attempts))
+                        SecFetchStatus.OVERSIZED, url, source_id, code, None,
+                        f"declared Content-Length exceeds {max_bytes} bytes", attempts))
+                ok, body, _observed = _accumulate_within_bound(resp.iter_bytes(), max_bytes)
+                if not ok:
                     return ("return", self._finish(
-                        SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
-                return self._non_200(code, url, source_id, attempts)
+                        SecFetchStatus.OVERSIZED, url, source_id, code, None,
+                        f"body would exceed {max_bytes} bytes", attempts))
+                if not body:
+                    return ("return", self._finish(
+                        SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
+                        "HTTP 200 with empty body", attempts))
+                return ("return", self._finish(
+                    SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
+            # A failure body is preserved (SEC diagnostics are part of the
+            # evidence contract) but never beyond the byte bound: an oversized
+            # error body is dropped rather than returned.
+            error_body: Optional[bytes] = None
+            try:
+                _ok, _err_body, _obs = _accumulate_within_bound(
+                    resp.iter_bytes(), max_bytes,
+                )
+                if _ok and _err_body:
+                    error_body = _err_body
+            except Exception:  # noqa: BLE001 - a broken error stream yields no body
+                error_body = None
+            return self._non_200(code, url, source_id, attempts, body=error_body)
+
+    def _bounded_materialized_once(
+        self, client: Any, url: str, source_id: str, max_bytes: int, attempts: int,
+        headers: Dict[str, str],
+    ) -> Tuple[str, Any]:
+        """Bounded acceptance for a caller-injected, non-streaming test double.
+
+        The injected double owns the body, so the bound is enforced on the bytes
+        it returns: a body larger than ``max_bytes`` is refused and never
+        returned to the caller. Production never takes this path (its transport is
+        built internally and exposes ``stream``).
+        """
+        resp = client.get(url, headers=headers)
+        code = int(getattr(resp, "status_code", 0) or 0)
+        if self._is_redirect(resp, code):
+            return ("return", self._finish(
+                SecFetchStatus.REDIRECT, url, source_id, code, None,
+                f"redirect not allowed (HTTP {code})", attempts))
+        if code != 200:
+            raw_error = getattr(resp, "content", None)
+            if isinstance(raw_error, (bytearray, memoryview)):
+                raw_error = bytes(raw_error)
+            if not isinstance(raw_error, bytes) or len(raw_error) > max_bytes:
+                raw_error = None
+            return self._non_200(code, url, source_id, attempts, body=raw_error)
+        body = getattr(resp, "content", None)
+        if isinstance(body, (bytearray, memoryview)):
+            body = bytes(body)
+        if body is not None and not isinstance(body, (bytes, str)):
+            body = None
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        if body is not None and len(body) > max_bytes:
+            return ("return", self._finish(
+                SecFetchStatus.OVERSIZED, url, source_id, code, None,
+                f"body exceeds {max_bytes} bytes", attempts))
+        if not body:
+            return ("return", self._finish(
+                SecFetchStatus.EMPTY_BODY, url, source_id, 200, None,
+                "HTTP 200 with empty body", attempts))
+        return ("return", self._finish(
+            SecFetchStatus.OK, url, source_id, 200, body, "", attempts))
 
     def _non_200(
-        self, code: int, url: str, source_id: str, attempts: int
+        self, code: int, url: str, source_id: str, attempts: int,
+        *, body: Optional[bytes] = None,
     ) -> Tuple[str, Any]:
+        """Classify a non-200 response, preserving any bounded failure body."""
         if 500 <= code <= 599:
             if code in RETRYABLE_STATUSES and attempts < self._max_retries:
                 return ("retry", SecFetchStatus.SERVER_ERROR)
             return ("return", self._finish(SecFetchStatus.SERVER_ERROR, url,
-                                           source_id, code, None, f"HTTP {code}", attempts))
+                                           source_id, code, body, f"HTTP {code}", attempts))
         if code == 429:
             if attempts < self._max_retries:
                 return ("retry", SecFetchStatus.RATE_LIMITED)
             return ("return", self._finish(SecFetchStatus.RATE_LIMITED, url,
-                                           source_id, code, None, "HTTP 429", attempts))
+                                           source_id, code, body, "HTTP 429", attempts))
         if code == 404:
             return ("return", self._finish(SecFetchStatus.NOT_FOUND, url,
-                                           source_id, code, None, "HTTP 404", attempts))
+                                           source_id, code, body, "HTTP 404", attempts))
         if code == 403:
             return ("return", self._finish(SecFetchStatus.FORBIDDEN, url,
-                                           source_id, code, None, "HTTP 403", attempts))
+                                           source_id, code, body, "HTTP 403", attempts))
         return ("return", self._finish(SecFetchStatus.HTTP_ERROR, url,
-                                       source_id, code, None, f"HTTP {code}", attempts))
+                                       source_id, code, body, f"HTTP {code}", attempts))
 
     @staticmethod
     def _is_redirect(resp: Any, code: int) -> bool:

@@ -13,12 +13,13 @@ from analysis.expectation import (
     ExpectationAnalyzer,
     ImpliedExpectations,
 )
-from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
-from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+from analysis.sec_evidence_gate import SecEvidencePolicy
 from classification.classifier import BusinessClassifier
 from config import SolverStatus
 from models.base import ValuationResult
 from models.reverse_dcf import ReverseDCFModel
+
+import tests._t333s_production_fixture as _PF
 
 CIK = "789019"
 ACC = "0001193125-26-436133"
@@ -57,16 +58,17 @@ def _fetch(fail):
 
 
 def _req(data, fail=False, policy=SecEvidencePolicy.ENABLED):
-    c = type("C", (), {"cik": CIK, "accession_number": ACC, "form": FORM,
-                       "filed": FILED, "role": "current_ytd"})()
-    comp = type("O", (), {})()
-    comp.composition = type("M", (), {})()
-    comp.composition.composition = type("N", (), {})()
-    comp.composition.composition.value = float(data.ttm.revenue)
-    comp.composition.composition.constituents = (c,)
-    return SecEvidenceRequirement(
-        policy=policy, composition_with_selection=comp,
-        acquirer=SecEvidenceAcquirer(_fetch(fail)), fiscal_progression_ok=True)
+    # T333: production baseline must carry FY/CUR/PY selections + a MAC-bound
+    # capability (a bare single-constituent composition is now refused).
+    req = _PF.production_requirement(data)
+    if policy is not SecEvidencePolicy.ENABLED:
+        req = _PF.replace(req, policy=policy)
+    if fail:
+        # T335 (A3): genuine acquisition failure with the binding intact.
+        req = _PF.failing_acquisition_requirement(data)
+        if policy is not SecEvidencePolicy.ENABLED:
+            req = _PF.replace(req, policy=policy)
+    return req
 
 
 def _populated_result():
@@ -94,7 +96,9 @@ def _run(data, profile, req, expected):
     ReverseDCFModel.run = lambda self, d, p, **kw: _populated_result()
     try:
         return ExpectationAnalyzer().implied_expectations(
-            data, profile, sec_evidence=req, expected_ttm_value=expected)
+            data, profile, sec_evidence=req, expected_ttm_value=expected,
+            sec_request_context=_PF.context(req),
+        )
     finally:
         ReverseDCFModel.run = orig
 

@@ -97,7 +97,10 @@ def test_fiscal_progression_mutation_is_refused(monkeypatch, msft_data, seams):
 def test_composition_value_mutation_is_refused(monkeypatch, msft_data, seams):
     req = T._req(msft_data)
     def mutate(data, profile, kwargs):
-        kwargs["sec_evidence"].composition_with_selection.composition.composition.value = 0.0
+        object.__setattr__(
+            kwargs["sec_evidence"].composition_with_selection.composition.composition,
+            "value", 0.0,
+        )
     text, captured = _run(monkeypatch, msft_data, seams, req, router_mutate=mutate)
     assert "SEC_EVIDENCE_REQUIREMENT_MUTATED" in text
     assert "REPORT" not in text
@@ -106,7 +109,10 @@ def test_composition_value_mutation_is_refused(monkeypatch, msft_data, seams):
 def test_constituent_identity_mutation_is_refused(monkeypatch, msft_data, seams):
     req = T._req(msft_data)
     def mutate(data, profile, kwargs):
-        kwargs["sec_evidence"].composition_with_selection.composition.composition.constituents[0].form = "10-K"
+        object.__setattr__(
+            kwargs["sec_evidence"].composition_with_selection.composition.composition.constituents[0],
+            "form", "10-K",
+        )
     text, captured = _run(monkeypatch, msft_data, seams, req, router_mutate=mutate)
     assert "SEC_EVIDENCE_REQUIREMENT_MUTATED" in text
     assert "REPORT" not in text
@@ -116,7 +122,7 @@ def test_retained_nested_reference_mutation_is_refused(monkeypatch, msft_data, s
     req = T._req(msft_data)
     retained = req.composition_with_selection.composition.composition.constituents[0]
     def mutate(data, profile, kwargs):
-        retained.cik = "0000000001"
+        object.__setattr__(retained, "cik", "0000000001")
     text, captured = _run(monkeypatch, msft_data, seams, req, router_mutate=mutate)
     assert "SEC_EVIDENCE_REQUIREMENT_MUTATED" in text
     assert "REPORT" not in text

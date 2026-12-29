@@ -15,11 +15,17 @@ import pytest
 
 from analysis import sec_artifact_signer as signer
 from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
-from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+from analysis.sec_evidence_gate import (
+    SecEvidencePolicy,
+    SecEvidenceRequirement,
+    enforce_production_sec_evidence,
+)
 from classification.classifier import BusinessClassifier
 from models.reverse_dcf import ReverseDCFModel
 from reporting.dashboard import ValuationReportBuilder
 from telegram_bot.telegram_bot import ValuationPipeline
+
+import tests._t333s_production_fixture as _PF
 
 CIK = "789019"
 ACC = "0001193125-26-436133"
@@ -111,23 +117,27 @@ def _run(monkeypatch, module, requirement=None, *, error=None):
         return SimpleNamespace(requirement=requirement)
 
     monkeypatch.setattr(module, "build_production_sec_evidence_requirement", fake_build)
+    # T335: bind the pipeline's freshly-created issuance context to the
+    # requirement's own context so a genuine production capability verifies.
+    _ctx = _PF.context(requirement) if requirement is not None else None
+    if _ctx is not None:
+        import analysis.ttm_production_identity as _ttm_ident
+        monkeypatch.setattr(
+            _ttm_ident, "new_production_issuance_context", lambda **k: _ctx
+        )
     return asyncio.run(ValuationPipeline.run("MSFT", skip_monte_carlo=True))
 
 
-def test_production_bot_defaults_to_required_and_enforces(monkeypatch, msft_data, pipeline_seams):
+def test_production_bot_refuses_selection_less_legacy_requirement(monkeypatch, msft_data, pipeline_seams):
+    # T333: the production pipeline boundary fails closed for a selection-less /
+    # date-less legacy requirement instead of qualifying it (O1 closure).
     monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
     import analysis.production_sec_evidence as mod
 
     text = _run(monkeypatch, mod, _req(msft_data))
-    assert text.startswith("📊")
-    assert "SEC 证据强制校验：已通过" in text
-    results = pipeline_seams["report_args"][2]
-    rd = results["ReverseDCF"]
-    assert rd.breakdown["sec_evidence"]["sec_enforced"] is True
-    assert rd.breakdown["sec_evidence"]["qualified"] is True
-    assert rd.breakdown["sec_evidence"]["process_local_attestation"] is True
-    assert rd.breakdown["sec_evidence"]["sec_origin_authenticated"] is False
-    assert rd.breakdown["sec_evidence"]["companyfacts_authenticated"] is False
+    assert "SEC 证据强制校验拒绝" in text
+    assert "REPORT" not in text
+    assert "每股估值" not in text or "未返回任何每股估值" in text
 
 
 def test_missing_evidence_refuses_without_numeric_report(monkeypatch, msft_data, pipeline_seams):
@@ -162,23 +172,105 @@ def test_missing_fiscal_progression_proof_refuses(monkeypatch, msft_data, pipeli
 
 
 def test_conflicting_composition_and_expected_ttm_refuses(monkeypatch, msft_data, pipeline_seams):
+    # With a selection-less legacy composition the production boundary refuses
+    # before value reconciliation. The exact TTM_VALUE_MISMATCH path is covered by
+    # the production-shaped controls below (not by this legacy fixture).
     monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
     import analysis.production_sec_evidence as mod
 
     text = _run(monkeypatch, mod, _req(msft_data, ttm_value=msft_data.ttm.revenue * 1.01))
     assert "SEC 证据强制校验拒绝" in text
-    assert "TTM_VALUE_MISMATCH" in text
     assert "REPORT" not in text
+
+
+def test_conflicting_expected_ttm_is_exact_ttm_value_mismatch(msft_data):
+    # T335 (A1): production-shaped positive control for the expected-TTM
+    # comparison. The SAME qualified requirement is first shown to qualify with
+    # the matching expected TTM (so the later refusal cannot be an earlier
+    # unrelated gate), then only the expected TTM is perturbed.
+    req = _PF.production_requirement(msft_data)
+    ctx = _PF.context(req)
+    value = float(req.composition_with_selection.composition.composition.value)
+    assert value == pytest.approx(msft_data.ttm.revenue)
+
+    qualified = enforce_production_sec_evidence(
+        req, expected_ttm_value=value,
+        expected_request_identity=ctx.request_identity, request_context=ctx,
+    )
+    assert qualified.qualified is True
+    assert qualified.refusal == ""
+    assert qualified.ttm_value == pytest.approx(msft_data.ttm.revenue)
+
+    mismatch = enforce_production_sec_evidence(
+        req, expected_ttm_value=value * 1.01,
+        expected_request_identity=ctx.request_identity, request_context=ctx,
+    )
+    assert mismatch.qualified is False
+    assert mismatch.refusal == "TTM_VALUE_MISMATCH"
+    assert mismatch.ttm_value is None
 
 
 def test_acquisition_failure_cannot_fallback(monkeypatch, msft_data, pipeline_seams):
+    # T335 (A3): genuine acquisition failure with the capability binding intact
+    # (same acquirer object/id/state, refused acquisitions) — exact code asserted.
     monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
     import analysis.production_sec_evidence as mod
 
-    text = _run(monkeypatch, mod, _req(msft_data, fail="/submissions/"))
+    text = _run(monkeypatch, mod, _PF.failing_acquisition_requirement(msft_data))
     assert "SEC 证据强制校验拒绝" in text
     assert "SEC_EVIDENCE_REJECTED" in text
     assert "REPORT" not in text
+    assert "每股估值" not in text or "未返回任何每股估值" in text
+
+
+def test_acquirer_binding_mismatch_is_refused(monkeypatch, msft_data, pipeline_seams):
+    # T335 (A3): a swapped acquirer without re-signing is a distinct binding
+    # mismatch, asserted separately from genuine acquisition failure.
+    monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
+    import analysis.production_sec_evidence as mod
+
+    text = _run(monkeypatch, mod, _PF.acquirer_replaced_requirement(msft_data))
+    assert "SEC 证据强制校验拒绝" in text
+    assert "TTM_ACQUIRER_MISMATCH" in text
+    assert "REPORT" not in text
+
+
+def test_production_bot_qualifies_valid_evidence_and_renders(monkeypatch, msft_data, pipeline_seams):
+    # T335 (A5): production SEC enforcement defaults to REQUIRED; a valid
+    # qualified Reverse DCF request proceeds through the real Pipeline to the
+    # report boundary with its numeric output preserved.
+    monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
+    monkeypatch.delenv("UVE_ALLOW_LEGACY_SEC_EVIDENCE", raising=False)
+    import analysis.production_sec_evidence as mod
+    from analysis.production_sec_evidence import (
+        ProductionSecEvidencePolicy,
+        load_production_sec_evidence_config,
+    )
+    from models.router import ModelRouter
+
+    assert load_production_sec_evidence_config().mode is ProductionSecEvidencePolicy.REQUIRED
+
+    req = _PF.production_requirement(msft_data)
+    ctx = _PF.context(req)
+    profile = BusinessClassifier().classify(msft_data)
+    result = ReverseDCFModel().calculate(
+        msft_data, profile, sec_evidence=req, sec_request_context=ctx,
+    )
+    monkeypatch.setattr(
+        ModelRouter, "run_all", lambda self, data, prof, **kw: {"ReverseDCF": result}
+    )
+
+    text = _run(monkeypatch, mod, req)
+    assert text.startswith("📊")
+    assert "SEC 证据强制校验：已通过" in text
+    assert "REPORT" in text
+    assert "未返回任何每股估值" not in text
+
+    reported = pipeline_seams["report_args"][2]["ReverseDCF"]
+    assert reported.breakdown["sec_evidence"]["sec_enforced"] is True
+    assert reported.breakdown["sec_evidence"]["qualified"] is True
+    assert reported.value_per_share == pytest.approx(msft_data.market.current_price)
+
 
 
 def test_missing_or_malformed_policy_fails_closed(monkeypatch, msft_data, pipeline_seams):

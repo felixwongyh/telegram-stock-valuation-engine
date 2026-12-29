@@ -352,7 +352,7 @@ def verify_ttm_fact_binding(
         bound, code, detail = _bound_from_evidence(evidence)
         if bound is None:
             return _fail(code, f"{role}: {detail}", failures=tuple(failures))
-        match = verify_observation(observation, bound)
+        match = verify_observation(observation, bound, strict_dimensions=True)
         if match.status is MatchStatus.MATCHED:
             verified.append(role)
             continue

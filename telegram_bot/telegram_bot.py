@@ -567,7 +567,8 @@ class ValuationPipeline:
                     )
                 _sec_gate_line = (
                     "🛡️ SEC 证据强制校验：已启用（Reverse DCF 已绑定实际公司事实与申报）；"
-                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
+                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证；"
+                    "比较期 own-filing 申报未独立获取）"
                 )
             except ProductionSecEvidenceUnavailable as e:
                 return ValuationPipeline._sec_evidence_refusal_report(
@@ -784,7 +785,8 @@ class ValuationPipeline:
                 _sec_gate_line = (
                     "🛡️ SEC 证据强制校验：已通过（SEC_EVIDENCE_QUALIFIED；"
                     "Reverse DCF 数值已绑定实际申报证据）；"
-                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证）"
+                    "（process-local attestation；SEC-origin 未认证；Company Facts 未认证；"
+                    "比较期 own-filing 申报未独立获取）"
                 )
 
         if _reverse_dcf_numeric and _sec_cfg.enforced:

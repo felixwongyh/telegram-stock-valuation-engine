@@ -694,7 +694,8 @@ def bind_artifact_instance(filing_bundle: Any) -> BindResult:
 # Selector — current-period eligibility (pre-filter)
 # ---------------------------------------------------------------------------
 def select_eligible_facts(
-    observation: Any, instance_result: Any, *, filing_bundle: Any
+    observation: Any, instance_result: Any, *, filing_bundle: Any,
+    strict_dimensions: bool = False,
 ) -> SelectionResult:
     ctx = _validate_context(observation, filing_bundle)
     if ctx is not None:
@@ -725,6 +726,19 @@ def select_eligible_facts(
         if _norm_cik(fact.context.entity_identifier) != _norm_cik(prov.cik):
             continue
         if _period_check(prov, fact.context.period) is not None:
+            continue
+        # Candidates that the full correspondence check would reject must not
+        # create ambiguity. In particular, a consolidated observation must not be
+        # made "ambiguous" by product/segment facts carrying dimensions.
+        if _unit_local(fact.unit) != str(prov.unit or "").strip():
+            continue
+        if _dimensions_check(getattr(prov, "dimensions", ()) or (),
+                             fact.context.dimensions) is not None:
+            # T304 requires exact dimensionality; the legacy matcher keeps its
+            # historical ambiguity semantics and rejects in the full check below.
+            if strict_dimensions:
+                continue
+        if fact.is_nil or not fact.numeric or fact.value is None:
             continue
         eligible.append(fact)
 
@@ -857,7 +871,8 @@ def _sort_key(fact: Fact) -> Tuple[Any, ...]:
 
 
 def verify_observation(
-    observation: Any, instance_result: Any, *, filing_bundle: Any = None, bound: Any = None
+    observation: Any, instance_result: Any, *, filing_bundle: Any = None, bound: Any = None,
+    strict_dimensions: bool = False,
 ) -> MatchResult:
     """Select current-period facts, then require exactly one exact correspondence.
 
@@ -879,7 +894,10 @@ def verify_observation(
                         "supplied instance_result is not the bound parse", observation)
     source = bound if bound is not None else filing_bundle
 
-    selection = select_eligible_facts(observation, instance_result, filing_bundle=source)
+    selection = select_eligible_facts(
+        observation, instance_result, filing_bundle=source,
+        strict_dimensions=strict_dimensions,
+    )
     if selection.status in (
         SelectionStatus.UNSUPPORTED,
         SelectionStatus.INVALID_INPUT,

@@ -514,9 +514,12 @@ def ingest_sec_evidence(
     # production-independent.
     if client is None:
         try:
-            from data.sec_edgar_client import SecEdgarClient
+            from data.sec_edgar_client import build_production_sec_client
 
-            client = SecEdgarClient()  # production UA from env; real transport
+            # Production UA from env, real transport, env-resolved TLS profile.
+            # A missing/invalid CONTROLLED configuration raises here and becomes
+            # an explicit refusal below -- never an ambient-trust fallback.
+            client = build_production_sec_client()
         except Exception as exc:  # noqa: BLE001 - a failed construction is a refusal
             return SecIngestionResult(
                 status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,

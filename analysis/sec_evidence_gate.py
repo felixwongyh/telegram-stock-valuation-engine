@@ -119,6 +119,7 @@ def evaluate_ttm_sec_evidence(
     expected_request_identity: Any = None,
     request_context: Any = None,
     require_capability: bool = False,
+    require_trust_bundle: Optional[bool] = None,
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy.
 
@@ -126,6 +127,12 @@ def evaluate_ttm_sec_evidence(
     proof digest or strict exact-calendar structure). The ``fiscal_progression_ok``
     argument is a fail-closed declaration: ``False`` always refuses, ``True``
     never authorizes a composition whose derived state is ``False``.
+
+    Trust bundle (v4): when the capability binds a bundle digest, the Gate
+    **independently re-derives** it from the artifacts it acquired and refuses on
+    any mismatch. ``require_trust_bundle=None`` resolves the effective transport
+    trust configuration (see ``trust_bundle_required``); a policy that requires
+    v4 refuses a capability that binds no bundle.
     """
     ttm_value = None
     constituents: Tuple[Any, ...] = ()
@@ -176,6 +183,10 @@ def evaluate_ttm_sec_evidence(
     else:
         _nonce, _acq_token_hash, _acq_id = None, None, None
 
+    if require_trust_bundle is None:
+        from analysis.ttm_production_identity import trust_bundle_required
+        require_trust_bundle = trust_bundle_required()
+
     has_selection_records = bool(getattr(composition_with_selection, "selections", ()) or ())
     if has_selection_records:
         if capability is None and require_capability:
@@ -196,6 +207,7 @@ def evaluate_ttm_sec_evidence(
                 expected_context_nonce=_nonce,
                 expected_acquirer_token_hash=_acq_token_hash,
                 expected_acquirer_id=_acq_id,
+                require_trust_bundle=bool(require_trust_bundle),
             )
             if not capability_ok:
                 return SecQualificationReport(
@@ -218,6 +230,28 @@ def evaluate_ttm_sec_evidence(
             overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
             notes=("composition fiscal structure is missing, malformed or inconsistent",),
             refusal="FISCAL_PROGRESSION_REQUIRED",
+        )
+    if require_capability and derived_fiscal is None:
+        # Production boundary: a composition that carries no derivable fiscal
+        # structure (no proof, no calendar dates) cannot be authorized -- not by
+        # a caller fiscal flag, and not by falling through to a legacy success.
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            notes=("production TTM composition has no derivable fiscal progression state",),
+            refusal="FISCAL_PROGRESSION_REQUIRED",
+        )
+    if require_capability and not has_selection_records:
+        # Production boundary: the TTM cannot be re-derived against source facts
+        # without FY/CUR/PY selection records. Fail closed deterministically;
+        # never honour a caller-supplied fiscal_progression_ok as a substitute
+        # for capability verification, and never treat a missing `selections`
+        # attribute as a legacy success.
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            notes=("production TTM capability requires FY/CUR/PY selection records",),
+            refusal="TTM_SELECTION_RECORDS_MISSING",
         )
 
     statuses: list[ConstituentSecStatus] = []
@@ -298,6 +332,50 @@ def evaluate_ttm_sec_evidence(
             refusal="TTM_FACT_UNVERIFIED",
             fact_verification=None,
         )
+    # T341 (F-1): trust-bundle binding is a Gate invariant, not a payload field.
+    # The Gate recomputes the canonical digest from the artifacts it acquired
+    # itself and compares it with the MAC-bound digest. A valid MAC over a false
+    # digest -- or a digest over artifacts that differ from the ones used -- must
+    # refuse, so this can never be satisfied by copying the capability's value.
+    bundle_claim = (
+        str(getattr(capability, "trust_bundle_sha256", "") or "")
+        if capability is not None else ""
+    )
+    if bundle_claim or require_trust_bundle:
+        from analysis.ttm_production_identity import trust_bundle_from_evidence
+
+        bundle_source = (
+            str(expected_source_sha256)
+            if expected_source_sha256 is not None
+            else str(getattr(capability, "source_sha256", "") or "")
+        )
+        try:
+            derived_bundle = trust_bundle_from_evidence(
+                bundle_source, tuple(evidence_by_role.values()),
+            )
+        except Exception as exc:  # noqa: BLE001 - underivable bundle is a refusal
+            return SecQualificationReport(
+                policy=policy.value, sec_enforced=True,
+                overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                constituents=tuple(statuses),
+                notes=(
+                    "trust bundle cannot be independently derived from the acquired "
+                    f"artifacts ({type(exc).__name__})",
+                ),
+                refusal="TTM_TRUST_BUNDLE_MISMATCH",
+            )
+        if derived_bundle != bundle_claim:
+            return SecQualificationReport(
+                policy=policy.value, sec_enforced=True,
+                overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                constituents=tuple(statuses),
+                notes=(
+                    "capability trust-bundle digest differs from the artifacts the "
+                    "Gate acquired",
+                ),
+                refusal="TTM_TRUST_BUNDLE_MISMATCH",
+            )
+
     return SecQualificationReport(
         policy=policy.value, sec_enforced=True,
         overall=OverallSecStatus.SEC_EVIDENCE_QUALIFIED, ttm_value=ttm_value,
@@ -389,6 +467,7 @@ def enforce_production_sec_evidence(
     ttm_rel_tol: float = 1e-6,
     expected_request_identity: Any = None,
     request_context: Any = None,
+    require_trust_bundle: Optional[bool] = None,
 ) -> ProductionSecDecision:
     """Recompute the SEC-evidence verdict for a production Reverse DCF run.
 
@@ -427,6 +506,7 @@ def enforce_production_sec_evidence(
         expected_request_identity=expected_request_identity,
         request_context=request_context,
         require_capability=True,
+        require_trust_bundle=require_trust_bundle,
     )
     if not report.qualified:
         return ProductionSecDecision(

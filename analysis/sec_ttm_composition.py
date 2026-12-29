@@ -172,6 +172,18 @@ class FiscalProgressionProof:
     is a content digest, not proof of SEC origin. A fabricated but internally
     self-consistent observation may therefore satisfy the isolated helper's
     public API; callers must not treat a proof as an authenticity assertion.
+
+    Own-filing scope (O-7, explicitly narrowed): ``prior_original_observation``
+    is a *claim carried inside the Company Facts payload*, not an independently
+    acquired artifact. The production acquisition path fetches the Submissions
+    document, the filing index, the primary document and the XBRL instance for
+    the FY and current accessions only; it does **not** fetch the prior original
+    filing named here, and nothing in this repository binds that accession to
+    bytes it retrieved itself. Consequently a valid proof means "the Company
+    Facts payload contains a self-consistent own-filing observation for the prior
+    YTD period", never "the prior filing was independently retrieved and
+    authenticated". A signed proof digest is a MAC over this claim; it is not
+    source authentication.
     """
 
     prior_fy_start: date

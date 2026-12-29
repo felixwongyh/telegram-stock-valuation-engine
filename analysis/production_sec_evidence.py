@@ -36,9 +36,15 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from analysis.metric_reconciliation import ALLOWED_SEC_CONCEPTS, CanonicalMetric
 from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
 from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+from analysis.sec_trust import (
+    SecTrustConfigError,
+    SecTrustPolicy,
+    resolve_sec_trust_policy,
+)
 from analysis.sec_ttm_integration import TtmIntegrationMode, select_triple_and_compose
 from analysis.ttm_production_identity import (
     ProductionIssuanceContext,
+    trust_bundle_from_evidence,
     ProductionRequestIdentity,
     _acquirer_state,
     _issue_test_capability,
@@ -73,6 +79,8 @@ class ProductionSecEvidenceConfig:
     mode: ProductionSecEvidencePolicy
     raw_value: str
     legacy_allowed: bool = False
+    #: T339 scaffolding: OFF or SHADOW only. REQUIRED is unreachable.
+    trust_policy: SecTrustPolicy = SecTrustPolicy.OFF
 
     @property
     def enforced(self) -> bool:
@@ -89,6 +97,9 @@ class ProductionSecEvidenceBuild:
     fiscal_progression_ok: bool
     request_identity: ProductionRequestIdentity
     notes: tuple[str, ...] = ()
+    #: Canonical trust-bundle digest bound into a production (v4) capability.
+    #: Empty on the test-only issuance path, which never authorizes production.
+    trust_bundle_sha256: str = ""
 
 
 #: Existing canonical revenue concept precedence (mirrors the M3 composer).
@@ -112,8 +123,19 @@ def load_production_sec_evidence_config(
 
     Default: ``REQUIRED``. Unknown or conflicting values raise; they never
     become the legacy path.
+
+    A malformed or reserved trust policy (``SecTrustConfigError``) is surfaced as
+    the same :class:`ProductionSecEvidenceConfigError` the Pipeline already
+    refuses on, so no configuration error can escape the production pipeline as
+    an unhandled exception. ``REQUIRED`` remains unreachable.
     """
     env = os.environ if environ is None else environ
+    try:
+        trust_policy = resolve_sec_trust_policy(env).policy
+    except SecTrustConfigError as exc:
+        raise ProductionSecEvidenceConfigError(
+            f"SEC trust policy configuration is invalid: {exc}"
+        ) from exc
     raw = str(env.get(ENV_SEC_EVIDENCE_ENFORCEMENT, "") or "").strip()
     allow_raw = str(env.get(ENV_ALLOW_LEGACY_SEC_EVIDENCE, "") or "").strip()
     allow = False
@@ -132,14 +154,18 @@ def load_production_sec_evidence_config(
                 f"{ENV_ALLOW_LEGACY_SEC_EVIDENCE} is only valid with "
                 f"{ENV_SEC_EVIDENCE_ENFORCEMENT}=DISABLED"
             )
-        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
+        return ProductionSecEvidenceConfig(
+            ProductionSecEvidencePolicy.REQUIRED, raw, trust_policy=trust_policy
+        )
     value = raw.lower()
     if value in _TRUTHY:
         if allow:
             raise ProductionSecEvidenceConfigError(
                 f"{ENV_ALLOW_LEGACY_SEC_EVIDENCE} contradicts REQUIRED SEC enforcement"
             )
-        return ProductionSecEvidenceConfig(ProductionSecEvidencePolicy.REQUIRED, raw)
+        return ProductionSecEvidenceConfig(
+            ProductionSecEvidencePolicy.REQUIRED, raw, trust_policy=trust_policy
+        )
     if value in _FALSY:
         if not allow:
             raise ProductionSecEvidenceConfigError(
@@ -147,7 +173,8 @@ def load_production_sec_evidence_config(
                 f"opt-in {ENV_ALLOW_LEGACY_SEC_EVIDENCE}=1"
             )
         return ProductionSecEvidenceConfig(
-            ProductionSecEvidencePolicy.DISABLED, raw, legacy_allowed=True
+            ProductionSecEvidencePolicy.DISABLED, raw, legacy_allowed=True,
+            trust_policy=trust_policy,
         )
     raise ProductionSecEvidenceConfigError(
         f"{ENV_SEC_EVIDENCE_ENFORCEMENT}={raw!r} is not a recognised policy; "
@@ -330,7 +357,15 @@ class _ConstituentBoundAcquirer:
 
 def _raw_fetch(client: Any) -> Callable[[str], bytes]:
     def fetch(url: str) -> bytes:
-        outcome = client.fetch_raw(url)
+        bounded = getattr(client, "fetch_raw_bounded", None)
+        if callable(bounded):
+            from data.sec_edgar_client import DEFAULT_MAX_RAW_BYTES
+
+            outcome = bounded(url, max_bytes=DEFAULT_MAX_RAW_BYTES)
+        else:
+            # Injected test doubles may predate the bounded API. The production
+            # SecEdgarClient always takes the bounded branch above.
+            outcome = client.fetch_raw(url)
         if not getattr(outcome, "ok", False) or getattr(outcome, "body", None) is None:
             status = getattr(getattr(outcome, "status", None), "value", "UNKNOWN")
             raise ProductionSecEvidenceUnavailable(
@@ -371,9 +406,9 @@ def build_production_sec_evidence_requirement(
     request_identity = issuance_context.request_identity
     if client is None:
         try:
-            from data.sec_edgar_client import SecEdgarClient
+            from data.sec_edgar_client import build_production_sec_client
 
-            client = SecEdgarClient()
+            client = build_production_sec_client()
         except Exception as exc:  # noqa: BLE001 - no client is a refusal
             raise ProductionSecEvidenceUnavailable(
                 "SEC_CLIENT_UNAVAILABLE", f"SEC client unavailable: {type(exc).__name__}"
@@ -468,6 +503,33 @@ def build_production_sec_evidence_requirement(
     _proof_digest = fiscal_proof_digest(
         getattr(_fiscal_comp, "fiscal_progression_proof", None)
     )
+    # Production issuance binds a trust bundle over the artifacts the Gate will
+    # independently re-derive. The acquisition goes through the same memoizing
+    # acquirer the Gate uses, so both sides observe one acquisition (no TOCTOU)
+    # while each computes the digest itself. A failure here is a refusal: a
+    # capability is never minted over a partial artifact set.
+    bundle_digest = ""
+    if not client_was_supplied:
+        evidences = []
+        for constituent in tuple(getattr(_fiscal_comp, "constituents", ()) or ()):
+            evidence = acquirer.acquire(
+                constituent.cik, constituent.accession_number,
+            )
+            if not getattr(evidence, "ok", False):
+                raise ProductionSecEvidenceUnavailable(
+                    "SEC_TRUST_BUNDLE_UNAVAILABLE",
+                    "SEC artifact acquisition failed for the trust bundle: "
+                    f"{getattr(getattr(evidence, 'refusal_code', None), 'value', 'UNKNOWN')}",
+                )
+            evidences.append(evidence)
+        try:
+            bundle_digest = trust_bundle_from_evidence(source_sha256, evidences)
+        except Exception as exc:  # noqa: BLE001 - no complete bundle is a refusal
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_TRUST_BUNDLE_UNAVAILABLE",
+                f"trust bundle cannot be derived: {type(exc).__name__}: {exc}",
+            ) from exc
+
     acquirer_state = _acquirer_state(acquirer)
     issuance_context.acquirer_id = id(acquirer)
     acquirer_token_hash = hashlib.sha256(
@@ -492,6 +554,7 @@ def build_production_sec_evidence_requirement(
             composition, request_identity, source_bytes, source_sha256,
             acquirer_state, issuance_context.nonce, acquirer_token_hash,
             issuance_context.acquirer_id, fiscal_proof_digest=_proof_digest,
+            trust_bundle_sha256=bundle_digest,
         ))
         capability = ProductionTtmCapability(
             mac=mac, epoch=epoch, request_identity=request_identity,
@@ -499,6 +562,7 @@ def build_production_sec_evidence_requirement(
             acquirer_state=acquirer_state,
             acquirer_token_hash=acquirer_token_hash, test_only=False,
             fiscal_proof_digest=_proof_digest,
+            trust_bundle_sha256=bundle_digest,
         )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
@@ -518,6 +582,7 @@ def build_production_sec_evidence_requirement(
         composition=composition,
         fiscal_progression_ok=fiscal_ok,
         request_identity=request_identity,
+        trust_bundle_sha256=bundle_digest,
         notes=(
             "SEC evidence requirement ENABLED from actual Company Facts",
             "process-local attestation only; SEC origin not authenticated",

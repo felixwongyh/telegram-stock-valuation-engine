@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import dataclasses
 import json
 from types import SimpleNamespace
 
 import pytest
 
 from analysis import sec_artifact_signer as signer
+import analysis.ttm_production_identity as ttm_ident
 from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
-from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
+from analysis.sec_evidence_gate import SecEvidencePolicy
 from analysis.model_agreement import ModelAgreementAnalyzer
 from classification.classifier import BusinessClassifier
 from config import SolverStatus
@@ -19,6 +21,8 @@ from models.base import ValuationResult
 from models.reverse_dcf import ReverseDCFModel
 from reporting.dashboard import ValuationReportBuilder
 from telegram_bot.telegram_bot import ValuationPipeline
+
+import tests._t333s_production_fixture as _PF
 
 CIK = "789019"
 ACC = "0001193125-26-436133"
@@ -60,17 +64,27 @@ def _comp(value):
 
 
 def _req(data, *, fail=None, value=None, fiscal=True):
-    return SecEvidenceRequirement(
-        policy=SecEvidencePolicy.ENABLED,
-        composition_with_selection=_comp(data.ttm.revenue if value is None else value),
-        acquirer=SecEvidenceAcquirer(_fetch(fail=fail)),
-        fiscal_progression_ok=fiscal,
-    )
+    # T333: production baseline must be a real exact-calendar requirement with
+    # FY/CUR/PY selections + MAC-bound capability; a bare composition is refused.
+    req = _PF.production_requirement(data)
+    if fiscal is False:
+        req = _PF.replace(req, fiscal_progression_ok=False)
+    if value is not None:
+        comp = req.composition_with_selection.composition.composition
+        new_cws = SimpleNamespace(
+            composition=SimpleNamespace(composition=dataclasses.replace(comp, value=float(value))),
+            selections=req.composition_with_selection.selections,
+        )
+        req = _PF.replace(req, composition_with_selection=new_cws)
+    if fail:
+        req = _PF.replace(req, acquirer=SecEvidenceAcquirer(_fetch(fail=fail)))
+    return req
 
 
-def _actual(data, req):
+def _actual(data, req, ctx=None):
     return ReverseDCFModel().calculate(
-        data, BusinessClassifier().classify(data), sec_evidence=req
+        data, BusinessClassifier().classify(data), sec_evidence=req,
+        sec_request_context=_PF.context(req) if ctx is None else ctx,
     )
 
 
@@ -145,6 +159,13 @@ def _run(monkeypatch, msft_data, seams, *, requirement, results,
         sec_mod, "build_production_sec_evidence_requirement",
         lambda *a, **k: SimpleNamespace(requirement=requirement),
     )
+    # Bind the pipeline's freshly-created issuance context to the requirement's
+    # own context so a genuine production capability verifies across the run.
+    _ctx = _PF.context(requirement)
+    if _ctx is not None:
+        monkeypatch.setattr(
+            ttm_ident, "new_production_issuance_context", lambda **k: _ctx
+        )
     working_data = copy.deepcopy(msft_data)
     monkeypatch.setattr(data_pkg, "YahooFinanceProvider", lambda: _FakeYF(working_data))
     monkeypatch.setattr(
@@ -172,12 +193,26 @@ def test_canonical_valid_numeric_is_rendered(monkeypatch, msft_data, seams):
 
 
 def test_canonical_failing_sec_is_refused(monkeypatch, msft_data, seams):
-    req = _req(msft_data, fail="/submissions/")
+    # T335 (A3): genuine acquisition failure with the capability binding intact.
+    req = _PF.failing_acquisition_requirement(msft_data)
     text, captured = _run(
         monkeypatch, msft_data, seams,
         requirement=req, results={"ReverseDCF": _forged(msft_data)},
     )
     assert "SEC EVIDENCE REFUSAL" in text
+    assert "SEC_EVIDENCE_REJECTED" in text
+    assert "REPORT" not in text
+
+
+def test_acquirer_binding_mismatch_is_refused(monkeypatch, msft_data, seams):
+    # T335 (A3): swapped acquirer without re-signing = binding mismatch.
+    req = _PF.acquirer_replaced_requirement(msft_data)
+    text, _captured = _run(
+        monkeypatch, msft_data, seams,
+        requirement=req, results={"ReverseDCF": _forged(msft_data)},
+    )
+    assert "SEC EVIDENCE REFUSAL" in text
+    assert "TTM_ACQUIRER_MISMATCH" in text
     assert "REPORT" not in text
 
 
@@ -320,7 +355,12 @@ def test_invalid_requirement_mutated_valid_by_router_is_refused(monkeypatch, msf
 def test_model_mutating_valid_composition_is_refused(monkeypatch, msft_data, seams):
     req = _req(msft_data)
     def mutate(data, profile, kwargs):
-        kwargs["sec_evidence"].composition_with_selection.composition.composition.value = 0.0
+        # composition is a frozen dataclass; a determined model mutates via
+        # object.__setattr__ so the requirement-state fingerprint guard is exercised.
+        object.__setattr__(
+            kwargs["sec_evidence"].composition_with_selection.composition.composition,
+            "value", 0.0,
+        )
     text, captured = _run(
         monkeypatch, msft_data, seams,
         requirement=req, results={"ReverseDCF": _actual(msft_data, req)},

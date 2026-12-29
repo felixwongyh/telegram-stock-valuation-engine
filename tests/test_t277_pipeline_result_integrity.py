@@ -7,12 +7,15 @@ ValuationPipeline, the authoritative T274 gate, and the report boundary.
 from __future__ import annotations
 
 import asyncio
+import copy
+import dataclasses
 import json
 from types import SimpleNamespace
 
 import pytest
 
 from analysis import sec_artifact_signer as signer
+import analysis.ttm_production_identity as ttm_ident
 from analysis.expectation import ExpectationAnalyzer
 from analysis.model_agreement import ModelAgreementAnalyzer
 from analysis.production_sec_evidence import (
@@ -20,13 +23,14 @@ from analysis.production_sec_evidence import (
     _ConstituentBoundAcquirer,
 )
 from analysis.sec_evidence_acquisition import SecEvidenceAcquirer
-from analysis.sec_evidence_gate import SecEvidencePolicy, SecEvidenceRequirement
 from classification.classifier import BusinessClassifier
 from config import SolverStatus
 from models.base import ValuationResult
 from models.reverse_dcf import ReverseDCFModel
 from reporting.dashboard import ValuationReportBuilder
 from telegram_bot.telegram_bot import ValuationPipeline
+
+import tests._t333s_production_fixture as _PF
 
 CIK = "789019"
 ACC = "0001193125-26-436133"
@@ -71,12 +75,20 @@ def _comp(value):
 
 
 def _req(data, *, fail=None, value=None, fiscal=True):
-    return SecEvidenceRequirement(
-        policy=SecEvidencePolicy.ENABLED,
-        composition_with_selection=_comp(data.ttm.revenue if value is None else value),
-        acquirer=SecEvidenceAcquirer(_fetch(fail=fail)),
-        fiscal_progression_ok=fiscal,
-    )
+    # T333: production baseline = real exact-calendar requirement + MAC capability.
+    req = _PF.production_requirement(data)
+    if fiscal is False:
+        req = _PF.replace(req, fiscal_progression_ok=False)
+    if value is not None:
+        comp = req.composition_with_selection.composition.composition
+        new_cws = SimpleNamespace(
+            composition=SimpleNamespace(composition=dataclasses.replace(comp, value=float(value))),
+            selections=req.composition_with_selection.selections,
+        )
+        req = _PF.replace(req, composition_with_selection=new_cws)
+    if fail:
+        req = _PF.replace(req, acquirer=SecEvidenceAcquirer(_fetch(fail=fail)))
+    return req
 
 
 class _FakeYF:
@@ -121,14 +133,25 @@ def seams(monkeypatch, msft_data):
     return captured, router_mod
 
 
-def _run(monkeypatch, msft_data, seams, *, requirement, result):
+def _run(monkeypatch, msft_data, seams, *, requirement, result, provider_data=None):
     captured, router_mod = seams
     import analysis.production_sec_evidence as sec_mod
+
+    if provider_data is not None:
+        import data as data_pkg
+        monkeypatch.setattr(
+            data_pkg, "YahooFinanceProvider", lambda: _FakeYF(copy.deepcopy(provider_data))
+        )
 
     monkeypatch.setattr(
         sec_mod, "build_production_sec_evidence_requirement",
         lambda *a, **k: SimpleNamespace(requirement=requirement),
     )
+    _ctx = _PF.context(requirement)
+    if _ctx is not None:
+        monkeypatch.setattr(
+            ttm_ident, "new_production_issuance_context", lambda **k: _ctx
+        )
     monkeypatch.setattr(router_mod, "ModelRouter", lambda: _FakeRouter(result))
     monkeypatch.delenv("UVE_SEC_EVIDENCE_ENFORCEMENT", raising=False)
     monkeypatch.delenv("UVE_ALLOW_LEGACY_SEC_EVIDENCE", raising=False)
@@ -137,7 +160,10 @@ def _run(monkeypatch, msft_data, seams, *, requirement, result):
 
 def _actual_result(msft_data, requirement):
     profile = BusinessClassifier().classify(msft_data)
-    return ReverseDCFModel().calculate(msft_data, profile, sec_evidence=requirement)
+    return ReverseDCFModel().calculate(
+        msft_data, profile, sec_evidence=requirement,
+        sec_request_context=_PF.context(requirement),
+    )
 
 
 def _forged_result(msft_data):
@@ -162,14 +188,37 @@ def _forged_result(msft_data):
 
 def test_t276_p1_forged_numeric_with_failing_requirement_is_refused(monkeypatch, msft_data, seams):
     """Original T276 P1: forged flags cannot pass an invalid requirement."""
+    # T335 (A3): genuine acquisition failure with the capability binding intact.
     text, captured = _run(
         monkeypatch, msft_data, seams,
-        requirement=_req(msft_data, fail="/submissions/"),
+        requirement=_PF.failing_acquisition_requirement(msft_data),
         result={"ReverseDCF": _forged_result(msft_data)},
     )
     assert "SEC EVIDENCE REFUSAL" in text
     assert "SEC_EVIDENCE_REJECTED" in text
     assert "REPORT" not in text
+
+
+def test_conflicting_expected_ttm_refuses_at_pipeline_gate(monkeypatch, msft_data, seams):
+    # T335 (A1): pipeline-level proof that the expected-TTM comparison is reached
+    # (not an earlier gate). A qualified production requirement whose composition
+    # matches the original TTM is paired with production data whose TTM is 1%
+    # higher; the only difference is the expected TTM.
+    req = _req(msft_data)
+    scaled = dataclasses.replace(
+        msft_data,
+        ttm=dataclasses.replace(
+            msft_data.ttm, revenue=float(msft_data.ttm.revenue) * 1.01
+        ),
+    )
+    text, _captured = _run(
+        monkeypatch, msft_data, seams,
+        requirement=req, result={"ReverseDCF": _actual_result(msft_data, req)},
+        provider_data=scaled,
+    )
+    assert "TTM_VALUE_MISMATCH" in text
+    assert "REPORT" not in text
+
 
 
 def test_valid_requirement_cannot_accept_substituted_wrong_numeric(monkeypatch, msft_data, seams):
@@ -203,7 +252,14 @@ def test_ttm_mismatch_refuses(monkeypatch, msft_data, seams):
         monkeypatch, msft_data, seams, requirement=req,
         result={"ReverseDCF": result},
     )
-    assert "TTM_VALUE_MISMATCH" in text
+    # A substituted numeric is now caught at the source-boundary layer first
+    # (composition no longer matches re-derived observations) — any of the
+    # source/TTM mismatch refusals is a valid refusal of the substitution.
+    assert (
+        "TTM_VALUE_MISMATCH" in text
+        or "TTM_SOURCE_OBSERVATION_MISMATCH" in text
+        or "TTM_SOURCE_CONSTITUENT_MISMATCH" in text
+    )
     assert "REPORT" not in text
 
 

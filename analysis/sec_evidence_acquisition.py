@@ -79,6 +79,13 @@ class AcquiredSecEvidence:
     #: so the TTM fact verifier can re-parse the artifact at gate time; they are
     #: never a caller-supplied value.
     instance_bytes: bytes = b""
+    #: Digest of the exact Submissions payload this acquisition was resolved
+    #: against (also bound inside the artifact bindings).
+    submissions_sha256: str = ""
+    #: Digest of the exact filing index (``index.json``) used to select the XBRL
+    #: instance. Retained so the trust bundle can bind it: the index is the only
+    #: acquired artifact whose digest is not otherwise carried on a binding.
+    index_sha256: str = ""
     refusal_code: Optional[AcquisitionRefusal] = None
     reason: str = ""
     evidence: Tuple[str, ...] = field(default_factory=tuple)
@@ -275,6 +282,8 @@ class SecEvidenceAcquirer:
             primary_document=primary_document, instance_document=instance_name,
             primary_binding=primary.binding, instance_binding=instance.binding,
             instance_bytes=bytes(instance_bytes),
+            submissions_sha256=_binding._sha256(sub_bytes),
+            index_sha256=_binding._sha256(index_bytes),
             evidence=(
                 f"submissions_source={source}",
                 "primary_document_bound",

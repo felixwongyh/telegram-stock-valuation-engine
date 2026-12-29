@@ -1,0 +1,10 @@
+[req]
+distinguished_name=dn
+req_extensions=req_ext
+prompt=no
+[dn]
+CN=wrong.example
+[req_ext]
+subjectAltName=@alt
+[alt]
+DNS.1=wrong.example

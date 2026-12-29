@@ -354,10 +354,16 @@ def build_filing_identity(
 
 
 def _default_sec_client() -> Optional[Any]:
+    """Production SEC client, built through the one transport-resolution factory.
+
+    ``build_production_sec_client`` resolves ``UVE_SEC_TLS_PROFILE`` and raises on
+    a missing/invalid controlled configuration; that is a fail-closed refusal
+    (``None``), never a silent fallback to an ambient-trust client.
+    """
     try:
-        from data.sec_edgar_client import SecEdgarClient
-        return SecEdgarClient()
-    except Exception:  # noqa: BLE001 - missing fair-access contact → fail closed
+        from data.sec_edgar_client import build_production_sec_client
+        return build_production_sec_client()
+    except Exception:  # noqa: BLE001 - missing contact / invalid TLS → fail closed
         return None
 
 
