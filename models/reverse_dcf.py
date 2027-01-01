@@ -257,18 +257,37 @@ def _non_finite_outputs(
 
 
 
-def _is_synthetic_source(data: Any) -> bool:
-    """True for the frozen demo fixtures, whose dates and provenance are fixed.
+#: ``DataSource.SYNTHETIC``'s wire value. Kept as text only so a record that
+#: round-tripped through JSON (which turns the enum into its string) is still
+#: recognised; the enum identity is checked first.
+_DEMO_SOURCE_VALUE = "synthetic demo data"
 
-    Synthetic data is not a production input: it is a documented annual clone
-    whose TTM carries ``period_end="TTM"``. Treating its missing construction
-    provenance as a defect would refuse every demo solve; treating *production*
-    missing provenance as a defect is the whole point of clause 14, so the two
-    are separated here instead of being guessed inside the gate.
+
+def _is_demo_input(data: Any) -> bool:
+    """True when the record declares itself demo/synthetic input.
+
+    This marker can only ever *remove* authority (T362 / F-4). A demo input is
+    capped at ``APPROXIMATE`` and is refused by the final qualification gate; it
+    can never reach ``SOLVED``, whether the flag is set honestly, forged onto a
+    production record, or cleared from a demo one. Clearing it buys nothing,
+    because the production clauses are proved from the data itself (quarterly
+    rows that recompute, a statement-verified share count) and a synthetic
+    fixture has neither.
+
+    Both the typed enum and its wire value are accepted so the flag survives a
+    JSON round trip, but the polarity is what matters: this is a refusal signal,
+    not a permission.
     """
     source = getattr(data, "source", None)
+    try:
+        from config import DataSource
+
+        if source is DataSource.SYNTHETIC:
+            return True
+    except Exception:  # noqa: BLE001 - a missing enum must not break the solve
+        pass
     value = str(getattr(source, "value", source) or "")
-    return value.strip().lower() == "synthetic demo data"
+    return value.strip().lower() == _DEMO_SOURCE_VALUE
 
 
 def _valuation_reference_date(data: Any) -> Any:
@@ -1465,6 +1484,10 @@ class ReverseDCFModel(ValuationModel):
         # demotes: a status that claims SOLVED but cannot prove every clause is
         # reported as APPROXIMATE with the failing conditions named, so a reader
         # sees *why* the claim was withdrawn rather than a silent downgrade.
+        # T362 / F-4: a demo input is a *refusal signal*, never a licence. It
+        # cannot relax clause 14 (there is no such flag any more); it can only
+        # cap the outcome below SOLVED and make the final gate refuse.
+        _demo_input = _is_demo_input(data)
         if status is SolverStatus.SOLVED:
             from models.solved_eligibility import (
                 check_solved_eligibility,
@@ -1496,14 +1519,6 @@ class ReverseDCFModel(ValuationModel):
             # T360 / F-2: the denominator is verified against the source
             # statements, not against a market cap derived from it.
             _share_audit = verify_share_count_value(data, ttm, shares=shares)
-            # Frozen demo fixtures carry no construction provenance (their TTM
-            # is a documented annual clone) and are not production inputs, so
-            # the clause is recorded as unverified rather than failed.
-            _synthetic_source = _is_synthetic_source(data)
-            # Only a frozen demo fixture may carry no construction provenance.
-            # The policy is serialized with the evidence so the final gate can
-            # re-read the *decision* instead of inferring it from the booleans.
-            _ttm_provenance["unknown_provenance_allowed"] = bool(_synthetic_source)
             eligibility = check_solved_eligibility(
                 price=price,
                 shares=shares,
@@ -1536,7 +1551,6 @@ class ReverseDCFModel(ValuationModel):
                 # audited (no quarterly rows) falls to clause 14.
                 ttm_provenance=_ttm_provenance,
                 ttm_integrity=_ttm_integrity,
-                allow_unknown_ttm_provenance=_synthetic_source,
                 share_count_audit=_share_audit,
             )
             breakdown["currency_mismatch"] = currency_mismatch
@@ -1553,12 +1567,25 @@ class ReverseDCFModel(ValuationModel):
                 "net_debt_verified": _claims["net_debt_verified"],
                 "missing_bridge_inputs": _claims["missing_inputs"],
                 "ttm_provenance": _ttm_provenance,
+                # A demo/synthetic input is never production evidence. Recorded
+                # so the final gate can refuse it even if a serialized record
+                # claims a production-looking source (T362 / F-4). The flag only
+                # ever denies; it grants nothing.
+                "demo_input": bool(_demo_input),
                 "ttm_window": {
                     "quarters_available": _ttm_integrity["quarters_available"],
                     "window_end": _ttm_integrity["window_end"],
+                    "audited_window_end": _ttm_integrity["audited_window_end"],
+                    "ttm_period_end": _ttm_integrity["ttm_period_end"],
+                    "label_contradicts_window": _ttm_integrity[
+                        "label_contradicts_window"
+                    ],
                     "latest_quarter_end": _ttm_integrity["latest_quarter_end"],
                     "lags_latest_quarter": _ttm_integrity["lags_latest_quarter"],
                     "omitted_quarters": _ttm_integrity["omitted_quarters"],
+                    "ambiguous_period_rows": _ttm_integrity[
+                        "ambiguous_period_rows"
+                    ],
                     "blocking_codes": _ttm_integrity["blocking_codes"],
                 },
             }
@@ -1572,13 +1599,22 @@ class ReverseDCFModel(ValuationModel):
                 # booleans. Serialized as one block because the final
                 # qualification gate receives this dict verbatim.
                 "evidence": {
+                    "demo_input": bool(_demo_input),
                     "ttm_provenance": _ttm_provenance,
                     "ttm_window": {
                         "quarters_available": _ttm_integrity["quarters_available"],
                         "window_end": _ttm_integrity["window_end"],
+                        "audited_window_end": _ttm_integrity["audited_window_end"],
+                        "ttm_period_end": _ttm_integrity["ttm_period_end"],
+                        "label_contradicts_window": _ttm_integrity[
+                            "label_contradicts_window"
+                        ],
                         "latest_quarter_end": _ttm_integrity["latest_quarter_end"],
                         "lags_latest_quarter": _ttm_integrity["lags_latest_quarter"],
                         "omitted_quarters": _ttm_integrity["omitted_quarters"],
+                        "ambiguous_period_rows": _ttm_integrity[
+                            "ambiguous_period_rows"
+                        ],
                         "blocking_codes": _ttm_integrity["blocking_codes"],
                     },
                     "ttm_recompute": {
@@ -1613,6 +1649,15 @@ class ReverseDCFModel(ValuationModel):
                 )
                 if not applicable:
                     status = SolverStatus.MODEL_INELIGIBLE
+                elif _demo_input:
+                    # A demo/synthetic record is not production evidence. It may
+                    # still show a number for display, but never as a solve
+                    # (T362 / F-4). This branch can only demote.
+                    status = SolverStatus.APPROXIMATE
+                    notes.append(
+                        "⚠️ 演示/合成数据输入：生产真实性条款不适用，结果最高仅为"
+                        " APPROXIMATE，不构成生产 SOLVED 结论。"
+                    )
                 elif _authenticity_failed:
                     status = SolverStatus.DATA_AUTHENTICITY_UNVERIFIED
                     breakdown["rejected_implied_revenue_cagr"] = breakdown.get(
@@ -1622,7 +1667,25 @@ class ReverseDCFModel(ValuationModel):
                 else:
                     status = SolverStatus.APPROXIMATE
 
-        if status is SolverStatus.SOLVED:
+        if status is SolverStatus.SOLVED and _demo_input:
+            # A demo/synthetic record is display data, not a production
+            # observation: it never carries a SOLVED claim, even when the
+            # production clauses happen to be satisfiable by the values it was
+            # built from (T362 / F-4). This can only demote.
+            status = SolverStatus.APPROXIMATE
+            notes.append(
+                "⚠️ 演示/合成数据输入：生产真实性条款不适用，结果最高仅为"
+                " APPROXIMATE，不构成生产 SOLVED 结论。"
+            )
+
+        # The economic gate is about the *numbers*, not the input's provenance,
+        # so a demo result that would otherwise have been SOLVED still faces it:
+        # demoting the status must not also excuse an economically unsound
+        # figure from scrutiny (that would quietly turn a refusal into a
+        # displayable value).
+        if status is SolverStatus.SOLVED or (
+            status is SolverStatus.APPROXIMATE and _demo_input
+        ):
             economic_failures = self._economic_solved_gate(
                 base_fcf=base_fcf,
                 fcf_reconciliation_gap=_fcf_recon_gap,

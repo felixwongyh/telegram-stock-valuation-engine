@@ -35,10 +35,18 @@ logging.disable(logging.CRITICAL)
 
 @pytest.fixture(scope="module")
 def base():
+    """A production-shaped record (T362): demo input can no longer reach SOLVED.
+
+    The control cases in this module assert that *clean* inputs solve, so the
+    record must be one the production path can accept - declared production
+    source and the four quarterly rows the TTM is summed from.
+    """
+    from tests._production_shape import production_shaped
+
     d = DataValidator.validate(
         FinancialNormalizer.normalize_all(SyntheticDataProvider().get_financial_data("AAPL"))
     )
-    return d, BusinessClassifier().classify(d)
+    return production_shaped(d), BusinessClassifier().classify(d)
 
 
 def _calc(base, mutate):

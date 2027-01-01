@@ -362,12 +362,41 @@ def _context(*, revenue=None, shares=None, fcf=None, cutoff=CUTOFF, data=None, a
 # "value binding" check passes for a genuinely-qualified context.
 # ---------------------------------------------------------------------------
 
+_QUARTER_ENDS = ("2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31")
+_QUARTER_SUMMED = (
+    "revenue", "gross_profit", "operating_income", "ebit", "ebitda", "net_income",
+    "depreciation_amortization", "capex", "operating_cash_flow", "free_cash_flow",
+    "interest_expense", "income_tax", "stock_based_compensation",
+)
+
+
 def _model_data(revenue=383_285_000_000.0, shares=15_200_000_000.0):
+    from config import DataSource
     from data import DataValidator, FinancialNormalizer, SyntheticDataProvider
+    from data.models import FinancialStatement
 
     data = SyntheticDataProvider().get_financial_data("AAPL")
     data = FinancialNormalizer.normalize_all(data)
     data = DataValidator.validate(data)
+    # T362 / F-4: a demo-shaped record (annual clone, no quarterly rows) can
+    # never reach SOLVED any more, so the "real model execution" fixture is
+    # production-shaped: a declared production source and the four quarterly
+    # rows the TTM is summed from. The values still sum to the qualified
+    # evidence figures, so a valid context binds exactly as before.
+    data.source = DataSource.YAHOO_FINANCE
+    quarters = []
+    for end in _QUARTER_ENDS:
+        stmt = FinancialStatement(
+            period_end=end, period_type="quarterly",
+            currency=data.ttm.currency, shares_outstanding=shares,
+        )
+        for name in _QUARTER_SUMMED:
+            value = getattr(data.ttm, name, None)
+            setattr(stmt, name, None if value is None else float(value) / 4.0)
+        stmt.revenue = revenue / 4.0
+        quarters.append(stmt)
+    data.quarterly_income = quarters
+    data.ttm = FinancialNormalizer.compute_ttm_from_quarters(quarters)
     # Align TTM to the qualified evidence values so a valid context binds.
     data.ttm.revenue = revenue
     data.ttm.shares_outstanding = shares

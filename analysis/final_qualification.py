@@ -691,11 +691,17 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
     carry no provenance at all. Neither may reach SOLVED, so the evidence is
     re-read here instead of being trusted through the booleans.
 
-    The gate checks *agreement*, not policy: a four-quarter construction must
-    show its arithmetic and a clean window; a construction the model explicitly
-    declared unauditable (frozen demo fixtures cannot carry provenance) must
-    carry that declaration and must not be contradicted by a failed
-    recomputation. An annual fallback is refused unconditionally.
+    The gate re-derives the verdict from evidence, never from a flag (T362 /
+    F-4):
+
+    * a demo/synthetic input is refused outright - it is display data, not a
+      production observation, whatever source string the record carries;
+    * a four-quarter construction must show its arithmetic (a successful
+      recomputation), no annual evidence, no imputed consumed field, and a
+      window with no blocking finding;
+    * an annual fallback is refused unconditionally;
+    * an unknown construction is refused: there is no serialized boolean that
+      can turn "nothing says how this figure was built" into evidence.
 
     Returns ``(code, detail)`` for the first contradiction, or ``None``.
     """
@@ -714,6 +720,16 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             "serialized eligibility carries no authenticity evidence block; "
             "the booleans cannot be verified",
         )
+    if evidence.get("demo_input") is True:
+        # Defense in depth behind the model's own cap: a demo/synthetic record
+        # is not a production observation, so no serialized source string can
+        # qualify it (T362 / F-4).
+        return (
+            "DEMO_INPUT_NOT_QUALIFIABLE",
+            "the serialized evidence marks this input as demo/synthetic; it "
+            "cannot support a production SOLVED claim",
+        )
+
     provenance = _mapping(evidence.get("ttm_provenance"))
     if provenance is None:
         return ("TTM_EVIDENCE_MISSING", "no serialized TTM construction provenance")
@@ -723,6 +739,14 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             "TTM_EVIDENCE_CONTRADICTED",
             "ttm_construction_genuine claims true but the provenance records an "
             "annual fallback",
+        )
+    annual_evidence = list(provenance.get("annual_evidence") or [])
+    if annual_evidence:
+        # Annual evidence contradicts a four-quarter claim whatever ``kind``
+        # says; it is the record admitting the figure came from a full year.
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            f"provenance carries annual evidence {sorted(annual_evidence)}",
         )
 
     share = _mapping(evidence.get("share_count"))
@@ -739,17 +763,12 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
         )
 
     if kind != TTM_PROVENANCE_QUARTERLY_SUM:
-        allowed = provenance.get("unknown_provenance_allowed") is True
-        contradicted = provenance.get("verified_against_quarters") is False
-        if not allowed or contradicted:
-            return (
-                "TTM_EVIDENCE_CONTRADICTED",
-                f"ttm_construction_genuine claims true but provenance kind={kind!r}"
-                f" (declared_unauditable={allowed}, contradicted={contradicted})",
-            )
-        # Declared-unauditable construction: there is no window to audit, and
-        # clause 14/15 recorded it as unverified. Nothing further to reconcile.
-        return None
+        # No serialized flag can rescue an unproven construction (T362 / F-4).
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            "ttm_construction_genuine claims true but the provenance kind is "
+            f"{kind!r}, not {TTM_PROVENANCE_QUARTERLY_SUM!r}",
+        )
 
     if provenance.get("verified_against_quarters") is not True:
         return (
@@ -776,6 +795,20 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
         return (
             "TTM_WINDOW_BLOCKING",
             f"window audit carries blocking findings {blocking}",
+        )
+    if window.get("label_contradicts_window") is True:
+        return (
+            "TTM_PERIOD_LABEL_CONTRADICTS_WINDOW",
+            "the TTM period label claims a later period than the audited "
+            f"window ({window.get('ttm_period_end')!r} vs "
+            f"{window.get('audited_window_end')!r})",
+        )
+    ambiguous_rows = list(window.get("ambiguous_period_rows") or [])
+    if ambiguous_rows:
+        return (
+            "TTM_PERIOD_METADATA_AMBIGUOUS",
+            f"newer rows carry consumed values with an unreadable period type: "
+            f"{ambiguous_rows}",
         )
     omitted = list(window.get("omitted_quarters") or [])
     if omitted:

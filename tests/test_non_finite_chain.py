@@ -39,10 +39,18 @@ NON_FINITE = (float("nan"), float("inf"), float("-inf"))
 
 @pytest.fixture(scope="module")
 def base():
+    """A production-shaped record (T362): demo input can no longer reach SOLVED.
+
+    The control cases in this module assert that *clean* inputs solve, so the
+    record must be one the production path can accept - declared production
+    source and the four quarterly rows the TTM is summed from.
+    """
+    from tests._production_shape import production_shaped
+
     d = DataValidator.validate(
         FinancialNormalizer.normalize_all(SyntheticDataProvider().get_financial_data("AAPL"))
     )
-    return d, BusinessClassifier().classify(d)
+    return production_shaped(d), BusinessClassifier().classify(d)
 
 
 def _calc(base, mutate=None):
@@ -381,10 +389,16 @@ def test_base_fcf_is_not_a_driver_empirically(base) -> None:
     The mutation stays positive: a zero/negative base is now a hard economic-gate
     refusal, which is a status change, not evidence that the solver consumed it.
     """
+    from tests._production_shape import rebuild_after
+
     data, profile = base
     a = copy.deepcopy(data)
-    b = copy.deepcopy(data)
-    b.ttm.free_cash_flow = data.ttm.free_cash_flow * 2.0
+    b = rebuild_after(
+        copy.deepcopy(data),
+        lambda q: setattr(
+            q, "free_cash_flow", (q.free_cash_flow or 0.0) * 2.0
+        ),
+    )
     ra = ReverseDCFModel().calculate(a, profile)
     rb = ReverseDCFModel().calculate(b, profile)
     assert (ra.breakdown or {}).get("implied_revenue_cagr") == (
@@ -393,9 +407,10 @@ def test_base_fcf_is_not_a_driver_empirically(base) -> None:
 
 
 def test_zero_base_fcf_is_refused_by_the_economic_gate(base) -> None:
+    from tests._production_shape import rebuild_after
+
     data, profile = base
-    b = copy.deepcopy(data)
-    b.ttm.free_cash_flow = 0.0
+    b = rebuild_after(copy.deepcopy(data), lambda q: setattr(q, "free_cash_flow", 0.0))
     rb = ReverseDCFModel().calculate(b, profile)
     assert rb.status in (
         SolverStatus.DATA_INCONSISTENT,

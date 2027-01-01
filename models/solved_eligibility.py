@@ -198,8 +198,6 @@ def _financial_period_fresh(
 
 def _ttm_construction_ok(
     provenance: Optional[dict],
-    *,
-    allow_unknown: bool,
 ) -> tuple[bool, Optional[str]]:
     """Clause 14. Returns ``(ok, unverified_reason)``.
 
@@ -212,9 +210,10 @@ def _ttm_construction_ok(
       the figure was recomputed from the quarterly source rows and matched.
       ``False``, ``None``, a missing key or a malformed value all refuse: the
       claim "this is a four-quarter sum" without the sum is just a claim;
-    * an unknown construction is refused unless the caller declares that the
-      record cannot carry provenance (frozen demo fixtures), and is then
-      recorded as unverified rather than passed.
+    * an unknown construction is refused, full stop (T362 / F-4). There is no
+      caller flag that can turn "nothing says how this figure was built" into
+      evidence: a demo record is capped at APPROXIMATE by the model, and a
+      production record must prove its arithmetic.
     """
     if not provenance:
         # The caller did not evaluate construction provenance. That is not a
@@ -237,8 +236,6 @@ def _ttm_construction_ok(
             # A partial sum: the "year" covers fewer than twelve months.
             return False, None
         return True, None
-    if allow_unknown:
-        return True, "ttm_construction_genuine:unknown_provenance"
     return False, None
 
 
@@ -255,6 +252,11 @@ def _ttm_window_ok(integrity: Optional[dict]) -> tuple[bool, Optional[str]]:
     if not integrity or not integrity.get("quarters_available"):
         return True, "ttm_window_integrity:no_quarterly_rows"
     if not integrity.get("usable"):
+        return False, None
+    if integrity.get("ambiguous_period_rows"):
+        # A newer row carries consumed values but its period type cannot be read
+        # as a quarter, so "is this window current?" has no safe answer
+        # (T362 / F-3). Fail closed; the alternative is pricing a stale year.
         return False, None
     if integrity.get("omitted_quarters"):
         return False, None
@@ -324,7 +326,6 @@ def check_solved_eligibility(
     bridge_verified: bool = True,
     ttm_provenance: Optional[dict] = None,
     ttm_integrity: Optional[dict] = None,
-    allow_unknown_ttm_provenance: bool = False,
     share_count_audit: Optional[dict] = None,
 ) -> EligibilityResult:
     """Evaluate the ten SOLVED conditions.
@@ -392,9 +393,7 @@ def check_solved_eligibility(
     checks["ev_bridge_verified"] = bool(bridge_verified)
     # Condition 14/15: what the TTM figure actually is, and whether its window
     # is a real four-quarter run (T358 / B1 + B2).
-    ttm_ok, ttm_unverified = _ttm_construction_ok(
-        ttm_provenance, allow_unknown=allow_unknown_ttm_provenance
-    )
+    ttm_ok, ttm_unverified = _ttm_construction_ok(ttm_provenance)
     window_ok, window_unverified = _ttm_window_ok(ttm_integrity)
     # Condition 16: the denominator the model divides by must be the count a
     # source statement reports, not merely one the market cap tolerates

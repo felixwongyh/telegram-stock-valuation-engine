@@ -216,9 +216,10 @@ def test_share_caliber_tolerance_is_exact(deviation, expected_ok, base_data, pro
 def test_synthetic_dataset_records_freshness_as_unverified(base_data, profile):
     # Synthetic data is frozen by design: its dates never move with the clock,
     # so the clause says "unverifiable" instead of manufacturing a failure.
+    # T362 / F-4: a demo input is display data, so it is capped below SOLVED.
     result = _run(base_data, profile)
 
-    assert result.status is SolverStatus.SOLVED
+    assert result.status is SolverStatus.APPROXIMATE
     assert "financial_period_fresh:no_valuation_date" in _eligibility(result)["unverified"]
 
 

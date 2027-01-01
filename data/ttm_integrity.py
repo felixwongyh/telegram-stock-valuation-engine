@@ -254,6 +254,34 @@ TTM_QUARTER_SUM_METHOD = "TTM_SUM_4Q"
 #: Derivation method stamped when the TTM is a copy of the latest annual report.
 TTM_ANNUAL_METHODS = frozenset({"TTM_FROM_LATEST_ANNUAL"})
 
+#: ``period_type`` values that positively identify a standalone quarterly
+#: period. Production inputs (Yahoo timeseries, the frozen 20261123 snapshot)
+#: stamp ``"quarterly"`` on every quarterly row; the rest are vendor spellings
+#: of the same fact. Anything outside this set is *not* coerced into a quarter
+#: (T362 / F-3): a label the code cannot read is not evidence of anything.
+QUARTERLY_PERIOD_TYPES = frozenset({"quarterly", "quarter", "q", "qtr", "3m"})
+#: ``period_type`` values that positively identify a full-year period.
+ANNUAL_PERIOD_TYPES = frozenset(
+    {"annual", "annually", "year", "yearly", "fy", "12m"}
+)
+
+
+def classify_period_type(value: Any) -> str:
+    """Classify a ``period_type`` label: ``quarterly`` / ``annual`` / ``unknown``.
+
+    Never guesses. A missing, empty, misspelled or unrecognised label is
+    ``unknown``, which callers must treat as "the temporal meaning of this row
+    cannot be established" - a fail-closed answer, not a quiet promotion to
+    quarterly.
+    """
+    text = str(value or "").strip().lower()
+    if text in QUARTERLY_PERIOD_TYPES:
+        return "quarterly"
+    if text in ANNUAL_PERIOD_TYPES:
+        return "annual"
+    return "unknown"
+
+
 #: Tight tolerance for "the consumed share count is the one the source states".
 #: Wide enough for rounding between a filing's rounded share count and the
 #: vendor's copy, far too narrow for a different denominator (a 10% substitution
@@ -583,7 +611,11 @@ def check_production_ttm(
     cumulative-YTD shape, any field whose four quarters include a missing value
     (the sum then covers fewer than twelve months while looking ordinary), and a
     window that ends before a newer eligible quarter the dataset already carries
-    (``TTM_STALE_WINDOW`` - pricing a stale year at today's quote is the defect).
+    (``TTM_STALE_WINDOW`` - pricing a stale year at today's quote is the defect),
+    a newer row whose period type cannot be read as a quarter
+    (``TTM_PERIOD_METADATA_AMBIGUOUS``), a window mixing period types
+    (``MIXED_PERIOD_TYPES``), and a ``period_end`` label claiming a period the
+    source rows do not contain (``TTM_PERIOD_LABEL_CONTRADICTS_WINDOW``).
     """
     rows = list(getattr(data, "quarterly_income", None) or [])
     # A dated row with no value in any consumed field is not a statement: it
@@ -618,7 +650,10 @@ def check_production_ttm(
         for finding in report.errors:
             blocking.append({"field": name, **finding.as_dict()})
         for finding in report.warnings:
-            if finding.code == "SUSPECT_CUMULATIVE_YTD":
+            if finding.code in ("SUSPECT_CUMULATIVE_YTD", "MIXED_PERIOD_TYPES"):
+                # Both are refusals, not advice: a window that may be summing
+                # year-to-date rows, or that mixes period types, cannot support
+                # a SOLVED claim (T362 / F-3).
                 blocking.append({"field": name, **finding.as_dict()})
         # A quarter with no value for a summed field silently shortens the year.
         if name != "shares_outstanding":
@@ -644,34 +679,73 @@ def check_production_ttm(
         parsed = _parse(getattr(stmt, "period_end", None))
         if parsed and (newest_quarter is None or parsed > newest_quarter):
             newest_quarter = parsed
-    window_end = None
+    # The window end the *source rows* support. The TTM's own ``period_end``
+    # label is never allowed to move this forward (T362 / F-3): a label is a
+    # string a record can be given, so it may add refusals but never remove one.
+    audited_window_end = None
     if window_ends:
         parsed_ends = sorted(d for d in (_parse(x) for x in window_ends) if d)
-        window_end = parsed_ends[-1] if parsed_ends else None
-    # The audited rows can be newer than the TTM the model actually consumes;
-    # the lag that matters is against the TTM's own window end.
+        audited_window_end = parsed_ends[-1] if parsed_ends else None
     ttm_end = None
     if ttm is not None:
         # ``period_end`` may be "TTM(2026-09-30)" - take the date inside it.
         match = _ANY_DATE.search(str(getattr(ttm, "period_end", "") or ""))
         ttm_end = _parse(match.group(1)) if match else None
-    if ttm_end is not None:
+
+    label_contradicts_window = bool(
+        ttm_end is not None
+        and audited_window_end is not None
+        and ttm_end > audited_window_end
+    )
+    if label_contradicts_window:
+        blocking.append({
+            "field": "*",
+            "code": "TTM_PERIOD_LABEL_CONTRADICTS_WINDOW",
+            "severity": "error",
+            "message": "the TTM claims a period end later than the newest "
+                       "quarter the source rows support",
+            "detail": {
+                "ttm_period_end": ttm_end.isoformat() if ttm_end else None,
+                "audited_window_end": (
+                    audited_window_end.isoformat() if audited_window_end else None
+                ),
+            },
+        })
+
+    # The window the TTM claims, bounded by what the rows can prove. A label
+    # older than the audited window is honoured as the *stale* claim it makes
+    # (the skipped quarters then show up below); a label newer than it is
+    # ignored, because the rows do not contain that period.
+    window_end = audited_window_end
+    if ttm_end is not None and (
+        audited_window_end is None or ttm_end <= audited_window_end
+    ):
         window_end = ttm_end
-    # A row newer than the audited window means the TTM stops short of the
-    # data that exists - a day threshold would miss a single skipped quarter.
-    # Which newer quarters were skipped? Only rows that carry data can make the
-    # window stale; a row with none of the consumed fields is unavailable input
-    # (disclosed separately), so its absence is arithmetic rather than staleness.
+
+    # Which newer rows the window skipped? Every row carrying a consumed field
+    # counts: a quarterly row is a skipped quarter, and a row whose period type
+    # is annual, missing or unrecognised cannot prove the window is current
+    # either - it fails closed instead of being waved through by a label the
+    # code cannot read (T362 / F-3). Only rows with no consumed value at all are
+    # "unavailable" (disclosed separately, never counted as skipped statements).
     omitted: List[str] = []
+    ambiguous: List[Dict[str, Any]] = []
     if window_end is not None:
         for stmt in auditable:
             parsed = _parse(getattr(stmt, "period_end", None))
             if parsed is None or parsed <= window_end:
                 continue
-            period_type = str(getattr(stmt, "period_type", "") or "").lower()
-            if period_type in ("", "quarterly", "quarter"):
+            raw_type = getattr(stmt, "period_type", None)
+            classification = classify_period_type(raw_type)
+            if classification == "quarterly":
                 omitted.append(parsed.isoformat())
-    lags_latest = bool(omitted)
+            else:
+                ambiguous.append({
+                    "period_end": parsed.isoformat(),
+                    "period_type": raw_type,
+                    "classification": classification,
+                })
+    lags_latest = bool(omitted or ambiguous)
     if omitted:
         blocking.append({
             "field": "*",
@@ -684,13 +758,34 @@ def check_production_ttm(
                 "omitted_quarters": sorted(omitted),
             },
         })
+    if ambiguous:
+        blocking.append({
+            "field": "*",
+            "code": "TTM_PERIOD_METADATA_AMBIGUOUS",
+            "severity": "error",
+            "message": "a newer row carries consumed values but its period type "
+                       "is not a recognisable quarter, so whether the TTM window "
+                       "is current cannot be established",
+            "detail": {
+                "ttm_window_end": window_end.isoformat() if window_end else None,
+                "ambiguous_rows": sorted(
+                    ambiguous, key=lambda r: r["period_end"]
+                ),
+            },
+        })
     return {
         "fields": list(fields),
         "quarters_available": len(rows),
         "window_end": window_end.isoformat() if window_end else None,
+        "audited_window_end": (
+            audited_window_end.isoformat() if audited_window_end else None
+        ),
+        "ttm_period_end": ttm_end.isoformat() if ttm_end else None,
+        "label_contradicts_window": label_contradicts_window,
         "latest_quarter_end": newest_quarter.isoformat() if newest_quarter else None,
         "lags_latest_quarter": lags_latest,
         "omitted_quarters": sorted(omitted),
+        "ambiguous_period_rows": sorted(ambiguous, key=lambda r: r["period_end"]),
         "unavailable_quarters": sorted(unavailable),
         "usable": not blocking,
         "blocking": blocking,

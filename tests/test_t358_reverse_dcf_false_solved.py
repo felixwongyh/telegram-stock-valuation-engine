@@ -422,14 +422,18 @@ def test_window_lagging_the_newest_quarter_is_disclosed(base_data, profile):
     assert result.status is SolverStatus.DATA_AUTHENTICITY_UNVERIFIED
 
 
-def test_synthetic_fixture_is_recorded_as_unverified_not_failed(base_data, profile):
-    """Frozen demo data carries no construction provenance; that is visible."""
+def test_synthetic_fixture_is_refused_and_capped_at_approximate(base_data, profile):
+    """Frozen demo data proves no construction, so it cannot claim SOLVED.
+
+    T362 / F-4: there is no "declared unauditable" escape hatch any more. The
+    clause fails, the record is marked as demo input, and the best status it can
+    reach is APPROXIMATE (display only).
+    """
     result = _run(copy.deepcopy(base_data), profile)
     checks = _eligibility(result)["checks"]
-    assert checks["ttm_construction_genuine"] is True
-    assert "ttm_construction_genuine:unknown_provenance" in _eligibility(result)["unverified"]
-    assert checks["ttm_window_integrity"] is True
-    assert "ttm_window_integrity:no_quarterly_rows" in _eligibility(result)["unverified"]
+    assert checks["ttm_construction_genuine"] is False
+    assert _eligibility(result)["evidence"]["demo_input"] is True
+    assert result.status is SolverStatus.APPROXIMATE
 
 
 def test_dated_annual_only_production_record_is_refused(base_data, profile):
