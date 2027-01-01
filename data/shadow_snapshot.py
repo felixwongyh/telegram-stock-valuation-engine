@@ -42,11 +42,24 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin, urlsplit
 
 from config import get_logger
 from data.field_classification import TemporalType, classify, ttm_method
 
 log = get_logger("data.shadow_snapshot")
+
+
+def _is_sec_hostname(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    return h == "sec.gov" or h.endswith(".sec.gov")
+
+
+def _is_sec_url(url: str) -> bool:
+    try:
+        return _is_sec_hostname(urlsplit(str(url)).hostname or "")
+    except (TypeError, ValueError):
+        return False
 
 SHADOW_ROOT = Path(__file__).resolve().parent.parent / "data" / "shadow_snapshots"
 
@@ -268,11 +281,44 @@ def fetch_artifact(session: Any, name: str, url: str, *,
     artefact must produce a *missing* field, never a fabricated one. The caller
     sees the absence and records it.
     """
+    if _is_sec_url(url):
+        # This module is benchmark-only and has no controlled SEC transport.
+        # Never let a caller accidentally reuse it for SEC acquisition; use
+        # ``data.sec_edgar_client.fetch_sec_bounded`` instead.
+        log.warning("shadow_snapshot refuses SEC URL without controlled transport")
+        return None
+    # Redirects are followed only after the destination is re-validated as
+    # non-SEC. A redirect into an SEC host would otherwise hand SEC bytes to a
+    # transport that has no controlled TLS profile (and no authorization).
+    target = url
+    r = None
     try:
-        r = session.get(url, params=params, timeout=timeout,
-                        headers={"User-Agent": user_agent}, follow_redirects=True)
+        for _hop in range(4):
+            r = session.get(target, params=params, timeout=timeout,
+                            headers={"User-Agent": user_agent},
+                            follow_redirects=False)
+            params = None  # query is part of the redirect target from here on
+            status = int(getattr(r, "status_code", 0) or 0)
+            if status not in (301, 302, 303, 307, 308):
+                break
+            location = (getattr(r, "headers", {}) or {}).get("location")
+            if not location:
+                break
+            next_url = urljoin(target, str(location))
+            if _is_sec_url(next_url):
+                log.warning("shadow_snapshot refuses redirect into SEC host")
+                return None
+            target = next_url
+        else:
+            log.debug(f"artifact {name}: redirect chain too long")
+            return None
     except Exception as e:  # transport, DNS, timeout -- all mean "no evidence"
         log.debug(f"artifact {name} fetch failed: {type(e).__name__}")
+        return None
+    if r is None:
+        return None
+    if _is_sec_url(str(getattr(r, "url", "") or "")):
+        log.warning("shadow_snapshot refuses a response served from an SEC host")
         return None
     body = r.content or b""
     return RawArtifact(

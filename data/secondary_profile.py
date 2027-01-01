@@ -182,9 +182,9 @@ class SecondaryProfileProvider:
     def _get(self, url: str, params: Dict[str, Any]):
         client = self._client
         if client is None:
-            import httpx
+            from data.sec_edgar_client import build_external_http_client
 
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
+            client = build_external_http_client(timeout_seconds=20.0)
             self._client = client
         return client.get(url, params=params, headers={"User-Agent": _USER_AGENT})
 

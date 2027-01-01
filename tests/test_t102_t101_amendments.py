@@ -6,12 +6,21 @@ import hashlib
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _explicit_test_seam():
+    from data.sec_edgar_client import test_sec_seam
+
+    with test_sec_seam():
+        yield
+
 import data.filing_share_extractor as fse
 from data.filing_share_extractor import (
     FilingInstanceIdentity,
     FilingShareExtractor,
     fetch_filing_instance_authenticated,
 )
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import SecFetchStatus, SecOutcome
 
 _XML = (
@@ -166,9 +175,8 @@ class TestRC3MissingContact:
     def test_real_client_requires_contact(self, monkeypatch):
         monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
         monkeypatch.delenv("SEC_USER_AGENT", raising=False)
-        from data.sec_edgar_client import SecEdgarClient
         with pytest.raises(ValueError):
-            SecEdgarClient()
+            sec_test_client()
 
     def test_default_client_fails_closed(self, monkeypatch):
         monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)

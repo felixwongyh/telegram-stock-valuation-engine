@@ -15,12 +15,13 @@ from datetime import datetime, timezone
 
 import pytest
 
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import (
+    SecEdgarClient,
     RETRYABLE_STATUSES,
     TEST_USER_AGENT,
     EvidenceIntegrityError,
     EvidenceRecord,
-    SecEdgarClient,
     SecFetchStatus,
     SecOutcome,
     SecRawEvidenceStore,
@@ -71,7 +72,7 @@ class FakeClient:
 def make_client(responses, *, max_retries=3):
     sleeps: list[float] = []
     return (
-        SecEdgarClient(
+        sec_test_client(
             user_agent=TEST_USER_AGENT,
             allow_test_user_agent=True,
             client=FakeClient(responses),
@@ -111,26 +112,26 @@ def test_user_agent_sent_on_every_request():
 
 def test_missing_contact_fails_closed():
     with pytest.raises(ValueError):
-        SecEdgarClient()
+        sec_test_client()
 
 
 def test_placeholder_contact_fails_closed():
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent="X/1.0 (research; contact@example.com)")
+        sec_test_client(user_agent="X/1.0 (research; contact@example.com)")
     with pytest.raises(ValueError):
-        SecEdgarClient(contact_email="ops@example.com")
+        sec_test_client(contact_email="ops@example.com")
 
 
 def test_user_agent_without_contact_fails_closed():
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent="X/1.0 (research)")
+        sec_test_client(user_agent="X/1.0 (research)")
 
 
 def test_test_user_agent_requires_explicit_opt_in():
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent=TEST_USER_AGENT, client=FakeClient({}))
+        sec_test_client(user_agent=TEST_USER_AGENT, client=FakeClient({}))
     # With the explicit flag AND an injected client it is accepted (offline only).
-    c = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+    c = sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
                        client=FakeClient({}))
     assert c._ua == TEST_USER_AGENT
 
@@ -139,10 +140,10 @@ def test_fix2a_test_user_agent_blocked_from_default_client():
     """TEST_USER_AGENT must never reach the default (real) HTTP client path:
     constructing it with no injected client fails before any network call."""
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True)
+        sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True)
     # And even when the flag is set, client=None is refused.
     with pytest.raises(ValueError):
-        SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True, client=None)
+        sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True, client=None)
 
 
 def test_fix2a_test_user_agent_with_fake_client_still_works():
@@ -156,7 +157,7 @@ def test_fix2a_test_user_agent_with_fake_client_still_works():
 def test_fix2a_real_contact_default_client_init_and_fake_request():
     """A real-contact UA can build the default HTTP client (construction only, no
     network) and can still serve a fake-client request."""
-    c = SecEdgarClient(user_agent="V/1.0 (contact: qa@corp.example-real.io)",
+    c = sec_test_client(user_agent="V/1.0 (contact: qa@corp.example-real.io)",
                        min_interval_seconds=0.0)
     assert c._client is None  # will use the default build path
     assert c._ua != TEST_USER_AGENT
@@ -171,12 +172,12 @@ def test_fix2a_real_contact_default_client_init_and_fake_request():
 
 
 def test_real_contact_accepted_via_arg_and_env(monkeypatch):
-    c1 = SecEdgarClient(contact_email="analyst@myfirm.io")
+    c1 = sec_test_client(contact_email="analyst@myfirm.io")
     assert "analyst@myfirm.io" in c1._ua
-    c2 = SecEdgarClient(user_agent="V/1.0 (contact: me@corp.io)")
+    c2 = sec_test_client(user_agent="V/1.0 (contact: me@corp.io)")
     assert c2._ua == "V/1.0 (contact: me@corp.io)"
     monkeypatch.setenv("SEC_CONTACT_EMAIL", "ops@realco.com")
-    c3 = SecEdgarClient()
+    c3 = sec_test_client()
     assert "ops@realco.com" in c3._ua
 
 
@@ -486,7 +487,7 @@ def test_r7_client_init_exception_does_not_escape(monkeypatch):
         raise RuntimeError("cannot build client")
 
     monkeypatch.setattr(SecEdgarClient, "_build_http_client", boom)
-    client = SecEdgarClient(
+    client = sec_test_client(
         user_agent="V/1.0 (contact: qa@corp.example-real.io)",
         min_interval_seconds=0.0)
     out = client.fetch_companyfacts("789019")  # must not raise

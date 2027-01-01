@@ -30,11 +30,112 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
+from urllib.parse import urlencode, urlsplit
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from config import get_logger
+from data.sec_edgar_client import SEC_TLS_HOST_ALLOWLIST
 from data.sic_map import map_sic_to_yahoo
 
 log = get_logger("data.industry_resolver")
+
+
+def _is_sec_hostname(host: str) -> bool:
+    """Return True for an actual SEC hostname, never a lookalike.
+
+    ``urlsplit`` is the authority for host extraction. Substring checks such as
+    ``"data.sec.gov" in url`` would accept ``data.sec.gov.evil.example`` and
+    ``evil.example/data.sec.gov``, so the parsed hostname is compared exactly
+    against the controlled allowlist (plus the SEC apex and its subdomains).
+    """
+    h = (host or "").strip().lower().rstrip(".")
+    return h == "sec.gov" or h.endswith(".sec.gov") or h in SEC_TLS_HOST_ALLOWLIST
+
+
+def _sec_url_parts(url: str) -> tuple[Optional[Any], Optional[str]]:
+    """Parse a URL and return ``(parts, host)`` without raising.
+
+    A malformed port, invalid authority or userinfo is rejected here. The
+    caller must not fall back to an external client when an SEC-looking URL is
+    malformed: a URL that cannot be safely classified is not a non-SEC URL.
+    """
+    try:
+        parts = urlsplit(str(url))
+        host = (parts.hostname or "").strip().lower().rstrip(".")
+        if not host:
+            return None, None
+        if parts.username is not None or parts.password is not None:
+            return None, None
+        # Accessing .port raises ValueError for malformed ports.
+        _ = parts.port
+    except (TypeError, ValueError):
+        return None, None
+    return parts, host
+
+
+class _ExternalResponse:
+    """Small response adapter for non-SEC (Wikidata) bounded reads."""
+
+    def __init__(self, status_code: int, body: bytes) -> None:
+        self.status_code = status_code
+        self._body = body
+
+    def json(self) -> Any:
+        return json.loads(self._body.decode("utf-8"))
+
+
+#: Hard ceiling for one non-SEC helper response (Wikidata/backup sources).
+_EXTERNAL_MAX_BYTES = 8 * 1024 * 1024
+
+
+class _RefuseRedirect(HTTPRedirectHandler):
+    """Refuse every redirect: the destination is never re-validated as SEC-safe."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise HTTPError(req.full_url, code, "redirect refused (non-SEC transport)", headers, fp)
+
+
+def _external_bounded_get(
+    url: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    headers: Optional[Dict[str, str]] = None,
+) -> Optional[_ExternalResponse]:
+    """Bounded non-SEC GET that never follows a redirect and never touches SEC.
+
+    Redirects are refused rather than re-validated: a redirect chain is the
+    documented way an external URL reaches an SEC host through non-SEC transport.
+    """
+    target = url
+    if params:
+        query = urlencode({k: v for k, v in params.items() if v is not None})
+        target = f"{url}{'&' if '?' in url else '?'}{query}"
+    try:
+        parts = urlsplit(target)
+    except (TypeError, ValueError):
+        log.debug("external fetch refused malformed URL %r", url)
+        return None
+    host = (parts.hostname or "").strip().lower().rstrip(".")
+    if parts.scheme.lower() not in {"http", "https"} or not host:
+        log.debug("external fetch refused non-http(s) URL %r", target)
+        return None
+    if _is_sec_hostname(host) or "sec.gov" in target.lower():
+        # SEC acquisition belongs to the controlled transport; never here.
+        log.debug("external fetch refused SEC URL %r", target)
+        return None
+    opener = build_opener(_RefuseRedirect())
+    try:
+        with opener.open(Request(target, headers=headers or {}), timeout=20.0) as response:
+            body = response.read(_EXTERNAL_MAX_BYTES + 1)
+            if len(body) > _EXTERNAL_MAX_BYTES:
+                log.debug("external fetch exceeded %d bytes: %s", _EXTERNAL_MAX_BYTES, url)
+                return None
+            return _ExternalResponse(int(response.status), body)
+    except Exception as exc:  # noqa: BLE001 - optional source failure is a miss
+        log.debug("external fetch failed %s: %s", url, exc)
+        return None
+
 
 _DEFAULT_CACHE = Path(__file__).resolve().parent.parent / ".cache" / "industry_resolver.json"
 _SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -96,6 +197,9 @@ class SectorIndustryResolver:
         *,
         offline: bool = False,
     ) -> None:
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="SectorIndustryResolver")
         self._client = client
         self._offline = offline
         self._cache_path = Path(cache_path) if cache_path else _DEFAULT_CACHE
@@ -315,16 +419,54 @@ class SectorIndustryResolver:
     # helpers
     # ------------------------------------------------------------------
     def _get(self, url: str, params: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None):
-        client = self._client
-        if client is None:
-            import httpx
+        parts, host = _sec_url_parts(url)
+        if parts is None or host is None:
+            # Malformed URL/authority: refuse rather than treating it as an
+            # ordinary external URL.
+            return None
+        if "sec.gov" in str(url).lower() and not _is_sec_hostname(host):
+            # Lookalike host/path (data.sec.gov.evil.example,
+            # evil.example/data.sec.gov, www.sec.gov.evil.example): refuse
+            # rather than sending it to an ordinary external client.
+            return None
 
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
-            self._client = client
+        if _is_sec_hostname(host):
+            # SEC hosts are classified BEFORE the injected provider client is
+            # consulted. The provider's Yahoo/FMP client must never acquire SEC
+            # content, and a test seam cannot silently replace the controlled
+            # transport for SEC hosts.
+            if str(parts.scheme).lower() != "https":
+                return None
+            if params:
+                # SEC endpoints used here take no query parameters. Reject rather
+                # than letting a caller alter the controlled URL shape.
+                return None
+            try:
+                from data.sec_edgar_client import fetch_sec_bounded
+
+                return fetch_sec_bounded(url)
+            except Exception as exc:  # noqa: BLE001 - controlled failure is a refusal
+                log.debug("controlled SEC fetch refused for %s: %s", url, exc)
+                return None
+
+        client = self._client
         merged = {"User-Agent": _DEFAULT_UA}
         if headers:
             merged.update(headers)
-        return client.get(url, params=params, headers=merged)
+        if client is not None:
+            # Defence in depth: the SEC host check above already returned, so a
+            # provider client must never see an SEC URL. Assert it rather than
+            # relying on control flow staying correct.
+            if _is_sec_hostname(host) or "sec.gov" in str(url).lower():
+                log.debug("refusing SEC URL on the non-SEC provider client")
+                return None
+            return client.get(url, params=params, headers=merged)
+
+        # Wikidata is not an SEC source and is deliberately not sent through the
+        # SEC host allowlist. It still uses an explicit external read; no ambient
+        # proxy/CA configuration is consulted.
+        # sec-guard-allow: non-sec-external
+        return _external_bounded_get(url, params=params, headers=merged)
 
     def _load_disk(self) -> Dict[str, Dict[str, str]]:
         if self._disk is not None:

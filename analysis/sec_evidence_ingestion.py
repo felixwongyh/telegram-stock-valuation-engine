@@ -526,8 +526,37 @@ def ingest_sec_evidence(
                 reasons=(f"SEC_CLIENT_UNAVAILABLE:{type(exc).__name__}",),
                 signer_status=signer_status,
             )
+        from data.sec_edgar_client import AUTHORITY_PRODUCTION, client_authority
+
+        if client_authority(client) != AUTHORITY_PRODUCTION:
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=("SEC_CLIENT_UNAUTHORIZED",),
+                signer_status=signer_status,
+            )
         independent = True
     else:
+        # T356: an arbitrary caller client must not issue SEC requests through
+        # this production-facing function. Test-only clients are accepted only
+        # inside the explicit test seam, and even then remain non-independent.
+        from data.sec_edgar_client import (
+            AUTHORITY_PRODUCTION,
+            AUTHORITY_TEST,
+            client_authority,
+            sec_test_seam_active,
+        )
+
+        authority = client_authority(client)
+        if (
+            authority not in (AUTHORITY_PRODUCTION, AUTHORITY_TEST)
+            and not sec_test_seam_active()
+            and not verify_submissions
+        ):
+            return SecIngestionResult(
+                status=SecIngestionStatus.SOURCE_NOT_INDEPENDENT,
+                reasons=("CLIENT_REQUIRES_TEST_SEAM",),
+                signer_status=signer_status,
+            )
         if require_real_client:
             try:
                 from data.sec_edgar_client import SecEdgarClient

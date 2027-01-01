@@ -114,6 +114,7 @@ class RefusalCode:
     SOURCE_IDENTITY_MISMATCH = "SOURCE_IDENTITY_MISMATCH"
     URL_MISMATCH = "URL_MISMATCH"
     TRANSPORT_UNAVAILABLE = "TRANSPORT_UNAVAILABLE"
+    TRANSPORT_UNAUTHORIZED = "TRANSPORT_UNAUTHORIZED"
     TRANSPORT_ERROR = "TRANSPORT_ERROR"
 
 
@@ -241,6 +242,30 @@ def fetch_filing_artifact_bundle(
     if isinstance(max_artifact_bytes, bool) or not isinstance(max_artifact_bytes, int) or max_artifact_bytes <= 0:
         return _refuse(RefusalCode.INVALID_MAX_BYTES,
                        f"invalid max_artifact_bytes: {max_artifact_bytes!r}", cik=norm_cik, accession=acc)
+
+    # T356: a method name is not authorization. Production acquisition must use
+    # the genuine factory-authorized client; test injection is allowed only
+    # inside the explicit test seam and remains non-production.
+    try:
+        from data.sec_edgar_client import (
+            AUTHORITY_PRODUCTION,
+            AUTHORITY_TEST,
+            client_authority,
+            sec_test_seam_active,
+        )
+
+        _authorized = (
+            client_authority(client) in (AUTHORITY_PRODUCTION, AUTHORITY_TEST)
+            or sec_test_seam_active()
+        )
+    except Exception:
+        _authorized = False
+    if not _authorized:
+        return _refuse(
+            RefusalCode.TRANSPORT_UNAUTHORIZED,
+            "filing artifact acquisition requires the authorized SEC transport",
+            cik=norm_cik, accession=acc,
+        )
 
     if not callable(getattr(client, "fetch_raw_bounded", None)):
         return _refuse(RefusalCode.TRANSPORT_UNAVAILABLE,

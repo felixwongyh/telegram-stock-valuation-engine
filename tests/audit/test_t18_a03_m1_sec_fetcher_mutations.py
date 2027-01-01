@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._sec_test_transport import authorize_test_client, sec_test_client
 import data.sec_edgar_client as sec
 from data.sec_edgar_client import (
     TEST_USER_AGENT,
@@ -55,7 +56,7 @@ class FakeClient:
 
 
 def _client(resp):
-    return SecEdgarClient(
+    return sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=FakeClient(resp),
@@ -84,7 +85,7 @@ class _SeqFakeClient:
 
 def _retry_client(resps, *, max_retries):
     sleeps: list[float] = []
-    c = SecEdgarClient(
+    c = sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=_SeqFakeClient(resps),
@@ -345,7 +346,7 @@ def test_m8_client_init_boundary_is_load_bearing():
     # default build path (TEST_USER_AGENT may not use it — see FIX2-A).
     real_ua = "ValuationEngine-Audit/1.0 (research; contact: qa@corp.example-real.io)"
 
-    original = SecEdgarClient(user_agent=real_ua, min_interval_seconds=0.0)
+    original = sec_test_client(user_agent=real_ua, min_interval_seconds=0.0)
     with patch.object(SecEdgarClient, "_build_http_client", boom):
         out = original.fetch_companyfacts("789019")
     assert out.status is SecFetchStatus.CLIENT_INIT_ERROR  # contained
@@ -380,7 +381,9 @@ class _No5xxBranchClient(SecEdgarClient):
 
 
 def _mutant_client(mutant_cls, resp):
-    return mutant_cls(
+    # T351/F2: the mutant is a *subclass*, which production authorization refuses
+    # outright; test authorization is explicit and allows it for this probe only.
+    return authorize_test_client(mutant_cls(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=FakeClient(resp),
@@ -389,7 +392,7 @@ def _mutant_client(mutant_cls, resp):
         monotonic_fn=lambda: 0.0,
         min_interval_seconds=0.0,
         max_retries=1,
-    )
+    ), allow_subclass=True)
 
 
 def test_m9_5xx_classification_is_load_bearing():

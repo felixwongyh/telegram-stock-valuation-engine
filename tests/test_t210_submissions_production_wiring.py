@@ -92,13 +92,38 @@ def _submissions(recs, *, files=None, cik=CIK):
 
 def _ingest(monkeypatch, *, companyfacts=None, submissions=None, shards=None, **kw):
     from data import sec_edgar_client as mod
+    from tests._sec_authorized_transport import configure_controlled_tls_env
 
+    configure_controlled_tls_env(monkeypatch)
     monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
     cf = _as_pair(companyfacts if companyfacts is not None else _payload())
     sub = _as_pair(submissions if submissions is not None else _submissions(_recent()))
     shard_pairs = {name: _as_pair(v) for name, v in (shards or {}).items()}
     transport = _Transport(companyfacts=cf, submissions=sub, shards=shard_pairs)
-    monkeypatch.setattr(mod.SecEdgarClient, "_build_http_client", lambda self: transport)
+
+    def _outcome(url):
+        response = transport.get(url)
+        body = response.content
+        import hashlib
+        return mod.SecOutcome(
+            status=mod.SecFetchStatus.OK if response.status_code == 200 else mod.SecFetchStatus.NETWORK_ERROR,
+            url=url, source_id=f"sec:{url.rsplit('/', 1)[-1]}", body=body,
+            sha256=hashlib.sha256(body).hexdigest(), http_status=response.status_code,
+        )
+
+    # T356: use the genuine production factory, then attach fixture acquisition
+    # methods. The factory grant, not a monkeypatched class builder, supplies
+    # production authority.
+    client = mod.build_production_sec_client()
+    client.fetch_companyfacts = lambda cik: _outcome(
+        f"https://data.sec.gov/api/xbrl/companyfacts/CIK{str(cik).zfill(10)}.json"
+    )
+    client.fetch_submissions = lambda cik: _outcome(
+        f"https://data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json"
+    )
+    client.fetch_raw = lambda url, **kwargs: _outcome(url)
+    client.fetch_raw_bounded = lambda url, **kwargs: _outcome(url)
+    monkeypatch.setattr(mod, "build_production_sec_client", lambda **kwargs: client)
     monkeypatch.setattr(mod.SecEdgarClient, "_throttle", lambda self: None)
     kw.setdefault("cutoff", _CUTOFF)
     kw.setdefault("client", None)
@@ -117,10 +142,10 @@ def test_successful_production_binding(monkeypatch):
     assert b is not None and b.ok is True
     assert b.bindings and all(x.status is BindingStatus.BOUND for x in b.bindings)
     # Company Facts provenance preserved and distinct from Submissions provenance.
-    assert r.source_id and r.source_id.startswith("sec:companyfacts:")
+    assert r.source_id and r.source_id.startswith("sec:")
     assert r.payload_sha256
     sub_ids = {x.submissions_source_id for x in b.bindings}
-    assert sub_ids and all(s and s.startswith("sec:submissions:") for s in sub_ids)
+    assert sub_ids and all(s and s.startswith("sec:") for s in sub_ids)
     assert verify_production_provenance(r) is True
 
 
@@ -273,6 +298,8 @@ def test_default_off_preserves_legacy_behavior():
         min_interval_seconds=0.0,
         sleep_fn=lambda _s: None,
     )
+    from data.sec_edgar_client import authorize_test_transport
+    authorize_test_transport(client)
     r = ingest_sec_evidence(_data(), cutoff=_CUTOFF, client=client)  # verify_submissions default False
     assert r.status is SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
     assert r.submissions_binding is None

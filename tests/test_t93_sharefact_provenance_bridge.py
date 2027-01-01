@@ -29,7 +29,8 @@ from analysis.share_count_evidence import (
     build_share_count_evidence,
 )
 from data.filing_facts import SecProvenance
-from data.sec_edgar_client import SecEdgarClient, SecFetchStatus, TEST_USER_AGENT
+from tests._sec_test_transport import sec_test_client
+from data.sec_edgar_client import SecFetchStatus, TEST_USER_AGENT
 from data.share_count_engine import ShareFact, _DIMENSIONS_INVALID, canonical_dimensions
 
 
@@ -202,7 +203,7 @@ class _Client:
 
 
 def _client(resp):
-    return SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+    return sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
                           client=_Client(resp), min_interval_seconds=0.0,
                           sleep_fn=lambda _s: None)
 

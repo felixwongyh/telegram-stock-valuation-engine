@@ -7,6 +7,8 @@ no positive ShareFact path. Offline controlled fixtures only.
 
 from __future__ import annotations
 
+import pytest
+
 import hashlib
 import inspect
 
@@ -17,8 +19,17 @@ from data.filing_share_extractor import (
     fetch_filing_instance_authenticated,
     parse_share_facts_from_xbrl,
 )
-from data.sec_edgar_client import SecEdgarClient, SecFetchStatus, SecOutcome, TEST_USER_AGENT
+from tests._sec_test_transport import sec_test_client
+from data.sec_edgar_client import SecFetchStatus, SecOutcome, TEST_USER_AGENT
 from data.share_count_engine import _CONCEPT_CALIBER, canonical_dimensions
+
+@pytest.fixture(autouse=True)
+def _explicit_test_seam():
+    from data.sec_edgar_client import test_sec_seam
+
+    with test_sec_seam():
+        yield
+
 
 _XML = (
     b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -212,7 +223,7 @@ class TestIdentityBinding:
             def close(self):
                 pass
 
-        client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+        client = sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
                                 client=_Route(), min_interval_seconds=0.0,
                                 sleep_fn=lambda _s: None)
         cf_out = client.fetch_companyfacts("320193")

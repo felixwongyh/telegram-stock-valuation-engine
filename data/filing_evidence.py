@@ -128,6 +128,12 @@ class FilingBusinessExtractor:
         offline: bool = False,
         identity_resolver: Optional[IdentityResolver] = None,
     ) -> None:
+        # T354/T356: an injected client is honoured only when it is the
+        # factory-authorized client, an explicit test grant, or inside the
+        # explicit test seam. A method name is not authorization.
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="FilingBusinessExtractor")
         self._client = client
         self._offline = offline
         self._cache_path = Path(cache_path) if cache_path else _DEFAULT_CACHE
@@ -242,10 +248,16 @@ class FilingBusinessExtractor:
             return None
         client = self._client
         if client is None:
-            import httpx
+            from data.sec_edgar_client import fetch_sec_bounded
 
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
-            self._client = client
+            return fetch_sec_bounded(url, source_id=f"sec:filing-evidence:{url}")
+        # Test-only seam: an injected client is honoured only inside an
+        # explicit test context (see ``sec_test_seam_active``). Production took
+        # the authorized bridge branch above.
+
+        # T354: an injected client is honoured as a read-only evidence source.
+        # It confers no transport authority (the client's own
+        # ``fetch_raw_bounded`` still requires a factory/test grant).
         merged = {"User-Agent": _sec_ua()}
         if headers:
             merged.update(headers)

@@ -86,6 +86,16 @@ class AcquiredSecEvidence:
     #: instance. Retained so the trust bundle can bind it: the index is the only
     #: acquired artifact whose digest is not otherwise carried on a binding.
     index_sha256: str = ""
+    #: M-2: exact historical submissions shards consulted, as
+    #: ``(name, sha256)`` pairs in deterministic name order. Empty when the
+    #: accession was resolved from ``filings.recent``.
+    submissions_shards: Tuple[Tuple[str, str], ...] = ()
+    selected_shard_name: str = ""
+    selected_shard_sha256: str = ""
+    selected_row_sha256: str = ""
+    #: M-1: canonical policy digest of the transport that acquired these bytes.
+    #: Empty only for explicit test-only acquisitions.
+    transport_policy_sha256: str = ""
     refusal_code: Optional[AcquisitionRefusal] = None
     reason: str = ""
     evidence: Tuple[str, ...] = field(default_factory=tuple)
@@ -160,8 +170,10 @@ def _select_instance(index: dict) -> tuple[Optional[str], Optional[str]]:
 class SecEvidenceAcquirer:
     """Controlled SEC evidence acquirer (injectable transport)."""
 
-    def __init__(self, fetch: Callable[[str], bytes]) -> None:
+    def __init__(self, fetch: Callable[[str], bytes], *,
+                 transport_policy_sha256: str = "") -> None:
         self._fetch = fetch
+        self._transport_policy_sha256 = str(transport_policy_sha256 or "")
 
     def _get(self, url: str) -> Optional[bytes]:
         try:
@@ -194,6 +206,7 @@ class SecEvidenceAcquirer:
 
         row = _find_recent(submissions, accession)
         source = "recent"
+        selected_shard_name = ""
         shards: dict[str, bytes] = {}
         if row is None:
             files = ((submissions.get("filings") or {}).get("files") or [])
@@ -214,6 +227,7 @@ class SecEvidenceAcquirer:
                 row = _find_in_shard(shard, accession)
                 if row is not None:
                     source = "historical_shard"
+                    selected_shard_name = name
                     break
         if row is None:
             return _refuse(AcquisitionRefusal.ACCESSION_NOT_FOUND,
@@ -276,6 +290,14 @@ class SecEvidenceAcquirer:
                            f"instance binding refused: {instance.refusal_code.value if instance.refusal_code else ''}",
                            primary_binding=primary.binding)
 
+        shard_digests = tuple(sorted(
+            (name, _binding._sha256(payload))
+            for name, payload in shards.items()
+        ))
+        selected_shard_sha = next(
+            (digest for name, digest in shard_digests
+             if name == selected_shard_name), "",
+        )
         return AcquiredSecEvidence(
             status=AcquisitionStatus.ACQUIRED, cik=cik10, accession=accession, form=form,
             filing_date=filing_date, submissions_source=source,
@@ -284,6 +306,11 @@ class SecEvidenceAcquirer:
             instance_bytes=bytes(instance_bytes),
             submissions_sha256=_binding._sha256(sub_bytes),
             index_sha256=_binding._sha256(index_bytes),
+            submissions_shards=shard_digests,
+            selected_shard_name=selected_shard_name,
+            selected_shard_sha256=selected_shard_sha,
+            selected_row_sha256=_binding.row_identity_sha256(row),
+            transport_policy_sha256=self._transport_policy_sha256,
             evidence=(
                 f"submissions_source={source}",
                 "primary_document_bound",

@@ -1,3 +1,148 @@
+## T356 — SEC acquisition boundary and test authority remediation
+
+### Scope
+Production SEC acquisition only. No valuation-model changes, no M5, no SEC-origin
+authentication or external trust-anchor claim. F-8 remains OPEN.
+
+### Fixed
+- **Removed the global test-builder seam.** `SecEdgarClient` no longer exposes a
+  production-accessible `register_test_transport_builder` / `_TEST_BUILDERS`
+  registry. Production construction pins its own builder; a substituted class
+  builder is refused before authorization.
+- **Test-created clients are permanently non-production.** `client_authority()`
+  distinguishes `production`, `test`, and unauthenticated clients. The immutable
+  test origin survives reset/copy, so a test grant cannot be promoted by clearing
+  the live authority map.
+- **Explicit test seam only.** Non-production acquisition requires the explicit
+  `test_sec_seam()` context (`_TEST_SEAM`); legacy test modules opt in at module
+  level. There is no environment-variable authority.
+- **Every acquisition sink validates its client.** `SegmentRevenueResolver`,
+  `FilingBusinessExtractor`, `FilingArtifactStore`, `SecSegmentXbrlResolver`,
+  `FilingShareExtractor`, `IdentityResolver`, `SectorIndustryResolver`, and
+  `fetch_filing_instance_authenticated` refuse arbitrary caller clients before
+  any request.
+- **Production evidence builder refuses a non-production factory result.** An
+  injected client is accepted only inside the explicit test seam and always mints
+  a test-only capability.
+- **Gate transport-policy authority is acquisition-derived.** The Gate now
+  requires acquired evidence to carry the same concrete transport-policy digest
+  as the caller/capability claim, and refuses a capability that claims a policy
+  when acquisitions recorded none (`TTM_TRANSPORT_POLICY_MISMATCH`). This closes
+  the M-1 mutation where both requirement and capability were replaced together.
+- **Submission binding verification preserved its signed fields.** The bound
+  `SubmissionArtifactBinding` now carries `submissions_shard_name`,
+  `submissions_shard_sha256`, and `selected_row_sha256`, so the reconstructed MAC
+  payload matches the signed payload (previously the positive binding path
+  verified false).
+
+### Verification
+- `pytest` targeted SEC acquisition/boundary suites: **222 passed** (T356, T347,
+  T343, T169, T210, T218, T219, T64, T100/T102/T104).
+- `ruff check --select E4,E7,E9,F` on changed production/test files: clean.
+- No commits, resets, or pushes; working tree retains all pre-existing changes.
+
+## T347 — SEC transport authorization and provenance remediation
+
+### Scope
+Production SEC acquisition only. No valuation-model changes, no M5, no SEC-origin
+authentication or external trust-anchor claim. F-8 remains OPEN. This change does
+not claim security closure; a fresh independent Role-B audit is still required.
+
+### Fixed
+- **F2/C6 — test authorization cannot be widened into production.** A
+  factory-authorized client cannot be re-registered as a test transport; a
+  test-authorized client cannot pass `_require_production_authorization()` or
+  `fetch_sec_bounded()`. Post-grant builder replacement is rejected.
+- **C6 — the external wrapper no longer keeps a module-global raw client.** The
+  raw `httpx.Client` lives only in a closure created by
+  `build_external_http_client()`; `_EXTERNAL_RAW_CLIENTS` and `_external_raw` are
+  intentionally absent. Instance `__dict__`, `_client`, and `__class__`-based raw
+  extraction are refused.
+- **C1 — environment markers no longer open evidence injection.** The evidence
+  seam is reachable only through an explicit `test_sec_seam()` block; legacy test
+  modules opt into it in `tests/conftest.py`. Arbitrary SEC clients are refused by
+  `resolve_segments`, `FilingBusinessExtractor`, `FilingArtifactStore`,
+  `SecSegmentXbrlResolver`, `FilingShareExtractor`, and the verified-fact source.
+- **C3 — provenance binds transport policy and historical shard selection.**
+  The trust bundle now includes a canonical transport-policy digest (M-1) and,
+  when the accession came from a historical shard, the exact shard digest,
+  selected-shard digest, and selected-row digest (M-2). The artifact binding also
+  signs shard/row identity.
+- **C4 — the static transport guard detects caller-to-callee client forwarding**
+  and `send_stream` / `aiohttp` paths; reviewed allowlist entries document the
+  remaining explicit test seams.
+- **C5 — the SEC host recheck remains mandatory in the industry resolver**; the
+  `/submissions/` map is constrained to `www.sec.gov` and the host is rechecked
+  immediately before acquisition.
+
+### Tests
+- `tests/test_t347_transport_authorization_remediation.py`: test/production grant
+  separation, post-grant builder replacement, environment markers, explicit
+  evidence seam, alternate production APIs, external-wrapper escapes, M-1/M-2
+  digest binding.
+- Existing T347/T351 boundary suites are retained; the T347 harness now opens the
+  evidence seam explicitly instead of relying on process environment variables.
+
+### Limitations / still OPEN
+- In-process code can still use `object.__setattr__`, mutate module globals, or
+  call private signers; this is the documented same-process trust boundary, not
+  a cryptographic SEC-origin proof.
+- The transport-policy digest is process-local and depends on the running code
+  identity, not on an external attestation service.
+- M-1 and M-2 are now bound into the bundle, but the bundle remains an internal
+  HMAC/MAC construct, not an SEC or third-party signature.
+
+## T343 — Production SEC Gate reachability + controlled transport remediation
+
+### Scope
+Production SEC acquisition only. No valuation-model changes, no M5, no SEC-origin
+authentication or external trust-anchor claim. F-8 remains OPEN.
+
+### Fixed
+- **H-1 — legitimate exact-calendar capabilities are reachable.** `verify_capability`
+  now recomposes source facts through the same `select_triple_and_compose` selector
+  used by the production builder (concept/unit/chronology/latest-eligible), instead
+  of re-running only `compose_ttm` over the unfiltered extraction (which re-admitted
+  facts the builder had filtered). The source-derived fiscal proof, constituent
+  identities, value, and observation keys are still checked; a mismatch still fails
+  closed. Legacy capability fixtures without an integration-wrapper mode use the
+  conservative `CURRENT` selector.
+- **H-2 — one controlled transport for production SEC acquisitions.**
+  `fetch_sec_bounded` / `build_production_sec_client` are now used by
+  `data/filing_share_extractor.py`, `data/industry_resolver.py`,
+  `data/share_count_engine.py`, `data/filing_evidence.py`, and
+  `data/sec_segment_xbrl.py`; `SecOutcome` exposes read-only `status_code`/`content`
+  aliases for legacy callers. All other production modules use the single
+  `build_external_http_client` helper in `data/sec_edgar_client.py` for explicitly
+  non-SEC sources (Yahoo/FMP/OpenFIGI/Wikidata), so no production module outside
+  that module constructs `httpx.Client` directly.
+
+### Tests
+- `tests/test_t343_h1_real_gate.py`: real DECK production-builder → Gate positive
+  control; false bundle with a valid MAC refused; forged MAC refused; test-only
+  capability refused.
+- `tests/test_t343_h2_transport_guard.py`: AST guard over production packages rejects
+  direct/aliased `httpx` client construction and verifies the five remediated SEC
+  modules contain no `httpx` path.
+
+### Limitations / still OPEN
+- **M-1 (OPEN):** the v4 trust bundle does not bind the active TLS trust
+  configuration. A production TOML trust-config fingerprint would require a v5
+  capability/schema migration; it is not silently added here.
+- **M-2 (OPEN):** when an accession is found only in a historical submissions shard,
+  the bundle binds the recent submissions payload digest, not the shard bytes; no
+  historical-shard trust test exists.
+- F-8 remains OPEN. Controlled transport and process-local trust bundles do not
+  authenticate SEC origin.
+
+### Verified
+- Changed files compile with `python -m compileall`; `git diff --check` clean.
+- H-1 production Gate tests executed with a minimal analysis-package/`pytest.approx`
+  harness (full pytest dependencies are unavailable in this sandbox) and passed.
+- H-2 AST guard executed and passed. Full pytest/ruff were not available in this
+  sandbox (numpy/pytest/httpx/ruff not installed); no full-suite claim is made.
+
+
 ## T341 — T340 F-8 findings remediated (production trust boundary)
 
 ### Scope

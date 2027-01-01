@@ -18,9 +18,19 @@ from types import SimpleNamespace
 import pytest
 
 from data import filing_artifact_bundle as fab
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _explicit_test_seam():
+    from data.sec_edgar_client import test_sec_seam
+
+    with test_sec_seam():
+        yield
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import (
     TEST_USER_AGENT,
-    SecEdgarClient,
     SecFetchStatus,
     SecOutcome,
 )
@@ -182,7 +192,7 @@ def _routes(*, index_body=None, index_status=200, filing_index_body=None,
 
 
 def _client(routes):
-    return SecEdgarClient(
+    return sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=_FakeHTTP(routes),
@@ -598,7 +608,7 @@ def test_directory_path_surrounding_whitespace_tolerated():
 def test_invalid_directory_path_stops_before_document_table():
     routes = _routes(index_body=_index_bytes(name=ACC))
     http = _FakeHTTP(routes)
-    client = SecEdgarClient(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
+    client = sec_test_client(user_agent=TEST_USER_AGENT, allow_test_user_agent=True,
                             client=http, min_interval_seconds=0, backoff_seconds=0.0,
                             now_fn=lambda: FIXED_AT)
     res = fab.fetch_filing_artifact_bundle(client, cik=CIK, accession=ACC, form=FORM)
@@ -1065,7 +1075,7 @@ class _GetOnlyHTTP:
 
 def test_get_only_http_client_refuses_bundle_and_never_calls_get():
     http = _GetOnlyHTTP(_routes())
-    client = SecEdgarClient(
+    client = sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=http,

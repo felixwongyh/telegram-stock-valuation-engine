@@ -311,6 +311,37 @@ def _ident(client, tmp_path):
     return IdentityResolver(client=client, sector_resolver=sector)
 
 
+def _stub_authorized_bridge(monkeypatch, client):
+    """Serve the *authorized* SEC bridge from the fake, never from injection.
+
+    T347: SEC acquisition cannot be reached through an injected provider client.
+    Identity resolution therefore goes through ``fetch_sec_bounded``; this stub
+    stands in for that bridge (and for its controlled transport) so the chain
+    test stays offline without re-opening the injection hole.
+    """
+    import types as _types
+
+    from data.sec_edgar_client import SecFetchStatus
+
+    served: list = []
+
+    def _fetch(url, **_kwargs):
+        served.append(url)
+        resp = client.get(url)
+        status = SecFetchStatus.OK if resp.status_code == 200 else SecFetchStatus.NOT_FOUND
+        return _types.SimpleNamespace(
+            ok=resp.status_code == 200,
+            status=status,
+            status_code=resp.status_code,
+            body=json.dumps(resp.json()).encode("utf-8"),
+            json=resp.json,
+            text="",
+        )
+
+    monkeypatch.setattr("data.sec_edgar_client.fetch_sec_bounded", _fetch)
+    return served
+
+
 def _chain(ticker, client, tmp_path, *, offline=False, identity_resolver=None):
     return resolve_segments(
         ticker,
@@ -334,14 +365,18 @@ def test_chain_uses_fmp_and_never_hits_sec_when_key_works(tmp_path, monkeypatch)
 def test_chain_falls_back_to_sec_when_fmp_key_invalid(tmp_path, monkeypatch):
     monkeypatch.setenv("FMP_API_KEY", "expired")
     client = _ChainClient(fmp_payload={"error": "Invalid API KEY"}, fmp_status=401)
+    served = _stub_authorized_bridge(monkeypatch, client)
     segs = _chain("AAPL", client, tmp_path, identity_resolver=_ident(client, tmp_path))
     assert [s.label for s in segs] == ["Cloud", "Hardware"]
     assert all(s.source == "sec-xbrl" for s in segs)
-    assert client.sec_calls()  # the SEC layer was reached
+    # T347: SEC acquisition is served by the authorized bridge, never by the
+    # injected provider client.
+    assert any("sec.gov" in url for url in served)
 
 
 def test_chain_falls_back_to_sec_when_no_key(tmp_path, monkeypatch):
     client = _ChainClient()
+    _stub_authorized_bridge(monkeypatch, client)
     segs = _chain("AAPL", client, tmp_path, identity_resolver=_ident(client, tmp_path))
     assert {s.label for s in segs} == {"Cloud", "Hardware"}
     assert all(s.source == "sec-xbrl" for s in segs)

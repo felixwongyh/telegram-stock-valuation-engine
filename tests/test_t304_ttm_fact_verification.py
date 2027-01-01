@@ -81,7 +81,7 @@ def _fetch_for(observation, *, instance_bytes: bytes, form: str | None = None,
 
 
 def _instance_for(observation, *, value=None, concept="Revenues", unit="USD",
-                  dimensions=(), form=None):
+                  dimensions=(), form=None, extra_facts=()):
     return build_instance_xml(
         concept_prefix="us-gaap",
         concept_local=concept,
@@ -95,34 +95,38 @@ def _instance_for(observation, *, value=None, concept="Revenues", unit="USD",
             observation.provenance.period_end.isoformat(),
         ),
         dimensions=dimensions,
+        extra_facts=extra_facts,
     )
 
 
-def _instance_with_two_contexts(observation, first_value, second_value):
-    body = _instance_for(observation, value=first_value).decode()
+def _instance_with_two_contexts(observation, first_value, second_value, *, extra_facts=()):
+    body = _instance_for(observation, value=first_value, extra_facts=extra_facts).decode()
     context_start = body.index("<xbrli:context")
     context_end = body.index("</xbrli:context>") + len("</xbrli:context>")
     context = body[context_start:context_end]
-    second_context = context.replace('id="c1"', 'id="c2"', 1)
+    # T348: extra facts (comparatives in the same filing) occupy c2..cN, so the
+    # duplicate context uses an id that can never collide with them.
+    second_context = context.replace('id="c1"', 'id="c99"', 1)
     body = body[:context_end] + second_context + body[context_end:]
     second_fact = (
-        f'<us-gaap:Revenues contextRef="c2" unitRef="u" decimals="-6">'
+        f'<us-gaap:Revenues contextRef="c99" unitRef="u" decimals="-6">'
         f'{second_value}</us-gaap:Revenues>'
     )
     return body.replace("</xbrli:xbrl>", second_fact + "</xbrli:xbrl>").encode()
 
 
 def _acquire(observation, *, value=None, concept="Revenues", unit="USD",
-             dimensions=(), form=None, duplicate=None):
+             dimensions=(), form=None, duplicate=None, extra_facts=()):
     body = _instance_for(
         observation, value=value, concept=concept, unit=unit,
-        dimensions=dimensions, form=form,
+        dimensions=dimensions, form=form, extra_facts=extra_facts,
     )
     if duplicate is not None:
         body = _instance_with_two_contexts(
             observation,
             observation.value if value is None else value,
             duplicate,
+            extra_facts=extra_facts,
         )
     return SecEvidenceAcquirer(_fetch_for(observation, instance_bytes=body, form=form)).acquire(
         observation.provenance.cik, observation.provenance.accession_number,
@@ -146,7 +150,7 @@ def _cws(observations):
         )
         for obs in observations
     )
-    return SimpleNamespace(composition=result, selections=selections)
+    return SimpleNamespace(composition=result, selections=selections, mode="CURRENT")
 
 
 class _MapAcquirer:
@@ -162,16 +166,43 @@ class _MapAcquirer:
 
 def _evidence_map(observations, *, values=None, concepts=None, units=None,
                   dimensions=None, forms=None, duplicates=None):
-    out = {}
+    """One acquirer entry per filing, carrying every fact that filing reports.
+
+    T348: a single 10-Q reports the current YTD *and* its prior-year comparative
+    under one accession. Keying one entry per accession with only one fact would
+    make the comparative unverifiable, so facts sharing an accession are merged
+    into a single instance (one context per fact). Accessions with a single fact
+    behave exactly as before.
+    """
+    grouped: dict = {}
     for idx, obs in enumerate(observations):
-        out[(str(obs.provenance.cik).zfill(10), obs.provenance.accession_number)] = _acquire(
-            obs,
-            value=(values or {}).get(idx),
-            concept=(concepts or {}).get(idx, "Revenues"),
-            unit=(units or {}).get(idx, "USD"),
-            dimensions=(dimensions or {}).get(idx, ()),
-            form=(forms or {}).get(idx),
-            duplicate=(duplicates or {}).get(idx),
+        key = (str(obs.provenance.cik).zfill(10), obs.provenance.accession_number)
+        grouped.setdefault(key, []).append((idx, obs))
+
+    out = {}
+    for key, members in grouped.items():
+        primary_idx, primary = members[0]
+        extras = []
+        for idx, obs in members[1:]:
+            extras.append({
+                "value": (values or {}).get(idx, obs.value),
+                "concept_local": (concepts or {}).get(idx, "Revenues"),
+                "period": (
+                    "duration",
+                    obs.provenance.period_start.isoformat(),
+                    obs.provenance.period_end.isoformat(),
+                ),
+                "dimensions": (dimensions or {}).get(idx, ()),
+            })
+        out[key] = _acquire(
+            primary,
+            value=(values or {}).get(primary_idx),
+            concept=(concepts or {}).get(primary_idx, "Revenues"),
+            unit=(units or {}).get(primary_idx, "USD"),
+            dimensions=(dimensions or {}).get(primary_idx, ()),
+            form=(forms or {}).get(primary_idx),
+            duplicate=(duplicates or {}).get(primary_idx),
+            extra_facts=tuple(extras),
         )
     return out
 

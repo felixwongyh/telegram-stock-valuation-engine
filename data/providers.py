@@ -311,12 +311,12 @@ class TreasuryYieldProvider:
     # ------------------------------------------------------------------
     @classmethod
     def _build_client(cls):
-        import httpx
-        return httpx.Client(
-            timeout=httpx.Timeout(25.0, connect=12.0),
+        from data.sec_edgar_client import build_external_http_client
+
+        return build_external_http_client(
+            timeout_seconds=25.0,
             follow_redirects=True,
-            headers={"User-Agent": cls._USER_AGENT},
-            trust_env=False,
+            user_agent=cls._USER_AGENT,
             http2=True,
         )
 
@@ -1657,12 +1657,13 @@ class YahooFinanceProvider:
     # ------------------------------------------------------------------
     @classmethod
     def _build_client(cls):
-        import httpx
-        return httpx.Client(
-            timeout=httpx.Timeout(20.0, connect=10.0),
+        from data.sec_edgar_client import build_external_http_client
+
+        # trust_env is forced off by the factory (no ambient proxy/CA).
+        return build_external_http_client(
+            timeout_seconds=20.0,
             follow_redirects=True,
-            headers={"User-Agent": cls._USER_AGENT},
-            trust_env=False,  # 禁用 HTTP_PROXY / HTTPS_PROXY 环境变量，避免 "Invalid port: ':1'"
+            user_agent=cls._USER_AGENT,
         )
 
     @staticmethod
@@ -2193,7 +2194,9 @@ class YahooFinanceProvider:
         if not out.get("sector") or not out.get("industry"):
             try:
                 from data.industry_resolver import SectorIndustryResolver
-                res_info = SectorIndustryResolver(client=client).resolve(ticker)
+                # SEC hosts are routed by the resolver to the controlled SEC
+                # transport; never hand it the Yahoo/provider client.
+                res_info = SectorIndustryResolver().resolve(ticker)
                 if res_info:
                     if not out.get("sector") and res_info.get("sector"):
                         out["sector"] = res_info["sector"]

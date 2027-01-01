@@ -103,24 +103,44 @@ def _submissions_payload(cik=CIK):
 
 
 def _genuine_transport(monkeypatch, body=None):
-    """Route the real client to deterministic companyfacts + submissions payloads.
+    """Attach deterministic bytes to a genuine factory-authorized client.
 
-    T210: the real pilot enables Tier-1 Submissions verification, so the fake
-    transport must also serve the Submissions endpoint (with recent records that
-    match the facts in ``body``) — otherwise a single-payload transport would be
-    correctly refused as ``SUBMISSIONS_RECENT_MISSING``.
+    T356: the production factory is not monkeypatched to a fake builder. The
+    fixture attaches acquisition methods to the genuine authorized client.
     """
     monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
     from data import sec_edgar_client as mod
+    from tests._sec_authorized_transport import configure_controlled_tls_env
 
+    configure_controlled_tls_env(monkeypatch)
     companyfacts = body if body is not None else _payload()
     routes = [
         ("/api/xbrl/companyfacts/", companyfacts),
         ("/submissions/", json.dumps(_submissions_payload()).encode("utf-8")),
     ]
-    monkeypatch.setattr(
-        mod.SecEdgarClient, "_build_http_client", lambda self: _RoutingHTTP(routes)
+    transport = _RoutingHTTP(routes)
+
+    def _outcome(url):
+        response = transport.get(url)
+        import hashlib
+        return mod.SecOutcome(
+            status=mod.SecFetchStatus.OK if response.status_code == 200 else mod.SecFetchStatus.NETWORK_ERROR,
+            url=url, source_id=f"sec:{url.rsplit('/', 1)[-1]}", body=response.content,
+            sha256=hashlib.sha256(response.content).hexdigest(),
+            http_status=response.status_code,
+        )
+
+    client = mod.build_production_sec_client()
+    client.fetch_companyfacts = lambda cik: _outcome(
+        f"https://data.sec.gov/api/xbrl/companyfacts/CIK{str(cik).zfill(10)}.json"
     )
+    client.fetch_submissions = lambda cik: _outcome(
+        f"https://data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json"
+    )
+    client.fetch_raw = lambda url, **kwargs: _outcome(url)
+    client.fetch_raw_bounded = lambda url, **kwargs: _outcome(url)
+    monkeypatch.setattr(mod, "build_production_sec_client", lambda **kwargs: client)
+    return client
 
 
 def _run(monkeypatch, *, data=None, cutoff=_CUTOFF, body=None, pilot=True,
@@ -223,14 +243,17 @@ def test_cik_mismatch_refused(monkeypatch):
 
 
 def test_sec_fetch_failure_refused(monkeypatch):
-    out = _run(monkeypatch, body=_payload(), pilot=True)
-    # Re-run with a 500 transport.
+    client = _genuine_transport(monkeypatch, _payload())
     from data import sec_edgar_client as mod
 
-    monkeypatch.setattr(
-        mod.SecEdgarClient, "_build_http_client",
-        lambda self: _FakeHTTP(_payload(), status_code=500),
-    )
+    def _failed(cik):
+        return mod.SecOutcome(
+            status=mod.SecFetchStatus.NETWORK_ERROR,
+            url=f"https://data.sec.gov/api/xbrl/companyfacts/CIK{str(cik).zfill(10)}.json",
+            source_id="fixture-failure", body=b"", sha256="", http_status=500,
+        )
+
+    client.fetch_companyfacts = _failed
     out = run_sec_evidence_pilot(
         _pilot_data(), ticker=TICKER, cutoff=_CUTOFF, pilot=True,
         cik_resolver=lambda _t: CIK, _test_seam=True,

@@ -13,6 +13,7 @@ import types
 import pandas as pd
 import pytest
 
+import data.sec_edgar_client as sec_client
 from data.industry_resolver import SectorIndustryResolver
 
 
@@ -61,6 +62,14 @@ def _fake_financedatabase(df):
     return types.SimpleNamespace(Equities=lambda: _Eq())
 
 
+def _controlled_from_fake(monkeypatch, client):
+    """Route controlled SEC fetches through a deterministic test double."""
+    monkeypatch.setattr(
+        sec_client, "fetch_sec_bounded",
+        lambda url, **_kwargs: client.get(url),
+    )
+
+
 def test_financedatabase_layer_parsed_first(monkeypatch, tmp_path):
     df = pd.DataFrame(
         [{"sector": "Financial Services", "industry": "Asset Management"}],
@@ -88,6 +97,7 @@ def test_sec_layer_maps_sic_to_yahoo(monkeypatch, tmp_path):
             },
         }
     )
+    _controlled_from_fake(monkeypatch, client)
     r = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     info = r.resolve("AAPL")
     assert info["sector"] == "Technology"
@@ -105,6 +115,7 @@ def test_sec_layer_handles_dotted_ticker_variants(monkeypatch, tmp_path):
             "submissions/CIK0001067983.json": {"sic": "6331", "sicDescription": "Fire, Marine & Casualty"},
         }
     )
+    _controlled_from_fake(monkeypatch, client)
     r = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     info = r.resolve("BRK.B")
     assert info["source"] == "sec-edgar"
@@ -121,6 +132,7 @@ def test_wikidata_layer_used_as_last_resort(monkeypatch, tmp_path):
             },
         }
     )
+    _controlled_from_fake(monkeypatch, client)
     r = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     info = r.resolve("ZZZZ")
     assert info["source"] == "wikidata"
@@ -137,6 +149,7 @@ def test_result_persisted_and_reused_offline(monkeypatch, tmp_path):
             "submissions/CIK0000789019.json": {"sic": "7372", "sicDescription": "Services-Prepackaged Software"},
         }
     )
+    _controlled_from_fake(monkeypatch, client)
     first = SectorIndustryResolver(client=client, cache_path=cache).resolve("MSFT")
     assert first["sector"] == "Technology"
     assert cache.exists()
@@ -156,6 +169,7 @@ def test_offline_without_cache_returns_empty(tmp_path):
 def test_returns_empty_when_nothing_resolves(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "financedatabase", None)
     client = _FakeClient({"company_tickers.json": {}})
+    _controlled_from_fake(monkeypatch, client)
     r = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     assert r.resolve("NOPE") == {}
 
@@ -168,6 +182,7 @@ def test_batch_get_returns_only_nonempty(monkeypatch, tmp_path):
             "submissions/CIK0000320193.json": {"sic": "3571", "sicDescription": "Electronic Computers"},
         }
     )
+    _controlled_from_fake(monkeypatch, client)
     r = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     out = r.batch_get(["AAPL", "NOPE"])
     assert set(out) == {"AAPL"}

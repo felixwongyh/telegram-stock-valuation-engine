@@ -35,8 +35,14 @@ CAPABILITY_SCHEMA_V4 = "ttm-production-capability-v4"
 
 TRUST_BUNDLE_SCHEMA = "ttm-trust-bundle-v1"
 TRUST_ARTIFACT_KINDS = frozenset(
-    {"companyfacts", "submissions", "index", "primary", "instance"}
+    {"companyfacts", "submissions", "index", "primary", "instance",
+     "historical_submissions"}
 )
+
+#: Optional artifact kinds. They are bound when the acquisition actually used
+#: them (historical submissions shards), but are not required for acquisitions
+#: resolved entirely from ``filings.recent``.
+OPTIONAL_TRUST_ARTIFACT_KINDS = frozenset({"historical_submissions"})
 
 
 def _is_lower_sha256(value: str) -> bool:
@@ -49,13 +55,16 @@ def _is_lower_sha256(value: str) -> bool:
 
 def canonical_trust_bundle_sha256(
     artifacts: "list[tuple[str, str]] | tuple[tuple[str, str], ...]",
+    transport_policy_sha256: str = "",
 ) -> str:
-    """Canonical digest of an artifact set.
+    """Canonical digest of an artifact set and its transport policy (M-1).
 
     Input is a sequence of ``(kind, sha256)`` pairs. Kinds are restricted to the
     SEC artifacts actually acquired, must be unique, and digests must be strict
     lowercase SHA-256. Ordering is normalised by kind, so reordering inputs cannot
-    change the digest. The canonical document is explicit and versioned.
+    change the digest. The canonical document is explicit and versioned. When
+    ``transport_policy_sha256`` is supplied it must be a strict lowercase SHA-256
+    and is bound into the same document.
     """
     if not isinstance(artifacts, (list, tuple)) or not artifacts:
         raise ValueError("trust bundle requires a non-empty sequence of (kind, sha256)")
@@ -80,6 +89,11 @@ def canonical_trust_bundle_sha256(
         "schema": TRUST_BUNDLE_SCHEMA,
         "artifacts": sorted(rows, key=lambda row: row["kind"]),
     }
+    policy = str(transport_policy_sha256 or "")
+    if policy:
+        if not _is_lower_sha256(policy):
+            raise ValueError("transport policy digest is not lowercase sha256")
+        document["transport_policy_sha256"] = policy
     return hashlib.sha256(
         json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -155,13 +169,17 @@ def aggregate_artifact_digest(kind: str, entries: Any) -> str:
     ).hexdigest()
 
 
-def build_production_trust_bundle(artifacts_by_kind: Any) -> str:
-    """Canonical production bundle digest over the exact required kind set.
+def build_production_trust_bundle(
+    artifacts_by_kind: Any,
+    transport_policy_sha256: str = "",
+) -> str:
+    """Canonical production bundle digest over the required kind set (M-1/M-2).
 
     ``artifacts_by_kind`` maps every kind in
     :data:`PRODUCTION_TRUST_ARTIFACT_KINDS` to its ``(label, sha256)`` entries.
-    A missing **or** extra kind is refused: a partial bundle must never be
-    accepted as a production trust bundle.
+    ``historical_submissions`` is optional and must be present only when the
+    acquisition actually used historical shards. Missing required kinds, unknown
+    extra kinds, or an invalid policy digest are refused.
     """
     if not isinstance(artifacts_by_kind, dict):
         raise ValueError("trust bundle requires a mapping of kind -> artifact entries")
@@ -170,16 +188,20 @@ def build_production_trust_bundle(artifacts_by_kind: Any) -> str:
     missing = sorted(required - kinds)
     if missing:
         raise ValueError(f"trust bundle is missing required artifact kind(s): {missing}")
-    extra = sorted(kinds - required)
+    allowed = required | OPTIONAL_TRUST_ARTIFACT_KINDS
+    extra = sorted(kinds - allowed)
     if extra:
         raise ValueError(f"trust bundle contains unsupported artifact kind(s): {extra}")
     return canonical_trust_bundle_sha256([
         (kind, aggregate_artifact_digest(kind, artifacts_by_kind[kind]))
-        for kind in PRODUCTION_TRUST_ARTIFACT_KINDS
-    ])
+        for kind in sorted(kinds)
+    ], transport_policy_sha256=transport_policy_sha256)
 
 
-def trust_bundle_from_evidence(source_sha256: str, evidences: Any) -> str:
+def trust_bundle_from_evidence(
+    source_sha256: str, evidences: Any, *,
+    transport_policy_sha256: str = "",
+) -> str:
     """Derive the production bundle digest from the **actual** acquisitions.
 
     Both the production Builder and the Gate call this with the acquisitions they
@@ -187,11 +209,16 @@ def trust_bundle_from_evidence(source_sha256: str, evidences: Any) -> str:
     (and, at the Gate, an independent re-derivation rather than a copied value).
     Any missing digest, refused acquisition or malformed value raises; there is no
     partial-bundle mode.
+
+    Historical submissions shards are bound as the optional
+    ``historical_submissions`` kind; the selected row digest is included so a
+    changed row in an unchanged shard also invalidates the bundle (M-2).
     """
     if not _is_lower_sha256(str(source_sha256 or "")):
         raise ValueError("companyfacts source digest is not lowercase sha256")
     seen: Dict[Tuple[str, str], Tuple[str, str, str, str]] = {}
     submissions, index, primary, instance = {}, {}, {}, {}
+    historical: list[tuple[str, str]] = []
     for ev in evidences:
         if not getattr(ev, "ok", False):
             raise ValueError("a refused acquisition cannot contribute to a trust bundle")
@@ -226,15 +253,46 @@ def trust_bundle_from_evidence(source_sha256: str, evidences: Any) -> str:
         index[accession] = digests[1]
         primary[accession] = digests[2]
         instance[accession] = digests[3]
+        shards = getattr(ev, "submissions_shards", ()) or ()
+        if shards:
+            for name, shard_digest in shards:
+                if not _is_lower_sha256(str(shard_digest or "")):
+                    raise ValueError("historical submissions shard digest is invalid")
+                historical.append((
+                    f"{cik}:{accession}:shard:{name}",
+                    str(shard_digest),
+                ))
+            selected_name = str(getattr(ev, "selected_shard_name", "") or "")
+            selected_digest = str(getattr(ev, "selected_shard_sha256", "") or "")
+            selected_row = str(getattr(ev, "selected_row_sha256", "") or "")
+            if selected_name:
+                if not _is_lower_sha256(selected_digest):
+                    raise ValueError("selected historical shard digest is invalid")
+                historical.append((
+                    f"{cik}:{accession}:selected_shard",
+                    selected_digest,
+                ))
+            if selected_row:
+                if not _is_lower_sha256(selected_row):
+                    raise ValueError("selected historical row digest is invalid")
+                historical.append((
+                    f"{cik}:{accession}:selected_row",
+                    selected_row,
+                ))
     if not seen:
         raise ValueError("no acquisitions were supplied for the trust bundle")
-    return build_production_trust_bundle({
+    artifacts = {
         "companyfacts": [("source", str(source_sha256))],
         "submissions": sorted(submissions.items()),
         "index": sorted(index.items()),
         "primary": sorted(primary.items()),
         "instance": sorted(instance.items()),
-    })
+    }
+    if historical:
+        artifacts["historical_submissions"] = sorted(historical)
+    return build_production_trust_bundle(
+        artifacts, transport_policy_sha256=transport_policy_sha256,
+    )
 
 
 def trust_bundle_required(*, environ: Any = None) -> bool:
@@ -311,6 +369,8 @@ class ProductionTtmCapability:
     #: Canonical digest of the acquired-artifact trust bundle (v4). Empty keeps
     #: the exact v3 payload/MAC semantics; non-empty switches to schema v4.
     trust_bundle_sha256: str = ""
+    #: M-1: canonical transport-policy digest bound through the trust bundle.
+    transport_policy_sha256: str = ""
 
 
 def new_production_request_identity(
@@ -411,6 +471,13 @@ def _composition_payload(composition_with_selection: Any) -> dict[str, Any]:
     }
 
 
+def _mode_value(mode: Any) -> Optional[str]:
+    """Canonical serialization of the composition mode for the signed payload."""
+    if mode is None:
+        return None
+    return str(getattr(mode, "value", mode))
+
+
 def _payload(
     composition_with_selection: Any,
     request_identity: ProductionRequestIdentity,
@@ -442,6 +509,10 @@ def _payload(
             "bytes_length": len(source_bytes) if source_bytes is not None else None,
         },
         "composition": _composition_payload(composition_with_selection),
+        # T345/H1-M1: the integration mode is a policy input used by the
+        # verifier's source re-derivation. It must be part of the MAC, not a
+        # caller-supplied wrapper field the verifier trusts implicitly.
+        "composition_mode": _mode_value(getattr(composition_with_selection, "mode", None)),
         "acquirer_state": str(acquirer_state),
         "context_nonce": str(context_nonce),
         "acquirer_token_hash": str(acquirer_token_hash),
@@ -767,43 +838,55 @@ def verify_capability(
         composition_result = getattr(composition_with_selection, "composition", None)
         composition = getattr(composition_result, "composition", None)
         if composition is not None:
-            from analysis.sec_ttm_composition import TtmCompositionStatus, compose_ttm
             metric = getattr(composition, "metric", None)
             cutoff = getattr(composition, "cutoff", None)
             if metric is None or cutoff is None:
                 return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "composition identity is incomplete"
-            # Re-derive the composition purely from the exact source bytes. An
-            # exact-calendar composition (~no proof) is independently recomposed
-            # from ALL source observations (F-3). A 52/53-week composition is
-            # recomposed from the three source-derived role observations with a
-            # proof reconstructed from source (never from the caller object);
-            # passing the extra own-filing observation to compose_ttm would
-            # collide with the comparative period.
-            claimed_proof = getattr(composition, "fiscal_progression_proof", None)
-            source_proof = None
-            if claimed_proof is None:
-                recomposed = compose_ttm(
-                    extraction.observations, metric=metric, cutoff=cutoff,
+            # H-1/T343: the Builder and the verifier must use exactly the same
+            # selection semantics. Re-running only ``compose_ttm`` over the raw
+            # extraction re-admits facts that ``select_triple_and_compose``
+            # filters (concept/unit/frame/chronology/latest-eligible), so a
+            # legitimate exact-calendar capability was refused. The shared
+            # selector is the authoritative derivation; it also rebuilds any
+            # 52/53-week fiscal proof from the same source observations.
+            from analysis.sec_ttm_integration import (
+                TtmIntegrationStatus,
+                select_triple_and_compose,
+            )
+            wrapper_mode = getattr(composition_with_selection, "mode", None)
+            mode_value = _mode_value(wrapper_mode)
+            if mode_value not in {"CURRENT", "BACKTEST"}:
+                # T345/H1-M1: no silent CURRENT fallback in production. A
+                # missing or unknown mode is a capability-policy refusal, not a
+                # legacy convenience.
+                return False, "TTM_CAPABILITY_INVALID", (
+                    "production capability has a missing or unknown composition mode"
                 )
-            else:
-                source_proof, role_observations, proof_refusal = _source_derived_proof(
-                    extraction.observations, composition, source_sha256, cutoff,
-                )
-                if proof_refusal is not None:
-                    return False, proof_refusal, "source-derived fiscal progression proof is unavailable"
-                recomposed = compose_ttm(
-                    role_observations, metric=metric, cutoff=cutoff,
-                    fiscal_progression_proof=source_proof,
-                )
-            if recomposed.status is not TtmCompositionStatus.COMPOSED or recomposed.composition is None:
+            from analysis.sec_ttm_integration import TtmIntegrationMode
+
+            wrapper_mode = TtmIntegrationMode(mode_value)
+            recomposed = select_triple_and_compose(
+                extraction.observations,
+                metric=metric,
+                concept=str(getattr(composition, "concept", "") or ""),
+                unit=str(getattr(composition, "unit", "") or ""),
+                cutoff=cutoff,
+                mode=wrapper_mode,
+            )
+            if (recomposed.status is not TtmIntegrationStatus.COMPOSED
+                    or recomposed.composition is None
+                    or recomposed.composition.composition is None):
                 return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "source facts cannot recompose the TTM"
-            if float(recomposed.composition.value) != float(composition.value):
+            source_proof = getattr(
+                recomposed.composition.composition, "fiscal_progression_proof", None,
+            )
+            if float(recomposed.composition.composition.value) != float(composition.value):
                 return False, "TTM_SOURCE_OBSERVATION_MISMATCH", "recomposed TTM differs from selected TTM"
             selected_constituent_keys = tuple(
                 _constituent_identity(c) for c in (composition.constituents or ())
             )
             recomposed_constituent_keys = tuple(
-                _constituent_identity(c) for c in (recomposed.composition.constituents or ())
+                _constituent_identity(c) for c in (recomposed.composition.composition.constituents or ())
             )
             if (None in selected_constituent_keys or None in recomposed_constituent_keys
                     or selected_constituent_keys != recomposed_constituent_keys):

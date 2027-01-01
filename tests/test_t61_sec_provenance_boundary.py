@@ -114,14 +114,23 @@ class _FakeHTTP:
 
 
 def _test_client(body, *, user_agent=TEST_USER_AGENT):
-    """A caller/test-supplied SecEdgarClient with an injected fake transport."""
-    return SecEdgarClient(
+    """A caller/test-supplied SecEdgarClient with an injected fake transport.
+
+    T356: the client is explicitly test-authorized in code, so it can drive its
+    own double but remains non-independent and can never satisfy production
+    acquisition.
+    """
+    from data.sec_edgar_client import authorize_test_transport
+
+    client = SecEdgarClient(
         user_agent=user_agent,
         allow_test_user_agent=True,
         client=_FakeHTTP(body),
         max_retries=1,
         sleep_fn=lambda _s: None,
     )
+    authorize_test_transport(client)
+    return client
 
 
 def _run(**kwargs):
@@ -206,34 +215,40 @@ class TestClientSubstitution:
         assert r.independent is False
 
     def test_production_construction_proceeds(self, monkeypatch):
-        # item 10: client=None constructs the production client internally and
-        # proceeds to the existing M2/M3 checks. We avoid the network by injecting
-        # a fake transport at the class level (see the documented-limit test).
-        monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
+        """T356: the *genuine* factory still mints a production transport."""
+        from tests._sec_authorized_transport import configure_controlled_tls_env
+
+        configure_controlled_tls_env(monkeypatch)
         from data import sec_edgar_client as mod
 
+        mod.reset_production_sec_transport_for_tests()
+        client = mod.build_production_sec_client()
+        assert mod.client_authority(client) == mod.AUTHORITY_PRODUCTION
+
+    def test_class_level_monkeypatch_is_refused(self, monkeypatch):
+        """T356: the T353 substitution limit is closed, not merely documented.
+
+        A class-level transport substitution no longer yields a production
+        transport: the factory refuses it, and the production ingestion path fails
+        closed instead of returning ``independent=True`` evidence.
+        """
+        import pytest
+
+        from tests._sec_authorized_transport import configure_controlled_tls_env
+
+        configure_controlled_tls_env(monkeypatch)
+        from data import sec_edgar_client as mod
+
+        mod.reset_production_sec_transport_for_tests()
         monkeypatch.setattr(
             mod.SecEdgarClient, "_build_http_client", lambda self: _FakeHTTP(_payload())
         )
-        r = ingest_sec_evidence(_data(), cutoff=_CUTOFF, client=None)
-        assert r.status is SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
-        assert r.independent is True  # production path (constructed internally)
-        assert r.qualified is False
+        with pytest.raises(mod.SecTransportAuthorizationError):
+            mod.build_production_sec_client()
 
-    def test_class_level_monkeypatch_is_documented_limit(self, monkeypatch):
-        # item 5: class-level monkeypatching of the production client's transport
-        # is NOT defended (documented runtime-tampering limit). This test records
-        # that limit honestly rather than pretending it is closed.
-        monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
-        from data import sec_edgar_client as mod
-
-        monkeypatch.setattr(
-            mod.SecEdgarClient, "_build_http_client", lambda self: _FakeHTTP(_payload())
-        )
         r = ingest_sec_evidence(_data(), cutoff=_CUTOFF, client=None)
-        # The production path trusts its own construction; a class-level monkeypatch
-        # can substitute the transport. This is the acknowledged limit.
-        assert r.independent is True
+        assert r.status is not SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
+        assert r.independent is False
         assert r.qualified is False
 
 

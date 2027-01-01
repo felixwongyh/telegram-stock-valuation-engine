@@ -158,6 +158,26 @@ class SubmissionsAccessionBinder:
         self._files_meta_error: Optional[str] = None
         self._loaded_shards: set = set()
         self._recent_accessions: set = set()
+        # T356: a caller-supplied client may issue SEC requests only when it is
+        # the genuine factory-authorized production client, or when the explicit
+        # test seam is open. A method name is not authorization.
+        try:
+            from data.sec_edgar_client import (
+                AUTHORITY_PRODUCTION,
+                AUTHORITY_TEST,
+                client_authority,
+                sec_test_seam_active,
+            )
+
+            _authority = client_authority(client)
+            _allowed = (
+                _authority in (AUTHORITY_PRODUCTION, AUTHORITY_TEST)
+                or sec_test_seam_active()
+            )
+        except Exception:
+            _allowed = False
+        if not _allowed:
+            self._load_error = "CLIENT_NOT_AUTHORIZED"
 
     # -- loading ----------------------------------------------------------
     def _load(self) -> None:

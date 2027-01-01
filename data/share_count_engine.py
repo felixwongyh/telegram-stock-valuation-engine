@@ -619,8 +619,6 @@ class ShareCountEngine:
     def _fetch_sec_api(self, ticker: str) -> Optional[ShareCountData]:
         """Fallback: directly use SEC Company Facts JSON API."""
         try:
-            import httpx
-
             # Resolve CIK via the identity resolver
             from data.identity_resolver import IdentityResolver
 
@@ -632,14 +630,13 @@ class ShareCountEngine:
 
             cik_int = str(int(cik))
             url = _SEC_COMPANYFACTS.format(cik_int=cik_int)
-            headers = {"User-Agent": _sec_ua()}
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
-            r = client.get(url, headers=headers)
-            client.close()
-            if r.status_code != 200:
+            from data.sec_edgar_client import fetch_sec_bounded
+
+            outcome = fetch_sec_bounded(url)
+            if outcome.status_code != 200:
                 return None
 
-            body = r.json()
+            body = outcome.json()
             facts = body.get("facts", {})
             us_gaap = facts.get("us-gaap", {})
             dei = facts.get("dei", {})

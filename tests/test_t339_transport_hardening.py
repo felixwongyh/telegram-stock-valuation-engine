@@ -15,6 +15,7 @@ import pytest
 
 httpx = pytest.importorskip("httpx")
 
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import (  # noqa: E402
     ENV_SEC_CA_BUNDLE,
     ENV_SEC_TLS_PROFILE,
@@ -83,7 +84,8 @@ def _config(ca: str = "ca1.cert.pem", *, timeout: float = 2.0) -> SecTlsConfig:
 
 
 def _client(config: SecTlsConfig, *, retries: int = 1) -> SecEdgarClient:
-    return SecEdgarClient(
+    # T351/F2: explicit test authorization (no environment marker participates).
+    return sec_test_client(
         user_agent=UA,
         tls_config=config,
         max_retries=retries,

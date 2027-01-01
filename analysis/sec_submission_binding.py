@@ -89,6 +89,9 @@ def _canonical_payload(binding: "SubmissionArtifactBinding") -> bytes:
         binding.submissions_sha256,
         binding.signer_generation,
         binding.artifact_kind,
+        binding.submissions_shard_name,
+        binding.submissions_shard_sha256,
+        binding.selected_row_sha256,
     )
     return "|".join(fields).encode("utf-8")
 
@@ -108,6 +111,12 @@ class SubmissionArtifactBinding:
     signer_generation: str
     mac: str
     artifact_kind: str = "primary"
+    #: M-2: when the row came from a historical submissions shard, bind the
+    #: exact shard identity/content digest and the selected row digest. Empty
+    #: for rows resolved from ``filings.recent``.
+    submissions_shard_name: str = ""
+    submissions_shard_sha256: str = ""
+    selected_row_sha256: str = ""
 
     def canonical_payload(self) -> bytes:
         return _canonical_payload(self)
@@ -228,6 +237,47 @@ def _lookup_row(submissions: dict[str, Any], accession: str,
     return matches[0], False
 
 
+def row_identity_sha256(row: Any) -> str:
+    """Canonical digest of the selected submission row (M-2)."""
+    if not isinstance(row, dict):
+        return ""
+    material = {
+        "accession": str(row.get("accessionNumber", "")),
+        "form": str(row.get("form", "")),
+        "filingDate": str(row.get("filingDate", "")),
+        "primaryDocument": str(row.get("primaryDocument", "")),
+    }
+    return _sha256(json.dumps(
+        material, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8"))
+
+
+def _selected_shard(submissions_shards: Any, accession: str,
+                    cik: str, selected: dict[str, Any]) -> tuple[str, str]:
+    """Return ``(shard_name, shard_sha256)`` for the selected row, if any."""
+    if not isinstance(submissions_shards, dict):
+        return "", ""
+    wanted = _row_key(selected)
+    matches: list[tuple[str, str]] = []
+    for name in sorted(submissions_shards):
+        payload = submissions_shards[name]
+        try:
+            shard = json.loads(payload)
+        except Exception:
+            continue
+        if not isinstance(shard, dict):
+            continue
+        if str(shard.get("cik", cik)).zfill(10) != str(cik).zfill(10):
+            continue
+        if any(str(r.get("accessionNumber")) == accession
+               and _row_key(r) == wanted
+               for r in _parallel_rows(shard)):
+            matches.append((name, _sha256(payload)))
+    if len(matches) != 1:
+        return "", ""
+    return matches[0]
+
+
 def bind_submission_artifact(
     *,
     cik: str,
@@ -283,6 +333,9 @@ def bind_submission_artifact(
         return _refuse(BindingRefusal.DIGEST_MISMATCH,
                        "artifact content digest does not match the declared digest")
 
+    shard_name, shard_sha = _selected_shard(
+        submissions_shards, accession, str(cik).zfill(10), row,
+    )
     unsigned = SubmissionArtifactBinding(
         cik=str(cik).zfill(10),
         accession=accession,
@@ -295,6 +348,9 @@ def bind_submission_artifact(
         signer_generation=signer.signer_generation(),
         mac="",
         artifact_kind=artifact_kind,
+        submissions_shard_name=shard_name,
+        submissions_shard_sha256=shard_sha,
+        selected_row_sha256=row_identity_sha256(row),
     )
     mac, epoch = signer._sign(unsigned.canonical_payload())
     binding = SubmissionArtifactBinding(
@@ -309,6 +365,9 @@ def bind_submission_artifact(
         signer_generation=unsigned.signer_generation,
         mac=mac,
         artifact_kind=unsigned.artifact_kind,
+        submissions_shard_name=unsigned.submissions_shard_name,
+        submissions_shard_sha256=unsigned.submissions_shard_sha256,
+        selected_row_sha256=unsigned.selected_row_sha256,
     )
     return BindingResult(status=BindingStatus.BOUND, binding=binding)
 
@@ -354,6 +413,7 @@ __all__ = [
     "bind_submission_artifact",
     "bind_xbrl_instance",
     "observation_authenticity",
+    "row_identity_sha256",
     "verify_submission_artifact_binding",
 ]
 
@@ -432,12 +492,18 @@ def bind_xbrl_instance(
     recomputed = _sha256(instance_bytes)
     if recomputed != instance_sha256:
         return _refuse(BindingRefusal.DIGEST_MISMATCH, "instance content digest does not match")
+    shard_name, shard_sha = _selected_shard(
+        submissions_shards, accession, str(cik).zfill(10), row,
+    )
     unsigned = SubmissionArtifactBinding(
         cik=str(cik).zfill(10), accession=accession, form=form, filing_date=filing_date,
         primary_document=instance_document, artifact_sha256=recomputed,
         submissions_sha256=_sha256(submissions_bytes),
         signer_epoch=signer.process_epoch(), signer_generation=signer.signer_generation(),
         mac="", artifact_kind="xbrl_instance",
+        submissions_shard_name=shard_name,
+        submissions_shard_sha256=shard_sha,
+        selected_row_sha256=row_identity_sha256(row),
     )
     mac, epoch = signer._sign(unsigned.canonical_payload())
     return BindingResult(status=BindingStatus.BOUND, binding=dataclasses.replace(

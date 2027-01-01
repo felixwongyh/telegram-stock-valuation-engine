@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 import pytest
 
 from data import filing_artifact_bundle as fab
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import (
     TEST_USER_AGENT,
-    SecEdgarClient,
     SecFetchStatus,
     _accumulate_within_bound,
 )
@@ -106,7 +106,7 @@ class _GetOnly:
 
 
 def _client(http):
-    return SecEdgarClient(
+    return sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=http,

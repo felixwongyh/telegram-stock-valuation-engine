@@ -662,6 +662,11 @@ class FilingArtifactStore:
         timeout_seconds: float = 60.0,
         parser_version: str = PARSER_VERSION,
     ) -> None:
+        # T354/T356: reject an arbitrary caller client before it can issue a
+        # request; the client's own fetch is also guarded.
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="FilingArtifactStore")
         self._root = Path(root) if root else _DEFAULT_CACHE_DIR
         self._offline = offline
         self._client = client
@@ -684,41 +689,39 @@ class FilingArtifactStore:
         if self._offline:
             return None
         client = self._client
-        close = False
         if client is None:
-            import httpx
+            from data.sec_edgar_client import fetch_sec_bounded
 
-            client = httpx.Client(timeout=httpx.Timeout(self._timeout, connect=10.0))
-            close = True
-        try:
-            for attempt in range(self._max_retries):
-                try:
-                    resp = client.get(url, headers={"User-Agent": self._ua})
-                except Exception as exc:
-                    log.debug(f"fetch failed ({attempt + 1}/{self._max_retries}) {url}: {exc}")
-                    if attempt == self._max_retries - 1:
-                        return None
-                    time.sleep(self._backoff * (2 ** attempt))
-                    continue
+            # Production: the authorized bounded transport. No client argument —
+            # the transport is resolved and re-authorized inside the bridge.
+            return fetch_sec_bounded(url)
+        # Test-only seam. Production never reaches this branch: ``client`` can
+        # only be set when an explicit test context was active at construction.
 
-                status = getattr(resp, "status_code", 0)
-                if status == 200:
-                    return resp
-                # 429 / 5xx are retryable; 403 / 404 are terminal.
-                if status in (429, 500, 502, 503, 504):
-                    log.debug(f"retryable status {status} for {url}")
-                    if attempt == self._max_retries - 1:
-                        return resp
-                    time.sleep(self._backoff * (2 ** attempt))
-                    continue
+        # T354: an injected client is a read-only evidence source; it confers
+        # no transport authority (guarded at the client itself).
+        for attempt in range(self._max_retries):
+            try:
+                resp = client.get(url, headers={"User-Agent": self._ua})
+            except Exception as exc:
+                log.debug(f"fetch failed ({attempt + 1}/{self._max_retries}) {url}: {exc}")
+                if attempt == self._max_retries - 1:
+                    return None
+                time.sleep(self._backoff * (2 ** attempt))
+                continue
+
+            status = getattr(resp, "status_code", 0)
+            if status == 200:
                 return resp
-            return None
-        finally:
-            if close:
-                try:
-                    client.close()
-                except Exception:
-                    pass
+            # 429 / 5xx are retryable; 403 / 404 are terminal.
+            if status in (429, 500, 502, 503, 504):
+                log.debug(f"retryable status {status} for {url}")
+                if attempt == self._max_retries - 1:
+                    return resp
+                time.sleep(self._backoff * (2 ** attempt))
+                continue
+            return resp
+        return None
 
     # -- public API ------------------------------------------------------
     def fetch(self, cik: str, accession: str, name: str) -> Optional[ArtifactRef]:

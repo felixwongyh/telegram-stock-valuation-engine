@@ -131,7 +131,7 @@ def _proof_composition():
         )
         for obs in observations
     )
-    cws = SimpleNamespace(composition=result, selections=selections)
+    cws = SimpleNamespace(composition=result, selections=selections, mode="CURRENT")
     return cws, (fy, cy, py)
 
 
@@ -408,6 +408,7 @@ class TestRequirementBoundary:
         cws = SimpleNamespace(
             composition=replaced_result,
             selections=req.composition_with_selection.selections,
+            mode=getattr(req.composition_with_selection, "mode", None),
         )
         bad = dataclasses.replace(req, composition_with_selection=cws)
         object.__setattr__(bad, "_test_context", req._test_context)
@@ -496,6 +497,7 @@ class TestCrossBoundaryRegressions:
         cws = SimpleNamespace(
             composition=replaced_result,
             selections=req.composition_with_selection.selections,
+            mode=getattr(req.composition_with_selection, "mode", None),
         )
         bad = dataclasses.replace(req, composition_with_selection=cws)
         object.__setattr__(bad, "_test_context", req._test_context)

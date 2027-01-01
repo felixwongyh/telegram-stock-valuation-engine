@@ -323,6 +323,7 @@ class _ProofCase:
     def variant(self, *, composition=None):
         cws = self.cws if composition is None else SimpleNamespace(
             composition=SimpleNamespace(composition=composition), selections=self.cws.selections,
+            mode=getattr(self.cws, "mode", None),
         )
         return dataclasses.replace(self.requirement, composition_with_selection=cws)
 
@@ -383,6 +384,7 @@ class TestO2SignedProofProductionPath:
         cws = SimpleNamespace(
             composition=SimpleNamespace(composition=case.composition),
             selections=case.cws.selections,
+            mode=getattr(case.cws, "mode", None),
         )
         req = dataclasses.replace(
             case.requirement, composition_with_selection=cws,

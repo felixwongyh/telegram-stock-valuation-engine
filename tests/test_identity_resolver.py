@@ -20,6 +20,28 @@ def _clear_mem():
     SectorIndustryResolver._MEM = {}
 
 
+#: The fake client the current test routes through the authorized SEC bridge.
+_ACTIVE = {"client": None}
+
+
+@pytest.fixture(autouse=True)
+def _route_sec_through_authorized_bridge(monkeypatch):
+    """T349: SEC reads go through ``fetch_sec_bounded``, never an injected client.
+
+    The resolver no longer accepts a caller-controlled transport for SEC
+    acquisition, so the fixture routes the *authorized bridge* to the test double
+    while every original identity assertion stays unchanged.
+    """
+    from data import sec_edgar_client as sec_client
+
+    monkeypatch.setattr(
+        sec_client, "fetch_sec_bounded",
+        lambda url, **_kwargs: (_ACTIVE["client"] or _FakeClient({})).get(url),
+    )
+    yield
+    _ACTIVE["client"] = None
+
+
 class _FakeResp:
     def __init__(self, payload, status_code=200):
         self._payload = payload
@@ -61,6 +83,7 @@ def _sec_routes(payload):
 
 
 def _resolver(tmp_path, client, key=None):
+    _ACTIVE["client"] = client
     sector = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
     return IdentityResolver(client=client, sector_resolver=sector, openfigi_key=key)
 

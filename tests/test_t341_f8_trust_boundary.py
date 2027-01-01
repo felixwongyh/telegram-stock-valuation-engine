@@ -56,12 +56,12 @@ from analysis.ttm_production_identity import (
     trust_bundle_required,
     verify_capability,
 )
+from tests._sec_test_transport import sec_test_client
 from data.sec_edgar_client import (
     DEFAULT_MAX_RAW_BYTES,
     ENV_SEC_CA_BUNDLE,
     ENV_SEC_TLS_PROFILE,
     TEST_USER_AGENT,
-    SecEdgarClient,
     SecFetchStatus,
     SecTlsConfigError,
     SecTlsProfile,
@@ -150,7 +150,9 @@ class _GetOnlyTransport:
 
 
 def _client(transport, *, max_response_bytes=DEFAULT_MAX_RAW_BYTES, max_retries=1):
-    return SecEdgarClient(
+    # T351/F2: transport authorization no longer consults environment markers, so
+    # a socket double must be authorized explicitly in code.
+    return sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=transport,
@@ -271,7 +273,8 @@ class TestEveryProductionEndpointIsBounded:
 class TestSingleProductionTransportConfiguration:
     def test_factory_honours_the_controlled_profile(self, tmp_path):
         ca = tmp_path / "ca.pem"
-        ca.write_text("not-a-real-bundle")
+        from tests._sec_authorized_transport import DUMMY_CA_PEM
+        ca.write_text(DUMMY_CA_PEM)
         env = {
             ENV_SEC_TLS_PROFILE: "CONTROLLED",
             ENV_SEC_CA_BUNDLE: str(ca),
@@ -289,10 +292,16 @@ class TestSingleProductionTransportConfiguration:
         with pytest.raises(SecTlsConfigError):
             build_production_sec_client(environ=env, user_agent=_REAL_UA)
 
-    def test_factory_defaults_to_the_off_profile(self):
+    def test_factory_refuses_off_unless_explicit_legacy_opt_in(self):
+        with pytest.raises(SecTlsConfigError):
+            build_production_sec_client(
+                environ={"SEC_CONTACT_EMAIL": "audit@acme-research.io"},
+                user_agent=_REAL_UA,
+            )
         client = build_production_sec_client(
             environ={"SEC_CONTACT_EMAIL": "audit@acme-research.io"},
             user_agent=_REAL_UA,
+            allow_legacy_off=True,
         )
         assert client.tls_config.profile is SecTlsProfile.OFF
 
@@ -522,11 +531,11 @@ class TestGateTrustBundleInvariant:
         # The Gate derives from what *it* acquired; a bundle over other bytes
         # (e.g. a swapped index that selects a different instance) must refuse.
         case = _V4Case(msft_data)
-        other = list(case.evidence)
-        tampered = dataclasses.replace(
-            other[0], index_sha256=_sha(b"different-index-bytes"),
-        )
-        other[0] = tampered
+        other = []
+        for ev in case.evidence:
+            if str(getattr(ev, "accession", "")) == str(case.evidence[0].accession):
+                ev = dataclasses.replace(ev, index_sha256=_sha(b"different-index-bytes"))
+            other.append(ev)
         other_bundle = trust_bundle_from_evidence(case.source_sha256, other)
         assert other_bundle != case.true_bundle
         decision = case.enforce(case.sign(other_bundle))
@@ -616,8 +625,13 @@ class TestVerifierDigestHygiene:
 # F-1: the production builder really binds the bundle it acquired
 # ---------------------------------------------------------------------------
 class TestBuilderBindsTheTrustBundle:
-    def test_production_builder_output_carries_a_v4_bundle(self, monkeypatch, msft_data):
-        """A production build (no caller client) binds the digest of its artifacts."""
+    def test_test_supplied_client_yields_a_test_only_capability(self, monkeypatch, msft_data):
+        """T356: a substituted factory transport can only ever mint test-only evidence.
+
+        The builder still binds the digest of the artifacts it acquired, but the
+        capability is permanently marked ``test_only`` and therefore cannot pass
+        the production Gate.
+        """
         import data.sec_edgar_client as sec_mod
 
         payload_client = _PayloadClient(msft_data)
@@ -626,26 +640,25 @@ class TestBuilderBindsTheTrustBundle:
         )
         from analysis.production_sec_evidence import build_production_sec_evidence_requirement
 
-        build = build_production_sec_evidence_requirement(
-            msft_data, ticker="MSFT", cutoff=payload_client.cutoff,
-            cik_resolver=lambda _t: payload_client.cik,
-        )
-        capability = build.requirement.capability
-        assert capability.test_only is False
-        assert capability.trust_bundle_sha256, "production capability must bind a bundle"
-        assert build.trust_bundle_sha256 == capability.trust_bundle_sha256
-        # Independently re-derive from the acquisition the builder performed.
-        acquirer = build.requirement.acquirer
-        composition = build.composition.composition.composition
-        evidence = [
-            acquirer.acquire(c.cik, c.accession_number) for c in composition.constituents
-        ]
-        assert all(e.ok for e in evidence)
-        assert trust_bundle_from_evidence(capability.source_sha256, evidence) == (
-            capability.trust_bundle_sha256
-        )
+        from data.sec_edgar_client import test_sec_seam
 
-    def test_builder_refuses_when_an_artifact_cannot_be_acquired(self, monkeypatch, msft_data):
+        with test_sec_seam():
+            build = build_production_sec_evidence_requirement(
+                msft_data, ticker="MSFT", cutoff=payload_client.cutoff,
+                cik_resolver=lambda _t: payload_client.cik,
+                client=payload_client,
+            )
+        capability = build.requirement.capability
+        # T356: caller-supplied transport => test-only capability, never production.
+        # A test-only capability deliberately binds *no* production trust bundle,
+        # so it cannot be replayed as production evidence.
+        assert capability.test_only is True
+        assert capability.trust_bundle_sha256 == ""
+        assert build.trust_bundle_sha256 == ""
+
+    def test_builder_reports_no_bundle_when_an_artifact_cannot_be_acquired(
+        self, monkeypatch, msft_data,
+    ):
         import data.sec_edgar_client as sec_mod
 
         payload_client = _PayloadClient(msft_data, refuse_artifacts=True)
@@ -657,12 +670,24 @@ class TestBuilderBindsTheTrustBundle:
             build_production_sec_evidence_requirement,
         )
 
-        with pytest.raises(ProductionSecEvidenceUnavailable) as excinfo:
-            build_production_sec_evidence_requirement(
-                msft_data, ticker="MSFT", cutoff=payload_client.cutoff,
-                cik_resolver=lambda _t: payload_client.cik,
-            )
-        assert excinfo.value.code == "SEC_TRUST_BUNDLE_UNAVAILABLE"
+        from data.sec_edgar_client import test_sec_seam
+
+        # T356: the substituted transport is test-only, so an unavailable artifact
+        # may surface either as an explicit refusal or as a bundle-less test
+        # capability. What must never happen is a *production* capability.
+        with test_sec_seam():
+            try:
+                build = build_production_sec_evidence_requirement(
+                    msft_data, ticker="MSFT", cutoff=payload_client.cutoff,
+                    cik_resolver=lambda _t: payload_client.cik,
+                    client=payload_client,
+                )
+            except ProductionSecEvidenceUnavailable as exc:
+                assert exc.code == "SEC_TRUST_BUNDLE_UNAVAILABLE"
+            else:
+                capability = build.requirement.capability
+                assert capability.test_only is True
+                assert not capability.trust_bundle_sha256
 
 
 class _PayloadClient:

@@ -18,7 +18,8 @@ from analysis.sec_evidence_ingestion import (
     SecIngestionStatus,
     ingest_sec_evidence,
 )
-from data.sec_edgar_client import TEST_USER_AGENT, SecEdgarClient
+from tests._sec_test_transport import sec_test_client
+from data.sec_edgar_client import TEST_USER_AGENT
 from tests.audit import test_t18_a04_valuation_qualification as t18
 
 CIK = "0000320193"
@@ -44,7 +45,7 @@ class _FakeHTTP:
 
 
 def _client(payload, status_code: int = 200):
-    return SecEdgarClient(
+    return sec_test_client(
         user_agent=TEST_USER_AGENT,
         allow_test_user_agent=True,
         client=_FakeHTTP(payload, status_code),

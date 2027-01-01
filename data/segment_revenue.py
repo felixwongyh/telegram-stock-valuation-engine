@@ -86,6 +86,9 @@ class SegmentRevenueResolver:
         *,
         offline: bool = False,
     ) -> None:
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="SegmentRevenueResolver")
         self._client = client
         self._offline = offline
         self._cache_path = Path(cache_path) if cache_path else _DEFAULT_CACHE
@@ -182,9 +185,9 @@ class SegmentRevenueResolver:
     def _get(self, url: str, params: Dict[str, Any]):
         client = self._client
         if client is None:
-            import httpx
+            from data.sec_edgar_client import build_external_http_client
 
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
+            client = build_external_http_client(timeout_seconds=20.0)
             self._client = client
         return client.get(url, params=params, headers={"User-Agent": _USER_AGENT})
 
@@ -404,6 +407,10 @@ def resolve_segments(
     one. The SEC layer is imported lazily so this module keeps no import cycle
     with :mod:`data.filing_evidence` (which imports ``Segment`` from here).
     """
+    # T354/T356: an arbitrary caller client must not reach either layer.
+    from data.sec_edgar_client import require_evidence_client
+
+    require_evidence_client(client, what="resolve_segments")
     segs = SegmentRevenueResolver(
         client=client, cache_path=fmp_cache_path, offline=offline
     ).get_segments(ticker)

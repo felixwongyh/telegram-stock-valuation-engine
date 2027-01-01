@@ -79,6 +79,9 @@ class IdentityResolver:
         offline: bool = False,
         openfigi_key: Optional[str] = None,
     ) -> None:
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="IdentityResolver")
         self._client = client
         self._offline = offline
         self._openfigi_key = (
@@ -136,9 +139,9 @@ class IdentityResolver:
             return None
         client = self._client
         if client is None:
-            import httpx
+            from data.sec_edgar_client import build_external_http_client
 
-            client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
+            client = build_external_http_client(timeout_seconds=20.0)
             self._client = client
         payload = [{"idType": "TICKER", "idValue": ticker, "exchCode": "US"}]
         headers = {

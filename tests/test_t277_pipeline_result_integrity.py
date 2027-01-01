@@ -84,6 +84,7 @@ def _req(data, *, fail=None, value=None, fiscal=True):
         new_cws = SimpleNamespace(
             composition=SimpleNamespace(composition=dataclasses.replace(comp, value=float(value))),
             selections=req.composition_with_selection.selections,
+            mode=getattr(req.composition_with_selection, "mode", None),
         )
         req = _PF.replace(req, composition_with_selection=new_cws)
     if fail:

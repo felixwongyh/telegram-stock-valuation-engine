@@ -47,20 +47,22 @@ _REQUIRED = frozenset(m.value for m in MATERIAL_INPUTS)
 
 
 def _genuine(monkeypatch, body=None):
-    """A genuine independent (client=None) ingestion result via injected transport."""
-    monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
-    from data import sec_edgar_client as mod
+    """A bridge fixture built from explicitly test-only SEC bytes.
 
-    monkeypatch.setattr(
-        mod.SecEdgarClient,
-        "_build_http_client",
-        lambda self: _FakeHTTP(body if body is not None else _payload()),
+    T356: the production factory never accepts a test builder. The test seam
+    supplies bytes through a test-authorized client; the result remains
+    non-independent, and the test-only provenance is minted explicitly for the
+    bridge's downstream gates. No production capability is created.
+    """
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "audit@acme-research.io")
+    r = ingest_sec_evidence(
+        _data(), cutoff=_CUTOFF,
+        client=_test_client(body if body is not None else _payload()),
     )
-    r = ingest_sec_evidence(_data(), cutoff=_CUTOFF, client=None)
     assert r.status is SecIngestionStatus.EVIDENCE_READY_UNQUALIFIED
-    assert r.independent is True
+    assert r.independent is False
     assert r.composition is not None
-    return r
+    return replace(r, independent=True, provenance=_mint(r, r.composition))
 
 
 def _bridge(result, **kw):

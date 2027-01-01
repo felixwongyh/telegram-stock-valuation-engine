@@ -5,10 +5,22 @@ from __future__ import annotations
 import dataclasses
 import json
 
+from types import SimpleNamespace
+
 import pytest
 
 from analysis.sec_evidence_gate import enforce_production_sec_evidence
 import tests.test_t310_issuance_boundary as T310
+
+
+
+def _wrap(req, composition_result):
+    """Replace the composition wrapper but keep the production mode (T356)."""
+    wrapper = SimpleNamespace()
+    wrapper.composition = composition_result
+    wrapper.selections = req.composition_with_selection.selections
+    wrapper.mode = getattr(req.composition_with_selection, "mode", None)
+    return wrapper
 
 
 def _valid_req(data):
@@ -127,10 +139,7 @@ def test_replaced_composition_is_refused(msft_data):
         req.composition_with_selection.composition, composition=new,
     )
     req = dataclasses.replace(
-        req, composition_with_selection=__import__("types").SimpleNamespace(
-            composition=replaced,
-            selections=req.composition_with_selection.selections,
-        ),
+        req, composition_with_selection=_wrap(req, replaced),
     )
     decision = _decision(req, msft_data)
     assert decision.qualified is False
@@ -147,10 +156,7 @@ def test_replaced_ttm_is_refused(msft_data):
         req.composition_with_selection.composition, composition=new,
     )
     req = dataclasses.replace(
-        req, composition_with_selection=__import__("types").SimpleNamespace(
-            composition=replaced,
-            selections=req.composition_with_selection.selections,
-        ),
+        req, composition_with_selection=_wrap(req, replaced),
     )
     assert _decision(req, msft_data).ttm_value is None
 
@@ -215,10 +221,7 @@ def _with_constituents(req, constituents):
     )
     result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
     return dataclasses.replace(
-        req, composition_with_selection=__import__("types").SimpleNamespace(
-            composition=result,
-            selections=req.composition_with_selection.selections,
-        ),
+        req, composition_with_selection=_wrap(req, result),
     )
 
 
@@ -280,9 +283,7 @@ def test_different_metric_is_refused(msft_data):
         metric=CanonicalMetric.NET_INCOME,
     )
     result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
-    req2 = dataclasses.replace(req, composition_with_selection=__import__("types").SimpleNamespace(
-        composition=result, selections=req.composition_with_selection.selections,
-    ))
+    req2 = dataclasses.replace(req, composition_with_selection=_wrap(req, result))
     assert _decision(req2, msft_data).qualified is False or _decision(req2, msft_data).refusal
 
 
@@ -293,8 +294,6 @@ def test_different_cutoff_is_refused(msft_data):
         cutoff=req.composition_with_selection.composition.composition.cutoff.replace(year=2025),
     )
     result = dataclasses.replace(req.composition_with_selection.composition, composition=comp)
-    req2 = dataclasses.replace(req, composition_with_selection=__import__("types").SimpleNamespace(
-        composition=result, selections=req.composition_with_selection.selections,
-    ))
+    req2 = dataclasses.replace(req, composition_with_selection=_wrap(req, result))
     decision = _decision(req2, msft_data)
     assert decision.qualified is False or decision.refusal

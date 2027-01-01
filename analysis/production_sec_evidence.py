@@ -100,6 +100,8 @@ class ProductionSecEvidenceBuild:
     #: Canonical trust-bundle digest bound into a production (v4) capability.
     #: Empty on the test-only issuance path, which never authorizes production.
     trust_bundle_sha256: str = ""
+    #: M-1: canonical transport-policy digest used to acquire the artifacts.
+    transport_policy_sha256: str = ""
 
 
 #: Existing canonical revenue concept precedence (mirrors the M3 composer).
@@ -413,6 +415,34 @@ def build_production_sec_evidence_requirement(
             raise ProductionSecEvidenceUnavailable(
                 "SEC_CLIENT_UNAVAILABLE", f"SEC client unavailable: {type(exc).__name__}"
             ) from exc
+        # T356: the factory is the only production authority source. A
+        # monkeypatched/duck-typed factory result must not mint a production
+        # capability.
+        from data.sec_edgar_client import AUTHORITY_PRODUCTION, client_authority
+
+        if client_authority(client) != AUTHORITY_PRODUCTION:
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_CLIENT_UNAUTHORIZED",
+                "production SEC client factory returned a non-production client",
+            )
+    else:
+        # T356: an injected client is an explicit test-only path. It must be
+        # inside the seam and it always mints a test-only capability.
+        from data.sec_edgar_client import (
+            AUTHORITY_PRODUCTION,
+            AUTHORITY_TEST,
+            client_authority,
+            sec_test_seam_active,
+        )
+
+        if (
+            client_authority(client) not in (AUTHORITY_PRODUCTION, AUTHORITY_TEST)
+            and not sec_test_seam_active()
+        ):
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_CLIENT_UNAUTHORIZED",
+                "caller-supplied SEC client requires the explicit test seam",
+            )
 
     outcome = client.fetch_companyfacts(cik)
     if not getattr(outcome, "ok", False):
@@ -495,8 +525,21 @@ def build_production_sec_evidence_requirement(
             "fiscal-progression proof",
         )
 
+    transport_policy_sha256 = ""
+    if not client_was_supplied:
+        transport_policy_sha256 = str(
+            getattr(client, "transport_policy_sha256", "") or ""
+        )
+        if re.fullmatch(r"[0-9a-f]{64}", transport_policy_sha256) is None:
+            raise ProductionSecEvidenceUnavailable(
+                "SEC_TRANSPORT_POLICY_UNAVAILABLE",
+                "production SEC client has no valid transport-policy digest",
+            )
     acquirer = _ConstituentBoundAcquirer(
-        SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(_raw_fetch(client))),
+        SnapshotSecEvidenceAcquirer(SecEvidenceAcquirer(
+            _raw_fetch(client),
+            transport_policy_sha256=transport_policy_sha256,
+        )),
         composition,
     )
     from analysis.sec_ttm_composition import fiscal_proof_digest
@@ -523,7 +566,10 @@ def build_production_sec_evidence_requirement(
                 )
             evidences.append(evidence)
         try:
-            bundle_digest = trust_bundle_from_evidence(source_sha256, evidences)
+            bundle_digest = trust_bundle_from_evidence(
+                source_sha256, evidences,
+                transport_policy_sha256=transport_policy_sha256,
+            )
         except Exception as exc:  # noqa: BLE001 - no complete bundle is a refusal
             raise ProductionSecEvidenceUnavailable(
                 "SEC_TRUST_BUNDLE_UNAVAILABLE",
@@ -563,6 +609,7 @@ def build_production_sec_evidence_requirement(
             acquirer_token_hash=acquirer_token_hash, test_only=False,
             fiscal_proof_digest=_proof_digest,
             trust_bundle_sha256=bundle_digest,
+            transport_policy_sha256=transport_policy_sha256,
         )
     requirement = SecEvidenceRequirement(
         policy=SecEvidencePolicy.ENABLED,
@@ -573,6 +620,7 @@ def build_production_sec_evidence_requirement(
         fiscal_progression_ok=fiscal_ok,
         fact_source_sha256=source_sha256,
         capability=capability,
+        transport_policy_sha256=transport_policy_sha256,
     )
     return ProductionSecEvidenceBuild(
         requirement=requirement,
@@ -583,6 +631,7 @@ def build_production_sec_evidence_requirement(
         fiscal_progression_ok=fiscal_ok,
         request_identity=request_identity,
         trust_bundle_sha256=bundle_digest,
+        transport_policy_sha256=transport_policy_sha256,
         notes=(
             "SEC evidence requirement ENABLED from actual Company Facts",
             "process-local attestation only; SEC origin not authenticated",

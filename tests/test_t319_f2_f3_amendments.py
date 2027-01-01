@@ -60,6 +60,7 @@ def _same_total_substitution(req):
     cws = SimpleNamespace(
         composition=result,
         selections=req.composition_with_selection.selections,
+        mode=getattr(req.composition_with_selection, "mode", None),
     )
     bad = dataclasses.replace(req, composition_with_selection=cws)
     object.__setattr__(bad, "_test_context", getattr(req, "_test_context", None))

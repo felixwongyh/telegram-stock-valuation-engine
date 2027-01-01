@@ -218,28 +218,26 @@ def _local_attr(tag: str) -> str:
 
 
 def _fetch_json(url: str) -> Optional[dict]:
-    import httpx
     try:
-        client = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
-        r = client.get(url, headers={"User-Agent": _DEFAULT_UA})
-        client.close()
-        if r.status_code != 200:
+        from data.sec_edgar_client import fetch_sec_bounded
+
+        outcome = fetch_sec_bounded(url)
+        if outcome.status_code != 200:
             return None
-        return r.json()
+        return outcome.json()
     except Exception as e:
         log.debug(f"fetch error {url}: {e}")
         return None
 
 
 def _fetch_text(url: str) -> Optional[str]:
-    import httpx
     try:
-        client = httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0))
-        r = client.get(url, headers={"User-Agent": _DEFAULT_UA})
-        client.close()
-        if r.status_code != 200:
+        from data.sec_edgar_client import fetch_sec_bounded
+
+        outcome = fetch_sec_bounded(url)
+        if outcome.status_code != 200:
             return None
-        return r.text
+        return outcome.text
     except Exception as e:
         log.debug(f"fetch error {url}: {e}")
         return None
@@ -390,10 +388,52 @@ def fetch_filing_instance_authenticated(
     url = _SEC_ARCHIVE_FILE.format(cik=cik_n, accession=acc, name=name)
     if not _url_identifies(url, cik_n, acc):
         return None
-    sec = client if client is not None else _default_sec_client()
-    if sec is None:
-        return None
-    outcome = sec.fetch_raw(url, source_id=f"sec:filing-instance:{cik_n}:{acc}")
+    source_id = f"sec:filing-instance:{cik_n}:{acc}"
+    if client is not None:
+        # T356: reject an arbitrary caller client before any request.
+        from data.sec_edgar_client import require_evidence_client
+
+        require_evidence_client(client, what="fetch_filing_instance_authenticated")
+    if client is None:
+        # Production: the authorized bounded bridge (transport resolved and
+        # re-authorized inside ``fetch_sec_bounded``).
+        from data.sec_edgar_client import fetch_sec_bounded
+
+        try:
+            outcome = fetch_sec_bounded(url, source_id=source_id)
+        except Exception:  # noqa: BLE001 - fail closed on authorization refusal
+            return None
+    else:
+        # T356: a caller-supplied client may issue SEC requests only through the
+        # genuine production authority or the explicit test seam. A method name
+        # is not authorization.
+        try:
+            from data.sec_edgar_client import (
+                AUTHORITY_PRODUCTION,
+                AUTHORITY_TEST,
+                client_authority,
+                sec_test_seam_active,
+            )
+
+            _authorized = (
+                client_authority(client) in (AUTHORITY_PRODUCTION, AUTHORITY_TEST)
+                or sec_test_seam_active()
+            )
+        except Exception:
+            _authorized = False
+        if not _authorized:
+            return None
+
+        # T354: an injected client is honoured as a read-only evidence source.
+        # It confers no transport authority (the client's own
+        # ``fetch_raw_bounded`` still requires a factory/test grant).
+        sec = client
+        bounded = getattr(sec, "fetch_raw_bounded", None)
+        if callable(bounded):
+            outcome = bounded(url, source_id=source_id)
+        else:
+            # Explicit test doubles may predate the bounded interface.
+            outcome = sec.fetch_raw(url, source_id=source_id)
     if outcome is None or not getattr(outcome, "ok", False):
         return None
     body = getattr(outcome, "body", None)

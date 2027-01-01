@@ -17,6 +17,57 @@ from data import FinancialNormalizer, SyntheticDataProvider, DataValidator
 from classification.classifier import BusinessClassifier
 
 
+#: Modules that assert *authorization* semantics and therefore must run with the
+#: evidence seam CLOSED. Everything else may inject read-only client doubles and
+#: gets the seam opened for the duration of the test (T356).
+_SEAM_CLOSED_MODULES = (
+    "test_t343_",
+    "test_t347_",
+    "test_t351_",
+    "test_t354_",
+    "test_t356_",
+)
+
+
+def _module_wants_closed_seam(request) -> bool:
+    path = str(getattr(request.node, "path", "") or "")
+    name = path.rsplit("/", 1)[-1]
+    if "/tests/audit/" in path.replace("\\", "/"):
+        return True
+    return name.startswith(_SEAM_CLOSED_MODULES)
+
+
+@pytest.fixture(autouse=True)
+def _evidence_seam_scope(request):
+    """Open the explicit test-only evidence seam around each test by default.
+
+    The seam is a ``ContextVar`` and confers no transport authority (T356): it
+    only lets a test inject a read-only client double into the parsers. Tests
+    that assert authorization semantics opt out via ``_SEAM_CLOSED_MODULES``.
+    """
+    if _module_wants_closed_seam(request):
+        yield
+        return
+    from data.sec_edgar_client import test_sec_seam as _seam
+
+    with _seam():
+        yield
+
+
+@pytest.fixture
+def test_sec_seam():
+    """Opt-in test-only evidence seam (not autouse).
+
+    T356: tests that inject arbitrary (non-``SecEdgarClient``) doubles must ask
+    for this fixture or use ``with test_sec_seam()``. It never authorizes a
+    production transport.
+    """
+    from data.sec_edgar_client import test_sec_seam as _seam
+
+    with _seam():
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _inject_test_verifier_trust(monkeypatch):
     """T165 — inject test trust via a scoped monkeypatch, never via env vars.

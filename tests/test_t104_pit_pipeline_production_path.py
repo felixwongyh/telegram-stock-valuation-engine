@@ -11,6 +11,8 @@ No provenance mint, no production qualification wiring. Offline controlled fixtu
 
 from __future__ import annotations
 
+import pytest
+
 import hashlib
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -19,6 +21,14 @@ from analysis.evidence_context_builder import build_qualification_context
 from analysis.sec_evidence_ingestion import ingest_sec_evidence
 from data.filing_share_extractor import fetch_filing_instance_authenticated
 from data.sec_edgar_client import SecFetchStatus, SecOutcome
+
+@pytest.fixture(autouse=True)
+def _explicit_test_seam():
+    from data.sec_edgar_client import test_sec_seam
+
+    with test_sec_seam():
+        yield
+
 
 _CUTOFF = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
 _RECORD = {"cik": "320193", "accession": "000032019324000123", "form": "10-K", "period": "2025-09-30"}

@@ -120,6 +120,7 @@ def evaluate_ttm_sec_evidence(
     request_context: Any = None,
     require_capability: bool = False,
     require_trust_bundle: Optional[bool] = None,
+    transport_policy_sha256: str = "",
 ) -> SecQualificationReport:
     """Evaluate SEC evidence for a composed SEC TTM under an explicit policy.
 
@@ -134,6 +135,10 @@ def evaluate_ttm_sec_evidence(
     trust configuration (see ``trust_bundle_required``); a policy that requires
     v4 refuses a capability that binds no bundle.
     """
+    if not transport_policy_sha256 and capability is not None:
+        transport_policy_sha256 = str(
+            getattr(capability, "transport_policy_sha256", "") or ""
+        )
     ttm_value = None
     constituents: Tuple[Any, ...] = ()
     if getattr(composition_with_selection, "composition", None) is not None:
@@ -337,6 +342,47 @@ def evaluate_ttm_sec_evidence(
     # itself and compares it with the MAC-bound digest. A valid MAC over a false
     # digest -- or a digest over artifacts that differ from the ones used -- must
     # refuse, so this can never be satisfied by copying the capability's value.
+    # T356/M-1: the transport policy is an acquisition fact, not a caller
+    # declaration. If the Gate acquired evidence with a concrete policy digest,
+    # that digest is authoritative; a caller/capability claim that differs is a
+    # refusal rather than a value the Gate will re-derive a bundle over.
+    acquired_policies = {
+        str(getattr(ev, "transport_policy_sha256", "") or "")
+        for ev in evidence_by_role.values()
+        if str(getattr(ev, "transport_policy_sha256", "") or "")
+    }
+    if len(acquired_policies) > 1:
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            constituents=tuple(statuses),
+            notes=("acquired constituents disagree on the transport policy digest",),
+            refusal="TTM_TRANSPORT_POLICY_MISMATCH",
+        )
+    if acquired_policies:
+        acquired_policy = next(iter(acquired_policies))
+        if transport_policy_sha256 and transport_policy_sha256 != acquired_policy:
+            return SecQualificationReport(
+                policy=policy.value, sec_enforced=True,
+                overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                constituents=tuple(statuses),
+                notes=("caller transport policy differs from the acquired transport",),
+                refusal="TTM_TRANSPORT_POLICY_MISMATCH",
+            )
+        transport_policy_sha256 = acquired_policy
+    elif capability is not None and str(
+        getattr(capability, "transport_policy_sha256", "") or ""
+    ):
+        # A production capability that claims a transport policy cannot be
+        # validated against an acquisition that recorded none.
+        return SecQualificationReport(
+            policy=policy.value, sec_enforced=True,
+            overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+            constituents=tuple(statuses),
+            notes=("capability claims a transport policy but acquisitions recorded none",),
+            refusal="TTM_TRANSPORT_POLICY_MISMATCH",
+        )
+
     bundle_claim = (
         str(getattr(capability, "trust_bundle_sha256", "") or "")
         if capability is not None else ""
@@ -352,6 +398,7 @@ def evaluate_ttm_sec_evidence(
         try:
             derived_bundle = trust_bundle_from_evidence(
                 bundle_source, tuple(evidence_by_role.values()),
+                transport_policy_sha256=transport_policy_sha256,
             )
         except Exception as exc:  # noqa: BLE001 - underivable bundle is a refusal
             return SecQualificationReport(
@@ -437,6 +484,10 @@ class SecEvidenceRequirement:
     #: T308 production-issued capability binding the live composition, request
     #: identity and exact Company Facts source bytes.
     capability: Any = None
+    #: M-1: canonical transport-policy digest the builder used. The Gate binds it
+    #: into its own trust-bundle re-derivation; a caller cannot supply this to
+    #: authorize different transport execution.
+    transport_policy_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -507,6 +558,9 @@ def enforce_production_sec_evidence(
         request_context=request_context,
         require_capability=True,
         require_trust_bundle=require_trust_bundle,
+        transport_policy_sha256=str(
+            getattr(requirement, "transport_policy_sha256", "") or ""
+        ),
     )
     if not report.qualified:
         return ProductionSecDecision(

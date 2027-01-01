@@ -76,12 +76,20 @@ def _calendar_triple():
     # Non-leap years keep the current and prior YTD durations exactly equal
     # (T247). A leap-year current YTD would be one day longer than its prior
     # comparable YTD and must be refused, not composed.
+    #
+    # T348: the prior-year YTD comparative is reported *in the current 10-Q*
+    # (same accession, same filing date), which is how SEC companyfacts carries
+    # a comparative column. Production CURRENT mode ("coherent sequence")
+    # requires exactly that: the PY YTD must belong to the CUR filing. The old
+    # fixture put PY in its own prior-year 10-Q, a shape the production builder
+    # (``select_triple_and_compose``) can never emit, so the composition could
+    # not be recomposed from source.
     fy = _obs(start=date(2022, 1, 1), end=date(2022, 12, 31), value=1000, form="10-K",
               filed=date(2023, 2, 15), acc="0000320193-23-000010")
     cy = _obs(start=date(2023, 1, 1), end=date(2023, 9, 30), value=800,
               filed=date(2023, 10, 20), acc="0000320193-23-000020")
     py = _obs(start=date(2022, 1, 1), end=date(2022, 9, 30), value=700,
-              filed=date(2022, 10, 20), acc="0000320193-22-000030")
+              filed=date(2023, 10, 20), acc="0000320193-23-000020")
     return fy, cy, py
 
 

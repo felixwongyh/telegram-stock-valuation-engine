@@ -168,6 +168,32 @@ def _routes(instance=_INSTANCE, forms=("8-K", "10-K")):
     }
 
 
+def _stub_authorized_bridge(monkeypatch, client):
+    """Serve the authorized SEC bridge from the fake (T347).
+
+    CIK resolution goes through ``fetch_sec_bounded``; SEC acquisition is no
+    longer reachable through an injected provider client, so the bridge itself is
+    what the test stands in for.
+    """
+    import types as _types
+
+    from data.sec_edgar_client import SecFetchStatus
+
+    def _fetch(url, **_kwargs):
+        resp = client.get(url)
+        status = SecFetchStatus.OK if resp.status_code == 200 else SecFetchStatus.NOT_FOUND
+        return _types.SimpleNamespace(
+            ok=resp.status_code == 200,
+            status=status,
+            status_code=resp.status_code,
+            json=resp.json,
+            body=b"",
+            text="",
+        )
+
+    monkeypatch.setattr("data.sec_edgar_client.fetch_sec_bounded", _fetch)
+
+
 def _extractor(tmp_path, client):
     """Wire a hermetic extractor (tmp caches, so no repo state is touched)."""
     sector = SectorIndustryResolver(client=client, cache_path=tmp_path / "c.json")
@@ -177,8 +203,10 @@ def _extractor(tmp_path, client):
     )
 
 
-def test_latest_filing_picks_annual_form(tmp_path):
-    ref = _extractor(tmp_path, _FakeClient(_routes())).latest_filing("AAPL")
+def test_latest_filing_picks_annual_form(tmp_path, monkeypatch):
+    client = _FakeClient(_routes())
+    _stub_authorized_bridge(monkeypatch, client)
+    ref = _extractor(tmp_path, client).latest_filing("AAPL")
     assert isinstance(ref, FilingRef)
     assert ref.form == "10-K"
     assert ref.accession == "0000320193-23-000106"
@@ -186,8 +214,10 @@ def test_latest_filing_picks_annual_form(tmp_path):
     assert "Archives/edgar/data/320193/000032019323000106/index.json" in ref.index_url
 
 
-def test_get_segments_end_to_end(tmp_path):
-    segs = _extractor(tmp_path, _FakeClient(_routes())).get_segments("AAPL")
+def test_get_segments_end_to_end(tmp_path, monkeypatch):
+    client = _FakeClient(_routes())
+    _stub_authorized_bridge(monkeypatch, client)
+    segs = _extractor(tmp_path, client).get_segments("AAPL")
     assert [s.label for s in segs] == ["Software And Services", "Hardware Products"]
     assert all(s.source == "sec-xbrl" for s in segs)
     assert segs[0].as_of == "2023-11-03"
