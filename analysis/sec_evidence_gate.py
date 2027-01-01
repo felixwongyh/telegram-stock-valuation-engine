@@ -141,8 +141,19 @@ def evaluate_ttm_sec_evidence(
         )
     ttm_value = None
     constituents: Tuple[Any, ...] = ()
-    if getattr(composition_with_selection, "composition", None) is not None:
-        comp = composition_with_selection.composition.composition
+    _outer = getattr(composition_with_selection, "composition", None)
+    if _outer is not None:
+        comp = getattr(_outer, "composition", None)
+        if comp is None:
+            # A wrapper around a refused composition carries no TTM. Refuse it
+            # as a typed refusal instead of raising on the missing value: an
+            # exception here is not a qualification decision.
+            return SecQualificationReport(
+                policy=policy.value, sec_enforced=True,
+                overall=OverallSecStatus.SEC_EVIDENCE_REJECTED, ttm_value=None,
+                notes=("composition was refused and carries no TTM to qualify",),
+                refusal="TTM_COMPOSITION_REFUSED",
+            )
         ttm_value = float(comp.value)
         constituents = tuple(comp.constituents)
 

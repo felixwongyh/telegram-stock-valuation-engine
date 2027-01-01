@@ -42,6 +42,7 @@ from analysis.sec_evidence_qualification import (
     qualify_sec_evidence,
 )
 from analysis.sec_ttm_composition import (
+    TtmRefusalCode,
     fiscal_progression_state,
     fiscal_proof_digest,
     compose_ttm,
@@ -294,6 +295,38 @@ class TestAuthorizationBehavior:
         )
         assert report.qualified is True
         assert report.ttm_value == pytest.approx(1100.0)
+
+    def test_52_53_week_progression_without_proof_is_refused(self):
+        """A non-exact calendar progression is authorized only by the signed proof.
+
+        The same 52/53-week observations that qualify with a canonical proof must
+        fail closed once the proof is removed: no boolean, no digest and no
+        alignment string stands in for it.
+        """
+        observations, proof = C._proof_case()
+        refused = compose_ttm(
+            observations, metric=CanonicalMetric.REVENUE, cutoff=C.PROOF_CUTOFF,
+            fiscal_progression_proof=None,
+        )
+        # The composition layer itself refuses a non-exact calendar with no proof.
+        assert refused.status.name == "REFUSED"
+        assert refused.composition is None
+        assert refused.refusal.code is TtmRefusalCode.FISCAL_ALIGNMENT_FAILED
+
+        # The same observations with the signed proof do compose.
+        proven = compose_ttm(
+            observations, metric=CanonicalMetric.REVENUE, cutoff=C.PROOF_CUTOFF,
+            fiscal_progression_proof=proof,
+        )
+        assert proven.status.name == "COMPOSED"
+        assert proven.composition is not None
+        assert proven.composition.fiscal_progression_proof is not None
+
+        # A caller declaring the dimension cannot resurrect the refusal.
+        wrapped = SimpleNamespace(composition=refused, selections=(), mode="CURRENT")
+        decision = enforce_production_sec_evidence(_evidence_only_requirement(wrapped))
+        assert decision.qualified is False
+        assert decision.ttm_value is None
 
     def test_exact_calendar_no_proof_qualifies(self, msft_data):
         req = _valid_requirement(msft_data)
