@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from models.solved_eligibility import check_solved_eligibility
+from tests._production_shape import eligibility_evidence
 
 
 def _kwargs(**over):
@@ -38,6 +39,8 @@ def _kwargs(**over):
         data_quality_blocking=False,
         price_residual_tol=1e-4,
         recompute_ev=lambda g: 100_000.0,
+        # T364 / D: the production-evidence arguments are mandatory.
+        **eligibility_evidence(),
     )
     base.update(over)
     return base
@@ -177,6 +180,8 @@ def test_gate_never_upgrades_and_reports_every_clause():
         "ttm_window_integrity",
         # T360 / F-2: the denominator is verified against the source statements.
         "share_count_value_verified",
+        # T364 / F-4: production authority comes from the acquisition boundary.
+        "trusted_acquisition",
     }, f"unexpected clause set: {sorted(r.checks)}"
 
 

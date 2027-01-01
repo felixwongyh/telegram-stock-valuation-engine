@@ -407,6 +407,7 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
         )
     ]
     window = rows[-4:]
+    recalculation_fields = ("revenue", "operating_cash_flow", "capex", "free_cash_flow")
     result: Dict[str, Any] = {
         "available": len(window) == 4,
         "matches": None,
@@ -415,11 +416,33 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
             if window else None
         ),
         "field_gaps": {},
+        # T364 / C: the inputs of the recomputation travel with its verdict. A
+        # downstream gate can then recompute the sum itself instead of trusting
+        # ``matches is True``, which is a serialized boolean a record can write.
+        "fields": list(recalculation_fields),
+        "rows": [
+            {
+                "period_end": str(getattr(stmt, "period_end", "") or ""),
+                "period_type": (
+                    None if getattr(stmt, "period_type", None) is None
+                    else str(getattr(stmt, "period_type"))
+                ),
+                "values": {
+                    name: getattr(stmt, name, None) for name in recalculation_fields
+                },
+            }
+            for stmt in window
+        ],
+        "reported": {
+            name: getattr(ttm, name, None) for name in recalculation_fields
+        },
+        "totals": {},
     }
     if len(window) != 4:
         return result
     gaps: Dict[str, float] = {}
-    for name in ("revenue", "operating_cash_flow", "capex", "free_cash_flow"):
+    totals: Dict[str, float] = {}
+    for name in recalculation_fields:
         values = [getattr(stmt, name, None) for stmt in window]
         reported = getattr(ttm, name, None)
         if reported is None or any(v is None for v in values):
@@ -431,7 +454,9 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
             continue
         scale = max(abs(reported_f), abs(total), 1e-9)
         gaps[name] = abs(reported_f - total) / scale
+        totals[name] = total
     result["field_gaps"] = gaps
+    result["totals"] = totals
     if gaps:
         result["matches"] = max(gaps.values()) <= 1e-3
     return result
@@ -614,8 +639,11 @@ def check_production_ttm(
     (``TTM_STALE_WINDOW`` - pricing a stale year at today's quote is the defect),
     a newer row whose period type cannot be read as a quarter
     (``TTM_PERIOD_METADATA_AMBIGUOUS``), a window mixing period types
-    (``MIXED_PERIOD_TYPES``), and a ``period_end`` label claiming a period the
-    source rows do not contain (``TTM_PERIOD_LABEL_CONTRADICTS_WINDOW``).
+    (``MIXED_PERIOD_TYPES``), a consumed row whose label does not positively
+    identify a quarter (``WINDOW_PERIOD_TYPE_NOT_QUARTERLY`` - four rows sharing
+    an "annual" label is not evidence), and a ``period_end`` label claiming a
+    period the source rows do not contain
+    (``TTM_PERIOD_LABEL_CONTRADICTS_WINDOW``).
     """
     rows = list(getattr(data, "quarterly_income", None) or [])
     # A dated row with no value in any consumed field is not a statement: it
@@ -672,6 +700,43 @@ def check_production_ttm(
                                "field; the sum covers fewer than twelve months",
                     "detail": {"quarters": [r["period_end"] for r in window]},
                 })
+
+    # ---- positive quarterly requirement (T364 / F-3) ----------------------
+    # Clause 15 used to check only *mixed* labels, so four rows all stamped
+    # "annual" - quarter-spaced, arithmetically self-consistent - passed. A
+    # production TTM is a sum of four quarters, so every row it consumes must
+    # carry a label that positively identifies a quarter. Sharing one wrong label
+    # is not evidence; it is four contradictions of the same kind.
+    window_rows = sorted(
+        (
+            {
+                "period_end": getattr(stmt, "period_end", None),
+                "period_type": getattr(stmt, "period_type", None),
+            }
+            for stmt in auditable
+        ),
+        key=lambda r: _parse(r["period_end"]),
+    )
+    consumed_window = window_rows[-4:] if len(window_rows) >= 4 else window_rows
+    not_quarterly = [
+        {
+            "period_end": row["period_end"],
+            "period_type": row["period_type"],
+            "classification": classify_period_type(row["period_type"]),
+        }
+        for row in consumed_window
+        if classify_period_type(row["period_type"]) != "quarterly"
+    ]
+    if len(consumed_window) == 4 and not_quarterly:
+        blocking.append({
+            "field": "*",
+            "code": "WINDOW_PERIOD_TYPE_NOT_QUARTERLY",
+            "severity": "error",
+            "message": "a row consumed as one of the four quarters does not "
+                       "carry a recognisable quarterly period type; the window "
+                       "cannot be shown to be four quarters",
+            "detail": {"rows": not_quarterly},
+        })
 
     window_ends = {r.quarters[-1] for r in reports.values() if r.quarters}
     newest_quarter = None
@@ -786,6 +851,11 @@ def check_production_ttm(
         "lags_latest_quarter": lags_latest,
         "omitted_quarters": sorted(omitted),
         "ambiguous_period_rows": sorted(ambiguous, key=lambda r: r["period_end"]),
+        # The rows the window consumes, with their labels, so a downstream gate
+        # can re-derive the requirement instead of trusting ``blocking_codes``
+        # (T364 / C).
+        "window_rows": consumed_window,
+        "non_quarterly_window_rows": not_quarterly,
         "unavailable_quarters": sorted(unavailable),
         "usable": not blocking,
         "blocking": blocking,

@@ -37,6 +37,7 @@ from data.ttm_integrity import (
 )
 from models.reverse_dcf import ReverseDCFModel
 from models.solved_eligibility import check_solved_eligibility
+from tests._production_shape import as_provider_record, genuine_evidence
 
 QUOTE_INSTANT = datetime(2027, 1, 1)
 QUARTER_ENDS = ("2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")
@@ -87,6 +88,10 @@ def _production(data, ends=QUARTER_ENDS):
     rebuilt = FinancialNormalizer.compute_ttm_from_quarters(quarters)
     assert rebuilt is not None
     d.ttm = rebuilt
+    # T364 / F-4: the record stands in for a provider response, so it must carry
+    # the acquisition the provider would have registered. A deep copy alone no
+    # longer qualifies, which is what the negative tests rely on.
+    as_provider_record(d, detail="t362-production")
     return d
 
 
@@ -438,27 +443,7 @@ def _gate(evidence):
 
 
 def _genuine_evidence(**overrides):
-    evidence = {
-        "demo_input": False,
-        "ttm_provenance": {
-            "kind": "quarterly_sum",
-            "verified_against_quarters": True,
-            "annual_evidence": [],
-            "imputed_fields": [],
-            "window_end": QUARTER_ENDS[-1],
-        },
-        "ttm_window": {
-            "quarters_available": 4,
-            "window_end": QUARTER_ENDS[-1],
-            "audited_window_end": QUARTER_ENDS[-1],
-            "label_contradicts_window": False,
-            "omitted_quarters": [],
-            "ambiguous_period_rows": [],
-            "blocking_codes": [],
-        },
-        "ttm_recompute": {"matches": True, "window_end": QUARTER_ENDS[-1]},
-        "share_count": {"verified": True},
-    }
+    evidence = genuine_evidence(window_end=QUARTER_ENDS[-1])
     evidence.update(overrides)
     return evidence
 

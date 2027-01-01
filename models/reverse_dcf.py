@@ -26,6 +26,11 @@ from config import (
     resolve_forecast_horizon,
     reverse_dcf_search_bounds,
 )
+from data.acquisition import (
+    ACQUISITION_SYNTHETIC,
+    acquisition_of,
+    describe as describe_acquisition,
+)
 from data.fcf_utils import resolve_ttm_fcf, resolve_ttm_fcf_normalized
 from data.ttm_integrity import (
     check_production_ttm,
@@ -1487,7 +1492,13 @@ class ReverseDCFModel(ValuationModel):
         # T362 / F-4: a demo input is a *refusal signal*, never a licence. It
         # cannot relax clause 14 (there is no such flag any more); it can only
         # cap the outcome below SOLVED and make the final gate refuse.
-        _demo_input = _is_demo_input(data)
+        # T364 / F-4: production authority comes from the acquisition registry,
+        # not from the ``source`` string. A record the registry does not know -
+        # caller-built, copied, relabelled, or a synthetic fixture - is not
+        # production data, whatever its label says.
+        _acquisition = acquisition_of(data)
+        _acquisition_ok = _acquisition.is_production
+        _demo_input = _is_demo_input(data) or _acquisition.kind == ACQUISITION_SYNTHETIC
         if status is SolverStatus.SOLVED:
             from models.solved_eligibility import (
                 check_solved_eligibility,
@@ -1543,6 +1554,7 @@ class ReverseDCFModel(ValuationModel):
                 valuation_date=_valuation_reference_date(data),
                 latest_period_end=latest_financial_period_end(data),
                 market_cap=getattr(data.market, "market_cap", None),
+                acquisition=_acquisition,
                 bridge_verified=bool(_claims["net_debt_verified"]),
                 # T358 / B1 + B2: a TTM is only a trailing-twelve-month figure if
                 # it was summed from four quarters, and only usable if that
@@ -1600,6 +1612,9 @@ class ReverseDCFModel(ValuationModel):
                 # qualification gate receives this dict verbatim.
                 "evidence": {
                     "demo_input": bool(_demo_input),
+                    # What the provider boundary recorded for this object. The
+                    # gate refuses anything that is not a live acquisition.
+                    "acquisition": _acquisition.as_dict(),
                     "ttm_provenance": _ttm_provenance,
                     "ttm_window": {
                         "quarters_available": _ttm_integrity["quarters_available"],
@@ -1616,11 +1631,24 @@ class ReverseDCFModel(ValuationModel):
                             "ambiguous_period_rows"
                         ],
                         "blocking_codes": _ttm_integrity["blocking_codes"],
+                        # The consumed rows and their labels, so a downstream
+                        # gate can re-derive the quarterly requirement instead
+                        # of trusting ``blocking_codes`` (T364 / C).
+                        "window_rows": _ttm_integrity.get("window_rows"),
+                        "non_quarterly_window_rows": _ttm_integrity.get(
+                            "non_quarterly_window_rows"
+                        ),
                     },
+                    # T364 / C: the recomputation's inputs, so the final gate
+                    # can recheck the sum instead of trusting a boolean.
                     "ttm_recompute": {
                         "matches": _ttm_recompute.get("matches"),
                         "window_end": _ttm_recompute.get("window_end"),
                         "field_gaps": _ttm_recompute.get("field_gaps"),
+                        "fields": _ttm_recompute.get("fields"),
+                        "rows": _ttm_recompute.get("rows"),
+                        "reported": _ttm_recompute.get("reported"),
+                        "totals": _ttm_recompute.get("totals"),
                     },
                     "share_count": _share_audit,
                 },
@@ -1642,6 +1670,7 @@ class ReverseDCFModel(ValuationModel):
                         "financial_period_fresh",
                         "share_caliber_consistent",
                         "ev_bridge_verified",
+                        "trusted_acquisition",
                         "ttm_construction_genuine",
                         "ttm_window_integrity",
                         "share_count_value_verified",
@@ -1667,15 +1696,17 @@ class ReverseDCFModel(ValuationModel):
                 else:
                     status = SolverStatus.APPROXIMATE
 
-        if status is SolverStatus.SOLVED and _demo_input:
-            # A demo/synthetic record is display data, not a production
-            # observation: it never carries a SOLVED claim, even when the
-            # production clauses happen to be satisfiable by the values it was
-            # built from (T362 / F-4). This can only demote.
+        if status is SolverStatus.SOLVED and (_demo_input or not _acquisition_ok):
+            # Display data and unregistered records never carry a SOLVED claim,
+            # even when the production clauses happen to be satisfiable by the
+            # values they were built from (T362 + T364 / F-4). This can only
+            # demote: a synthetic fixture, a caller-built record, a copy, or a
+            # relabelled object has no acquisition authority.
             status = SolverStatus.APPROXIMATE
             notes.append(
-                "⚠️ 演示/合成数据输入：生产真实性条款不适用，结果最高仅为"
-                " APPROXIMATE，不构成生产 SOLVED 结论。"
+                "⚠️ 数据来源未经可信获取边界登记（"
+                f"{describe_acquisition(_acquisition)}）：结果最高仅为 APPROXIMATE，"
+                "不构成生产 SOLVED 结论。"
             )
 
         # The economic gate is about the *numbers*, not the input's provenance,

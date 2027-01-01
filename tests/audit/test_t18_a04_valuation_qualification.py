@@ -408,6 +408,16 @@ def _model_data(revenue=383_285_000_000.0, shares=15_200_000_000.0):
     # the evidence context.
     data.cik = "0000320193"
     data.market.security_identifier = "AAPL"
+    # T364 / F-4: this fixture stands in for a provider response. Production
+    # authority comes from the acquisition registry, so the stand-in registers
+    # the record a provider would have registered; a caller that merely relabels
+    # a synthetic record cannot reach SOLVED (see test_t364).
+    from data.acquisition import ACQUISITION_PROVIDER, register_acquisition
+
+    register_acquisition(
+        data, kind=ACQUISITION_PROVIDER, provider="test-fixture",
+        detail="t18-model-data",
+    )
     return data
 
 

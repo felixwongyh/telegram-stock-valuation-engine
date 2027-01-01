@@ -44,6 +44,7 @@ from data.ttm_integrity import (
 )
 from data.provenance import DataOriginType, stamp
 from models.reverse_dcf import ReverseDCFModel
+from tests._production_shape import as_provider_record, genuine_evidence
 from models.solved_eligibility import (
     AUTHENTICITY_CLAUSES,
     check_solved_eligibility,
@@ -80,7 +81,8 @@ def _live(data):
     d.market.price_timestamp = QUOTE_INSTANT
     for stmt in d.annual_income:
         stmt.period_end = "2026-09-30"
-    return d
+    # T364 / F-4: provider stand-in.
+    return as_provider_record(d, detail="t360-live")
 
 
 def _quarter(end, ttm, *, scale=0.25, shares=None):
@@ -174,27 +176,9 @@ def _facts(**over):
 
 
 def _genuine_evidence():
-    return {
-        "ttm_provenance": {
-            "kind": TTM_PROVENANCE_QUARTERLY_SUM,
-            "period_end": "TTM(2026-09-30)",
-            "window_end": "2026-09-30",
-            "verified_against_quarters": True,
-            "imputed_fields": [],
-            "annual_evidence": [],
-            "construction_evidence": "derivation_method+recompute",
-        },
-        "ttm_window": {
-            "quarters_available": 4,
-            "window_end": "2026-09-30",
-            "latest_quarter_end": "2026-09-30",
-            "lags_latest_quarter": False,
-            "omitted_quarters": [],
-            "blocking_codes": [],
-        },
-        "ttm_recompute": {"matches": True, "window_end": "2026-09-30"},
-        "share_count": {"verified": True, "consumed": 100.0},
-    }
+    # T364: the gate re-derives its verdicts from the evidence's inputs, so the
+    # fixture carries them (four rows, share candidates, acquisition record).
+    return genuine_evidence()
 
 
 # ===========================================================================

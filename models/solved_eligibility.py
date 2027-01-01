@@ -60,6 +60,7 @@ AUTHENTICITY_CLAUSES: tuple[str, ...] = (
     "financial_period_fresh",
     "share_caliber_consistent",
     "ev_bridge_verified",
+    "trusted_acquisition",
     "ttm_construction_genuine",
     "ttm_window_integrity",
     "share_count_value_verified",
@@ -216,11 +217,12 @@ def _ttm_construction_ok(
       production record must prove its arithmetic.
     """
     if not provenance:
-        # The caller did not evaluate construction provenance. That is not a
-        # pass: the only production call site always supplies it, so a missing
-        # record means the check was skipped, and a skipped check is recorded as
-        # unverified rather than reported as evidence.
-        return True, "ttm_construction_genuine:not_evaluated"
+        # T364 / D: "not evaluated" used to pass. Omitting the evidence then
+        # produced a SOLVED with the clause merely *disclosed* - a fail-open
+        # default in a public function. A production call site always supplies
+        # the record, so an absent one means the check did not run, and an
+        # unrun check is a refusal.
+        return False, None
     kind = provenance.get("kind")
     if kind == TTM_PROVENANCE_ANNUAL_FALLBACK:
         return False, None
@@ -256,8 +258,14 @@ def _ttm_window_ok(integrity: Optional[dict]) -> tuple[bool, Optional[str]]:
       current cannot be established, so it refuses
       (``ambiguous_period_rows``); it is not downgraded to a warning.
     """
-    if not integrity or not integrity.get("quarters_available"):
-        return True, "ttm_window_integrity:no_quarterly_rows"
+    if not integrity:
+        # T364 / D: an absent window audit is a refusal, not a disclosure.
+        return False, None
+    if not integrity.get("quarters_available"):
+        # A TTM with no quarterly rows cannot be shown to be four quarters. The
+        # construction clause would refuse it as well; failing here too keeps
+        # each clause honest on its own (T364 / A + D).
+        return False, None
     if not integrity.get("usable"):
         return False, None
     if integrity.get("ambiguous_period_rows"):
@@ -279,15 +287,29 @@ def _share_count_value_ok(audit: Optional[dict]) -> tuple[bool, Optional[str]]:
     ``None`` (nothing authoritative to compare with) and ``False`` both refuse:
     an unverifiable denominator is exactly what a substitution attack needs.
 
-    A caller that does not evaluate the clause at all is disclosed as
-    ``not_evaluated`` - the same convention as clauses 14 and 15 - but that is a
-    *disclosure*, never an authorization: the final qualification gate requires
-    the serialized audit to say ``verified is True`` and refuses a record whose
-    evidence block is missing (``SHARE_COUNT_EVIDENCE_MISSING``).
+    An absent audit is a refusal (T364 / D). It used to be disclosed as
+    ``not_evaluated`` and passed, so omitting the argument produced a solve with
+    an unverified denominator - exactly the parameter a substitution attack
+    needs.
     """
     if not audit:
-        return True, "share_count_value_verified:not_evaluated"
+        return False, None
     return (True, None) if audit.get("verified") is True else (False, None)
+
+
+def _trusted_acquisition_ok(acquisition: Any) -> bool:
+    """Clause 17. Production authority comes from acquisition, not a label.
+
+    ``acquisition`` is the record the provider boundary registered for the
+    object the model was handed (T364 / F-4). Only a ``provider`` record passes:
+    synthetic fixtures, caller-built records, copies and relabelled data are all
+    ``unknown`` to the registry and therefore cannot authorise a production
+    solve. A missing argument is a refusal - there is no default that means
+    "assume production".
+    """
+    from data.acquisition import is_production_acquisition
+
+    return is_production_acquisition(acquisition)
 
 
 def _share_caliber_consistent(
@@ -334,6 +356,7 @@ def check_solved_eligibility(
     ttm_provenance: Optional[dict] = None,
     ttm_integrity: Optional[dict] = None,
     share_count_audit: Optional[dict] = None,
+    acquisition: Any = None,
 ) -> EligibilityResult:
     """Evaluate the ten SOLVED conditions.
 
@@ -406,6 +429,9 @@ def check_solved_eligibility(
     # source statement reports, not merely one the market cap tolerates
     # (T360 / F-2).
     shares_ok, shares_unverified = _share_count_value_ok(share_count_audit)
+    # Condition 17: the record was acquired through a production provider
+    # (T364 / F-4). A label cannot answer this question, so it is not asked.
+    checks["trusted_acquisition"] = _trusted_acquisition_ok(acquisition)
     checks["ttm_construction_genuine"] = ttm_ok
     checks["ttm_window_integrity"] = window_ok
     checks["share_count_value_verified"] = shares_ok
@@ -433,6 +459,10 @@ def check_solved_eligibility(
             f"市值={market_cap}, 偏差={caliber_dev}）"
         ),
         "ev_bridge_verified": "13 企业价值桥接的净债务未验证（债务/现金缺失，按 0 处理）",
+        "trusted_acquisition": (
+            "17 数据来源未经可信获取边界登记（非生产数据源 / 副本 / 重标 / 调用方自建，"
+            f"acquisition={None if acquisition is None else getattr(acquisition, 'kind', acquisition)}）"
+        ),
         "ttm_construction_genuine": (
             "14 TTM 非四季度求和（年度回退或含缺失季度），不能作为十二个月口径"
             f"（provenance={None if not ttm_provenance else ttm_provenance.get('kind')}, "

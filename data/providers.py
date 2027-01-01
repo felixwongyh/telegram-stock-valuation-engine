@@ -11,6 +11,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import DEFAULT_DCF_CONFIG, YAHOO_ALLOW_SYNTHETIC_FALLBACK, DataSource, get_logger
+from data.acquisition import (
+    ACQUISITION_PROVIDER,
+    ACQUISITION_SYNTHETIC,
+    register_acquisition,
+)
 from data.bank_registry import BANK_HOLDING_COMPANIES
 from data.errors import (
     FrozenSnapshotMissError,
@@ -986,6 +991,15 @@ class SyntheticDataProvider:
             template_ticker = "AAPL"
             params["name"] = f"{ticker_u} (Synthetic Demo — AAPL template)"
         data = self._build(ticker_u, params)
+        # T364 / F-4: demo provenance is recorded at the provider boundary, so it
+        # survives every later relabel, copy-avoidance and TTM rebuild. A record
+        # the registry does not know cannot reach a production SOLVED.
+        register_acquisition(
+            data,
+            kind=ACQUISITION_SYNTHETIC,
+            provider="synthetic",
+            detail="fixture" if template_ticker is None else f"{template_ticker} template",
+        )
         if template_ticker:
             data.notes.append(
                 f"⚠️ Synthetic template borrowed from {template_ticker}; "
@@ -1476,6 +1490,16 @@ class YahooFinanceProvider:
         if not isinstance(decoded, FinancialData):
             return None
         _backfill_legacy_provenance(decoded)
+        # T364 / F-4: this is the provider reading back a record *it* wrote (its
+        # own on-disk cache, or a frozen snapshot it produced). It is still an
+        # acquisition, so it registers like any other provider return; a record
+        # that never passed through a provider stays unknown.
+        register_acquisition(
+            decoded,
+            kind=ACQUISITION_PROVIDER,
+            provider="provider-cache",
+            detail="json-roundtrip",
+        )
         return decoded
 
     def _suppress_bank_operating_income(self, data: FinancialData) -> FinancialData:
@@ -1576,7 +1600,14 @@ class YahooFinanceProvider:
                     )
                     return None
                 log.debug(f"Yahoo cache hit for {ticker_u} (age={age/60:.1f}min)")
-                return self._suppress_bank_operating_income(data)
+                suppressed = self._suppress_bank_operating_income(data)
+                register_acquisition(
+                    suppressed,
+                    kind=ACQUISITION_PROVIDER,
+                    provider="yahoo",
+                    detail="cache",
+                )
+                return suppressed
         except Exception as e:
             log.warning(f"Yahoo cache read failed for {ticker_u}: {_safe_err(e)}")
         return None
@@ -1642,6 +1673,12 @@ class YahooFinanceProvider:
                 f"no synthetic fixture — {e}",
                 kind="provider_unavailable",
             ) from e
+        register_acquisition(
+            data,
+            kind=ACQUISITION_SYNTHETIC,
+            provider="synthetic",
+            detail=f"fallback from yahoo ({reason})",
+        )
         data.notes.insert(
             0,
             f"⚠️ Yahoo Finance 不可用（{reason}）；已回退至 SYNTHETIC 演示数据。",
@@ -3078,7 +3115,14 @@ class YahooFinanceProvider:
             except Exception as _sec_err:
                 log.debug(f"SEC share count engine failed for {ticker_u}: {_safe_err(_sec_err)}")
 
-            return self._suppress_bank_operating_income(data)
+            suppressed = self._suppress_bank_operating_income(data)
+            register_acquisition(
+                suppressed,
+                kind=ACQUISITION_PROVIDER,
+                provider="yahoo",
+                detail="live",
+            )
+            return suppressed
         except Exception as e:
             log.error(
                 f"Failed to build FinancialData from Yahoo for {ticker_u}: {_safe_err(e)}",

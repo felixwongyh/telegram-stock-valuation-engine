@@ -18,6 +18,7 @@ import pytest
 
 from config import GrowthBandVerdict as G
 from models.solved_eligibility import check_solved_eligibility
+from tests._production_shape import eligibility_evidence
 
 _SOLVING = [
     G.WITHIN_BASE_BAND.value,
@@ -45,6 +46,8 @@ def _kwargs(**over):
         growth_band_verdict=G.WITHIN_BASE_BAND.value,
         price_residual_tol=1e-4,
         recompute_ev=lambda g: 1e11,
+        # T364 / D: the evidence arguments have no fail-open default any more.
+        **eligibility_evidence(),
     )
     base.update(over)
     return base

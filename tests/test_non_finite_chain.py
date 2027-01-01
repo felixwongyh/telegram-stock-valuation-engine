@@ -30,6 +30,7 @@ from data.normalizer import FinancialNormalizer
 from data.providers import SyntheticDataProvider
 from data.validator import DataValidator
 from models.reverse_dcf import ReverseDCFModel
+from tests._production_shape import eligibility_evidence
 from models.solved_eligibility import check_solved_eligibility
 
 logging.disable(logging.CRITICAL)
@@ -274,6 +275,8 @@ def _gate(**over) -> "object":
         value_per_share=100.0,
         growth_band_verdict="SOLVED_WITHIN_BASE_BAND",
         recompute_ev=lambda g: 1e11,
+        # T364 / D: the production-evidence arguments are mandatory.
+        **eligibility_evidence(),
     )
     kw.update(over)
     return check_solved_eligibility(**kw)

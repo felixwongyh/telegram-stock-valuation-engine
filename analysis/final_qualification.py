@@ -682,7 +682,213 @@ def _economic_gate(facts: Any) -> GateResult:
     )
 
 
-def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
+#: Relative tolerance for re-deriving a serialized TTM sum and share count.
+_EVIDENCE_REL_TOL = 1e-3
+
+
+def _numbers(values: Any) -> Optional[list]:
+    """Coerce a sequence to floats, or ``None`` if any entry is not numeric."""
+    if not isinstance(values, (list, tuple)) or not values:
+        return None
+    out = []
+    for value in values:
+        if not _finite_number(value):
+            return None
+        out.append(float(value))
+    return out
+
+
+def _recompute_evidence_problem(
+    recompute: Mapping[str, Any], facts: Any = None
+) -> Optional[Tuple[str, str]]:
+    """Recompute the four-quarter sum from the evidence's own rows (T364 / C).
+
+    ``matches is True`` is a boolean a forged record can write down. The rows it
+    claims to have summed are also in the record, so the sum is calculated here
+    instead of being taken on trust: a flag with no rows, or with rows that do
+    not add up to the figure the record says it consumed, is refused. At least
+    one field must be checkable - "no field could be recomputed" is the absence
+    of evidence, not a pass.
+    """
+    fields = recompute.get("fields")
+    fields = [str(f) for f in fields] if isinstance(fields, (list, tuple)) else []
+    if not fields:
+        return (
+            "TTM_RECOMPUTE_UNVERIFIABLE",
+            "the recomputation evidence does not say which fields were summed",
+        )
+    rows = recompute.get("rows")
+    if not isinstance(rows, (list, tuple)) or len(rows) != 4:
+        return (
+            "TTM_RECOMPUTE_UNVERIFIABLE",
+            "the recomputation evidence does not carry its four source rows "
+            f"(rows={None if not isinstance(rows, (list, tuple)) else len(rows)})",
+        )
+    reported = _mapping(recompute.get("reported"))
+    if reported is None:
+        return (
+            "TTM_RECOMPUTE_UNVERIFIABLE",
+            "the recomputation evidence does not say what figure was consumed",
+        )
+    compared = 0
+    for field_name in fields:
+        consumed = reported.get(field_name)
+        if consumed is None:
+            continue
+        values = []
+        for row in rows:
+            row_map = _mapping(row)
+            values_map = _mapping(row_map.get("values")) if row_map else None
+            if values_map is None:
+                return (
+                    "TTM_RECOMPUTE_UNVERIFIABLE",
+                    "a source row carries no values block",
+                )
+            values.append(values_map.get(field_name))
+        if any(v is None for v in values):
+            continue
+        numbers = _numbers(values)
+        if numbers is None or not _finite_number(consumed):
+            return (
+                "TTM_RECOMPUTE_UNVERIFIABLE",
+                f"{field_name}: rows or consumed figure are not finite numbers",
+            )
+        total = sum(numbers)
+        scale = max(abs(float(consumed)), abs(total), 1e-9)
+        if abs(float(consumed) - total) / scale > _EVIDENCE_REL_TOL:
+            return (
+                "TTM_RECOMPUTE_CONTRADICTED",
+                f"{field_name}: the four rows sum to {total!r} but the record "
+                f"says it consumed {consumed!r}",
+            )
+        compared += 1
+        # The figure the gate itself prices from must be the figure the rows
+        # support. The two can only disagree on a record whose facts were
+        # rewritten after the model ran.
+        if facts is not None and field_name in ("revenue", "shares_ttm"):
+            priced = _get(facts, field_name)
+            if _finite_number(priced):
+                priced_scale = max(abs(float(priced)), abs(float(consumed)), 1e-9)
+                if abs(float(priced) - float(consumed)) / priced_scale > _EVIDENCE_REL_TOL:
+                    return (
+                        "TTM_RECOMPUTE_CONTRADICTED",
+                        f"{field_name}: facts carry {priced!r} but the evidence "
+                        f"reports a consumed figure of {consumed!r}",
+                    )
+    if not compared:
+        return (
+            "TTM_RECOMPUTE_UNVERIFIABLE",
+            "no field could be recomputed from the rows; the evidence proves "
+            "nothing",
+        )
+    return None
+
+
+def _window_rows_evidence_problem(
+    window: Mapping[str, Any],
+) -> Optional[Tuple[str, str]]:
+    """Re-derive the positive quarterly requirement from the window rows (T364).
+
+    ``blocking_codes == []`` is a serialized list a record can empty. The rows
+    the window consumed travel with it, so their labels are classified here: if
+    any consumed row is not positively quarterly, the window is not four
+    quarters whatever the (possibly forged) audit said.
+    """
+    from data.ttm_integrity import classify_period_type
+
+    non_quarterly = list(window.get("non_quarterly_window_rows") or [])
+    if non_quarterly:
+        return (
+            "TTM_WINDOW_PERIOD_TYPE_NOT_QUARTERLY",
+            f"the window audit records non-quarterly consumed rows "
+            f"{[r.get('period_type') if isinstance(r, dict) else r for r in non_quarterly]!r}",
+        )
+    rows = window.get("window_rows")
+    if not isinstance(rows, (list, tuple)) or len(rows) != 4:
+        return (
+            "TTM_WINDOW_PERIOD_TYPE_UNVERIFIED",
+            "the window audit does not carry the four consumed rows, so the "
+            "quarterly requirement cannot be re-derived",
+        )
+    bad = []
+    for row in rows:
+        row_map = _mapping(row)
+        if row_map is None:
+            return (
+                "TTM_WINDOW_PERIOD_TYPE_UNVERIFIED",
+                "a window row is not a mapping",
+            )
+        period_type = row_map.get("period_type")
+        if classify_period_type(period_type) != "quarterly":
+            bad.append({"period_end": row_map.get("period_end"),
+                        "period_type": period_type})
+    if bad:
+        return (
+            "TTM_WINDOW_PERIOD_TYPE_NOT_QUARTERLY",
+            f"consumed rows without a quarterly period type: {bad!r}",
+        )
+    return None
+
+
+def _share_count_evidence_problem(
+    share: Mapping[str, Any], facts: Any = None
+) -> Optional[Tuple[str, str]]:
+    """Re-derive the share-count check from its candidates (T364 / C).
+
+    ``verified is True`` is a boolean. The audit also carries the consumed value
+    and the authoritative candidates it was compared against, so the comparison
+    is repeated here: a record that claims verification without a matching
+    source value is refused, and the denominator the gate prices from must be
+    the one the sources support.
+    """
+    consumed = share.get("consumed")
+    if not _finite_number(consumed) or float(consumed) <= 0:
+        return (
+            "SHARE_COUNT_EVIDENCE_CONTRADICTED",
+            f"the audit records no usable consumed share count ({consumed!r})",
+        )
+    candidates = share.get("candidates")
+    if not isinstance(candidates, (list, tuple)):
+        return (
+            "SHARE_COUNT_EVIDENCE_MISSING",
+            "the audit carries no candidate sources, so verification cannot be "
+            "re-derived",
+        )
+    tolerance = share.get("tolerance")
+    tolerance = float(tolerance) if _finite_number(tolerance) else 0.01
+    matched = []
+    for candidate in candidates:
+        candidate_map = _mapping(candidate)
+        if candidate_map is None or candidate_map.get("authoritative") is not True:
+            continue
+        value = candidate_map.get("value")
+        if not _finite_number(value) or float(value) <= 0:
+            continue
+        if abs(float(value) - float(consumed)) / float(value) <= tolerance:
+            matched.append(candidate_map)
+    if not matched:
+        return (
+            "SHARE_COUNT_EVIDENCE_CONTRADICTED",
+            "no authoritative source statement carries the consumed share count "
+            f"{consumed!r} (candidates="
+            f"{[c.get('value') for c in candidates if isinstance(c, dict) and c.get('authoritative')]!r})",
+        )
+    if facts is not None:
+        priced = _get(facts, "shares_ttm")
+        if _finite_number(priced):
+            scale = max(abs(float(priced)), float(consumed), 1e-9)
+            if abs(float(priced) - float(consumed)) / scale > max(tolerance, _EVIDENCE_REL_TOL):
+                return (
+                    "SHARE_COUNT_EVIDENCE_CONTRADICTED",
+                    f"facts price {priced!r} shares but the audit verified "
+                    f"{consumed!r}",
+                )
+    return None
+
+
+def _authenticity_evidence_problem(
+    raw: Mapping[str, Any], facts: Any = None
+) -> Optional[Tuple[str, str]]:
     """Validate the evidence behind the authenticity booleans (T360 / F-4).
 
     The authenticity clauses are only as good as the data they summarise. A
@@ -749,6 +955,26 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             f"provenance carries annual evidence {sorted(annual_evidence)}",
         )
 
+    # T364 / F-4: production authority is acquisition, not a label. The model
+    # records what the provider boundary registered for the object it valued;
+    # anything that is not a live acquisition (synthetic fixture, caller-built
+    # record, copy, relabelled object) is refused here even when every other
+    # clause is satisfied by the (rewritten) data.
+    acquisition = _mapping(evidence.get("acquisition"))
+    if acquisition is None:
+        return (
+            "ACQUISITION_EVIDENCE_MISSING",
+            "serialized evidence carries no acquisition record; production "
+            "authority cannot be established",
+        )
+    if acquisition.get("kind") != "provider":
+        return (
+            "ACQUISITION_NOT_PRODUCTION",
+            "the input was not acquired through a production provider "
+            f"(acquisition={acquisition.get('kind')!r}, "
+            f"provider={acquisition.get('provider')!r})",
+        )
+
     share = _mapping(evidence.get("share_count"))
     if share is None:
         return (
@@ -761,7 +987,6 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             "share_count_value_verified claims true but the audit verdict is "
             f"{share.get('verified')!r}",
         )
-
     if kind != TTM_PROVENANCE_QUARTERLY_SUM:
         # No serialized flag can rescue an unproven construction (T362 / F-4).
         return (
@@ -784,12 +1009,21 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             "recomputation of the four quarters does not confirm the figure "
             f"(matches={None if recompute is None else recompute.get('matches')!r})",
         )
+    # T364 / C: ``matches is True`` is a serialized boolean. Recompute the sum
+    # from the rows the evidence carries and compare it with the figure the
+    # record says was consumed. A forged flag now has to forge arithmetic too.
+    recompute_problem = _recompute_evidence_problem(recompute, facts)
+    if recompute_problem is not None:
+        return recompute_problem
     window = _mapping(evidence.get("ttm_window"))
     if window is None:
         return (
             "TTM_EVIDENCE_MISSING",
             "no serialized TTM window audit",
         )
+    window_problem = _window_rows_evidence_problem(window)
+    if window_problem is not None:
+        return window_problem
     blocking = list(window.get("blocking_codes") or [])
     if blocking:
         return (
@@ -834,6 +1068,12 @@ def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str
             f"window end {window_end!r} disagrees with provenance window end "
             f"{provenance_end!r}",
         )
+    # T364 / C: last, so the clause that first contradicts a record keeps its
+    # code. The comparison itself is re-derived from the candidates rather than
+    # read from ``verified``.
+    share_problem = _share_count_evidence_problem(share, facts)
+    if share_problem is not None:
+        return share_problem
     return None
 
 
@@ -956,7 +1196,7 @@ def _numerical_gate(facts: Any) -> GateResult:
         # authenticity flags are all True while its own evidence says "annual
         # fallback" (or carries a blocking window finding, or omits the
         # provenance altogether) is a forged record, not a solved one.
-        evidence_problem = _authenticity_evidence_problem(raw)
+        evidence_problem = _authenticity_evidence_problem(raw, facts)
         if evidence_problem is not None:
             code, detail = evidence_problem
             return _gate("numerical", False, code, detail=detail)
@@ -972,10 +1212,18 @@ def _numerical_gate(facts: Any) -> GateResult:
                 "revenue": _get(facts, "revenue"),
             },
         )
+    # T364: an authenticity clause missing from the record is a data-
+    # authenticity failure, not a convergence failure. Reporting it as
+    # NON_CONVERGENT would blame the solver for the input.
+    code = (
+        "SOLVED_ELIGIBILITY_AUTHENTICITY_FAILED"
+        if missing and all(k in AUTHENTICITY_CLAUSES for k in missing)
+        else "SOLVED_ELIGIBILITY_FAILED"
+    )
     return _gate(
         "numerical",
         False,
-        "SOLVED_ELIGIBILITY_FAILED",
+        code,
         detail="; ".join(missing) or "eligibility did not pass",
         evidence={"source": "serialized", "passed": passed, "missing": missing},
     )
@@ -1359,6 +1607,10 @@ def evaluate_final_qualification(
                 "GROWTH_BAND_NOT_SOLVING",
             ):
                 final = FinalStatus.UNQUALIFIED.value
+            elif gates["numerical"].reason_code == (
+                "SOLVED_ELIGIBILITY_AUTHENTICITY_FAILED"
+            ):
+                final = FinalStatus.DATA_ERROR.value
             elif gates["numerical"].reason_code in (
                 "SOLVER_NOT_CONVERGED",
                 "RESIDUAL_OUT_OF_TOLERANCE",

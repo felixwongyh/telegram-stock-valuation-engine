@@ -28,6 +28,11 @@ from config import DataSource, SolverStatus
 from data import DataValidator, FinancialNormalizer, SyntheticDataProvider
 from data.reconciliation import share_count_evidence
 from models.reverse_dcf import ReverseDCFModel
+from data.acquisition import (
+    ACQUISITION_PROVIDER,
+    AcquisitionRecord,
+)
+from tests._production_shape import as_provider_record
 from models.solved_eligibility import (
     MAX_FINANCIAL_AGE_DAYS,
     SHARE_CALIBER_TOL,
@@ -102,7 +107,8 @@ def _as_live(data, *, period_end: str = "2026-09-30"):
         (date.fromisoformat(end) + timedelta(days=shift)).isoformat()
         for end in _QUARTER_ENDS
     ]
-    return _with_genuine_ttm(d, ends)
+    # T364 / F-4: the fixture stands in for a provider response.
+    return as_provider_record(_with_genuine_ttm(d, ends), detail="t357-live")
 
 
 def _run(data, profile):
@@ -245,6 +251,16 @@ def test_undated_period_is_recorded_not_passed(base_data):
         valuation_date=undated.market.price_timestamp,
         latest_period_end=latest_financial_period_end(undated),
         market_cap=undated.market.market_cap,
+        # T364 / D: the evidence arguments are no longer optional-with-a-pass.
+        # This case is about the freshness clause, so the others are supplied
+        # genuinely; omitting them is tested separately.
+        ttm_provenance={"kind": "quarterly_sum", "verified_against_quarters": True,
+                        "annual_evidence": [], "imputed_fields": []},
+        ttm_integrity={"quarters_available": 4, "usable": True,
+                       "blocking_codes": [], "omitted_quarters": [],
+                       "ambiguous_period_rows": [], "lags_latest_quarter": False},
+        share_count_audit={"verified": True},
+        acquisition=AcquisitionRecord(kind=ACQUISITION_PROVIDER, provider="test"),
     )
 
     assert result.ok is True

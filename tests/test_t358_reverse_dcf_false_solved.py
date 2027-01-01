@@ -37,6 +37,7 @@ from data.ttm_integrity import (
     verify_ttm_against_quarters,
 )
 from models.reverse_dcf import ReverseDCFModel
+from tests._production_shape import as_provider_record, genuine_evidence
 from models.solved_eligibility import AUTHENTICITY_CLAUSES
 
 QUOTE_INSTANT = datetime(2027, 1, 1)
@@ -67,7 +68,10 @@ def _live(data):
     d.market.price_timestamp = QUOTE_INSTANT
     for stmt in d.annual_income:
         stmt.period_end = "2026-09-30"
-    return d
+    # T364 / F-4: a provider stand-in registers its acquisition; the negative
+    # cases below show that even a registered record is refused when its own
+    # evidence (annual-only TTM, forged label) contradicts a solve.
+    return as_provider_record(d, detail="t358-live")
 
 
 def _quarter(end, ttm, *, scale=0.25, revenue=None):
@@ -297,26 +301,10 @@ def _facts(**over):
         "rd_solved_eligibility": {
             "passed": True,
             # T360 / F-4: the gate re-reads the evidence behind the booleans.
-            "evidence": {
-                "ttm_provenance": {
-                    "kind": "quarterly_sum",
-                    "period_end": "TTM(2026-09-30)",
-                    "window_end": "2026-09-30",
-                    "verified_against_quarters": True,
-                    "imputed_fields": [],
-                    "annual_evidence": [],
-                },
-                "ttm_window": {
-                    "quarters_available": 4,
-                    "window_end": "2026-09-30",
-                    "latest_quarter_end": "2026-09-30",
-                    "lags_latest_quarter": False,
-                    "omitted_quarters": [],
-                    "blocking_codes": [],
-                },
-                "ttm_recompute": {"matches": True, "window_end": "2026-09-30"},
-                "share_count": {"verified": True, "consumed": 100.0},
-            },
+            # T364: the gate re-derives its verdicts from the evidence's own
+            # inputs, so the fixture carries them (rows, share candidates,
+            # acquisition record) instead of booleans alone.
+            "evidence": genuine_evidence(window_end="2026-09-30"),
             "checks": {
                 "finite_price_and_shares": True,
                 "finite_target_wacc_tg": True,
