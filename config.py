@@ -834,6 +834,16 @@ class SolverStatus(str, Enum):
     #: The projection overflowed to inf/nan. A numerical-domain failure, distinct
     #: from a missing input or a genuine no-root.
     NON_FINITE_PROJECTION = "Non-Finite Projection (Numerical Domain)"
+    #: The financial statements and the market quote do not describe the same
+    #: company instant: the newest financial period is older than the allowed
+    #: reporting lag (delinquent filer, dead cache, or an annual fallback
+    #: masquerading as TTM), or the share count the solve consumes is not the
+    #: count the market capitalisation is built from. A root may exist, but it
+    #: answers a question about a different company, so this is a refusal rather
+    #: than an approximate solve. (T357)
+    DATA_AUTHENTICITY_UNVERIFIED = (
+        "Data Authenticity Unverified (Stale Financials, Share Caliber or Net Debt)"
+    )
 
 
 class RiskSeverity(str, Enum):

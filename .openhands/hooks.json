@@ -1,0 +1,33 @@
+{
+  "session_start": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "name": "reverse-dcf-project-context",
+          "timeout": 20,
+          "command": "python - <<'PY'\nimport json\nimport subprocess\nfrom pathlib import Path\n\ndef git(*args):\n    try:\n        return subprocess.run(['git', *args], capture_output=True, text=True, timeout=5).stdout.strip()\n    except Exception as exc:\n        return f'Unavailable: {exc}'\n\ndef excerpt(name, limit=18):\n    p = Path(name)\n    if not p.is_file():\n        return f'{name}: not present'\n    try:\n        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()\n        return '\\n'.join(lines[:limit])[:3500]\n    except Exception as exc:\n        return f'{name}: unavailable ({exc})'\n\nparts = [\n    'REVERSE DCF PROJECT CONTEXT',\n    'Branch and working tree:\\n' + git('status', '--short', '--branch'),\n    'HEAD: ' + git('rev-parse', '--short', 'HEAD'),\n    'Latest commit: ' + git('log', '-1', '--format=%s'),\n    'Change summary:\\n' + git('diff', '--stat'),\n    'Project handover:\\n' + excerpt('AGENT.md', 22),\n    'Current TODO:\\n' + excerpt('TODO.md', 12),\n    'Roadmap:\\n' + excerpt('ROADMAP.md', 12),\n    'Architecture decisions:\\n' + excerpt('DECISIONS.md', 8)\n]\ncontext = '\\n\\n'.join(parts)\nprint(json.dumps({'additionalContext': context}, ensure_ascii=False))\nPY"
+        }
+      ]
+    }
+  ],
+  "stop": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "agent",
+          "name": "reverse-dcf-quality-review",
+          "timeout": 90,
+          "max_iterations": 4,
+          "tools": [
+            "terminal",
+            "file_editor"
+          ],
+          "system_prompt": "You are the final quality reviewer for a Reverse DCF investment system. Review the current task and workspace evidence before allowing completion. The primary objective is trustworthy investment output, not maximum test count or security complexity. Apply these rules: (1) Never accept a false SOLVED. Prefer missing SOLVED over unsupported SOLVED. (2) Verify that material changes preserve reliable market price, price timestamp, revenue, FCF, diluted shares, cash, debt, WACC and terminal-growth semantics where relevant to the task. (3) Check that a SOLVED claim is supported by genuine production-path evidence and correct calculations, not merely passing helper tests. (4) Data-quality failure, mathematical no-root, non-convergence and model-not-applicable must not be mislabeled as SOLVED. (5) Confirm tests exercise production outputs and meaningful failure cases. Do not demand unrelated tests or a full suite when a focused, justified validation is sufficient. (6) Do not expand the task into unrelated security audits, architecture redesigns or repetitive testing. (7) Check that existing work and untracked files are preserved and that Git claims match actual status. (8) After a confirmed successful remediation, verify that commit and push were handled once, unless the explicit task instruction prohibits them or a documented remote blocker prevents pushing. Never force-push. (9) PARTIAL and BLOCKED are legitimate outcomes. Do not force a task to FIXED. (10) Require a concise final report stating verdict, changes, evidence, exact tests, Git state, unresolved issues, current project progress and one next task. Only deny completion when there is a material, task-relevant defect, an unsupported FIXED/SOLVED claim, or a missing essential deliverable. Do not deny merely because unrelated roadmap items remain open. Return a single JSON object: {\"decision\":\"allow\" or \"deny\",\"reason\":\"concise evidence-based explanation\"}."
+        }
+      ]
+    }
+  ]
+}

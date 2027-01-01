@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
@@ -86,6 +85,10 @@ _STATUS_MAP = {
     "Evidence Mismatch (Digest/Attestation/Identity)": DATA_ERROR,
     # T41 RA-1: debt/cash not source-qualified against SEC balance-sheet facts.
     "Debt/Cash Source Unverified (No Reconciled SEC Balance Sheet)": DATA_ERROR,
+    # T357: statements and quote describe different company instants (stale
+    # financials, or a share caliber the market does not price). A data failure:
+    # never a solve, and never "no root in range".
+    "Data Authenticity Unverified (Stale Financials, Share Caliber or Net Debt)": DATA_ERROR,
     "Multiple Roots In Range": MULTIPLE_ROOTS,
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,

@@ -336,6 +336,30 @@ def equity_to_enterprise(
     )
 
 
+def claims_audit(market: MarketData) -> Dict[str, Any]:
+    """Audit the claims the equity→EV bridge assumes, without computing a value.
+
+    A bridge built from a *missing* debt/cash pair silently treats net debt as
+    zero, which shifts the enterprise value by the amount the company is
+    actually levered by. Callers that invert a market price into an EV (the
+    reverse DCF) must be able to ask "was net debt verified?" before treating
+    the bridged EV as a fact (T357).
+    """
+    claims = _resolve_claims(
+        market,
+        other_claims=0.0,
+        lease_liabilities=None,
+        net_debt_includes_minority=False,
+        net_debt_includes_preferred=False,
+    )
+    return {
+        "net_debt": claims.net_debt,
+        "net_debt_verified": claims.net_debt_verified,
+        "missing_inputs": list(claims.missing_inputs),
+        "notes": list(claims.notes),
+    }
+
+
 def equity_bridge_components(market: MarketData) -> Dict[str, Any]:
     """Report whether any complex-structure component is present (for the report).
 
@@ -368,4 +392,5 @@ __all__ = [
     "enterprise_to_equity",
     "equity_to_enterprise",
     "equity_bridge_components",
+    "claims_audit",
 ]

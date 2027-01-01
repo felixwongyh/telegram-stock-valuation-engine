@@ -20,12 +20,25 @@ Conditions (all must hold):
  8. price residual <= price_residual_tol
  9. reported EV, CAGR and value per share are finite
 10. the growth band and the chosen root are explicitly recorded
+11. the financial statements are not stale relative to the valuation date
+12. the share count used is consistent with the market capitalisation
+13. the equity→EV bridge did not assume an unverified net debt
+
+Clauses 11 and 12 are *data-authenticity* conditions (T357). A converged root of
+the right model on a three-year-old income statement, or on a share count the
+market is not pricing, answers the wrong question: it produces a confident
+implied growth for a company that no longer exists. When the evidence a clause
+needs is absent (no quote instant, no market cap) the clause is recorded as
+``unverified`` instead of being silently passed - absence is visible, never
+invented.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Callable, Optional
 
 from config import GrowthBandVerdict
@@ -43,6 +56,9 @@ class EligibilityResult:
     ok: bool
     failed: list[str] = field(default_factory=list)
     checks: dict[str, bool] = field(default_factory=dict)
+    #: Clauses that could not be evaluated because the evidence they need is
+    #: absent. They do not fail the gate, but they are never reported as passed.
+    unverified: list[str] = field(default_factory=list)
 
     def note(self) -> Optional[str]:
         if self.ok:
@@ -77,6 +93,106 @@ def _is_solving_verdict(verdict: Any) -> bool:
     return isinstance(verdict, str) and verdict in _SOLVING_VERDICTS
 
 
+
+#: Hard upper bound on how old the newest financial period may be, in calendar
+#: days, before a reverse-DCF SOLVED is withdrawn (T357). A US domestic filer
+#: with a TTM built from quarterly reports is 0-120 days past its period end; a
+#: 400-day-old period end means at least one full reporting cycle was missed
+#: (delinquent filer, dead cache, or a fallback annual masquerading as TTM).
+MAX_FINANCIAL_AGE_DAYS = 400
+
+#: Tolerance for ``price × shares_used`` versus the market capitalisation the
+#: quote represents. Mirrors the reconciliation share-count tolerance.
+SHARE_CALIBER_TOL = 0.25
+
+_ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def _as_date(value: Any) -> Optional[date]:
+    """Parse a period end / quote instant into a date, or ``None``.
+
+    Accepts ``date``/``datetime`` and the string forms this repo produces:
+    ISO dates, ``"TTM"`` (undated) and ``"TTM(approx from 2023-09-30)"`` (the
+    provider's annual fallback, whose real period is the embedded date).
+    """
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        match = _ISO_DATE.search(value)
+        if match:
+            try:
+                return date.fromisoformat(match.group(1))
+            except ValueError:
+                return None
+    return None
+
+
+def latest_financial_period_end(data: Any) -> Optional[date]:
+    """Newest dated financial period the model actually consumes.
+
+    ``ttm.period_end`` is ``"TTM"`` when the provider summed quarters, so the
+    dated evidence lives in the quarterly/annual statements. The fallback TTM
+    (``"TTM(approx from <date>)"``) embeds its true period. Taking the maximum
+    across all of them answers "how fresh is the newest number in this model".
+    """
+    candidates: list[Any] = []
+    for holder, attr in (
+        (getattr(data, "ttm", None), "period_end"),
+        (getattr(data, "annual_income", None), "period_end"),
+        (getattr(data, "quarterly_income", None), "period_end"),
+    ):
+        if holder is None:
+            continue
+        if isinstance(holder, (list, tuple)):
+            candidates.extend(getattr(item, attr, None) for item in holder[:2])
+        else:
+            candidates.append(getattr(holder, attr, None))
+    dates = [d for d in (_as_date(c) for c in candidates) if d is not None]
+    return max(dates) if dates else None
+
+
+def _financial_period_fresh(
+    valuation_date: Any,
+    latest_period_end: Any,
+    *,
+    max_age_days: int,
+) -> tuple[bool, Optional[str], Optional[int]]:
+    """Clause 11. Returns ``(ok, unverified_reason, age_days)``."""
+    ref = _as_date(valuation_date)
+    period = _as_date(latest_period_end)
+    if ref is None:
+        return True, "financial_period_fresh:no_valuation_date", None
+    if period is None:
+        return True, "financial_period_fresh:no_dated_period", None
+    age = (ref - period).days
+    if age < 0:
+        # Financial statements dated after the quote are look-ahead, not
+        # freshness: the model would be valuing a future period at today's price.
+        return False, None, age
+    return age <= max_age_days, None, age
+
+
+def _share_caliber_consistent(
+    price: Any,
+    shares: Any,
+    market_cap: Any,
+    *,
+    tol: float,
+) -> tuple[bool, Optional[str], Optional[float]]:
+    """Clause 12. Returns ``(ok, unverified_reason, relative_deviation)``."""
+    if not (_finite(price) and price > 0 and _finite(shares) and shares > 0):
+        return True, "share_caliber_consistent:price_or_shares_unusable", None
+    if not (_finite(market_cap) and market_cap > 0):
+        return True, "share_caliber_consistent:no_market_cap", None
+    implied = price * shares
+    if not _finite(implied):
+        return False, None, None
+    deviation = abs(implied - market_cap) / market_cap
+    return _finite(deviation) and deviation <= tol, None, deviation
+
+
 def check_solved_eligibility(
     *,
     price: Any,
@@ -93,6 +209,12 @@ def check_solved_eligibility(
     data_quality_blocking: bool = False,
     price_residual_tol: float = 1e-4,
     recompute_ev: Optional[Callable[[float], float]] = None,
+    valuation_date: Any = None,
+    latest_period_end: Any = None,
+    max_financial_age_days: int = MAX_FINANCIAL_AGE_DAYS,
+    market_cap: Any = None,
+    share_caliber_tol: float = SHARE_CALIBER_TOL,
+    bridge_verified: bool = True,
 ) -> EligibilityResult:
     """Evaluate the ten SOLVED conditions.
 
@@ -145,7 +267,36 @@ def check_solved_eligibility(
         except Exception:  # noqa: BLE001 - any failure to recompute is a failure to verify
             checks["root_independently_recomputed"] = False
 
+    # Condition 11/12: data authenticity (T357).
+    fresh_ok, fresh_unverified, age_days = _financial_period_fresh(
+        valuation_date, latest_period_end, max_age_days=max_financial_age_days
+    )
+    caliber_ok, caliber_unverified, caliber_dev = _share_caliber_consistent(
+        price, shares, market_cap, tol=share_caliber_tol
+    )
+    checks["financial_period_fresh"] = fresh_ok
+    checks["share_caliber_consistent"] = caliber_ok
+    # Condition 13: when debt/cash are absent the bridge silently uses a zero
+    # net debt; the target EV is then an assumption, not an observation.
+    checks["ev_bridge_verified"] = bool(bridge_verified)
+    unverified: list[str] = []
+    if fresh_unverified:
+        unverified.append(fresh_unverified)
+    if caliber_unverified:
+        unverified.append(caliber_unverified)
+
     labels = {
+        "financial_period_fresh": (
+            "11 财务数据过旧或日期在未来（"
+            f"期间末={latest_period_end}, 估值日={valuation_date}, 年龄={age_days}天, "
+            f"上限={max_financial_age_days}天）"
+        ),
+        "share_caliber_consistent": (
+            "12 所用股数与市值不一致（"
+            f"价格×股数={None if not (_finite(price) and _finite(shares)) else price * shares}, "
+            f"市值={market_cap}, 偏差={caliber_dev}）"
+        ),
+        "ev_bridge_verified": "13 企业价值桥接的净债务未验证（债务/现金缺失，按 0 处理）",
         "finite_price_and_shares": "1 价格/股数非有限正数",
         "finite_target_wacc_tg": "2 目标EV/WACC/终值增长非有限",
         "projection_inputs_ok": "3 投影输入不可用",
@@ -161,4 +312,6 @@ def check_solved_eligibility(
         if not ok:
             failed.append(labels.get(key, key))
 
-    return EligibilityResult(ok=not failed, failed=failed, checks=checks)
+    return EligibilityResult(
+        ok=not failed, failed=failed, checks=checks, unverified=unverified
+    )

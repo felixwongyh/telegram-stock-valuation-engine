@@ -250,6 +250,28 @@ def _non_finite_outputs(
     return bad
 
 
+
+def _valuation_reference_date(data: Any) -> Any:
+    """The instant the market price describes, for data-authenticity checks.
+
+    ``market.price_timestamp`` is the genuine quote instant (Yahoo
+    ``regularMarketTime``). ``market.as_of`` is the *fetch* time, which is a
+    weaker but honest fallback. Synthetic demo data is frozen by design - its
+    statement dates never move with the clock - so no reference is returned and
+    the freshness clause is recorded as unverified instead of fabricating a
+    failure that says nothing about production data.
+    """
+    try:
+        from config import DataSource
+
+        if getattr(data, "source", None) == DataSource.SYNTHETIC:
+            return None
+    except Exception:  # noqa: BLE001 - a missing enum must not break the solve
+        pass
+    market = getattr(data, "market", None)
+    return getattr(market, "price_timestamp", None) or getattr(market, "as_of", None)
+
+
 def _mark_degenerate_solves(
     out: dict, pairs: Iterable[Tuple[str, Optional[float]]]
 ) -> None:
@@ -674,6 +696,13 @@ class ReverseDCFModel(ValuationModel):
         # preferred + leases − non-operating assets). Using a bare net-debt
         # target here would make the implied solve inconsistent with the DCF.
         target_ev = equity_to_enterprise(target_equity, data.market)
+        # A bridge built from a missing debt/cash pair treats net debt as zero.
+        # That is arithmetic, not evidence: the target EV would be off by the
+        # company's leverage and the implied growth would absorb the error.
+        # Record the audit and refuse SOLVED on an unverified bridge (T357).
+        from valuation.equity_bridge import claims_audit
+
+        _claims = claims_audit(data.market)
         # ``price`` and ``shares`` are each finite, but their product (or the
         # bridge) can overflow to inf. Check the *derived* value too: guarding
         # only the inputs would let a finite-but-absurd pair through.
@@ -1417,7 +1446,10 @@ class ReverseDCFModel(ValuationModel):
         # reported as APPROXIMATE with the failing conditions named, so a reader
         # sees *why* the claim was withdrawn rather than a silent downgrade.
         if status is SolverStatus.SOLVED:
-            from models.solved_eligibility import check_solved_eligibility
+            from models.solved_eligibility import (
+                check_solved_eligibility,
+                latest_financial_period_end,
+            )
 
             # T16-03: a mixed-currency dataset cannot support a per-share
             # valuation - the price and the cash flows would be in different
@@ -1448,12 +1480,35 @@ class ReverseDCFModel(ValuationModel):
                 recompute_ev=lambda g: self._project_ev(
                     data, profile, g, wacc, tg, horizon
                 ),
+                # T357: data authenticity. The valuation instant is the *quote*
+                # instant when the provider discloses it; the fetch time is only
+                # a fallback. Synthetic demo data is frozen by design (its dates
+                # never move), so its age carries no information and the clause
+                # is recorded as unverified rather than failed.
+                valuation_date=_valuation_reference_date(data),
+                latest_period_end=latest_financial_period_end(data),
+                market_cap=getattr(data.market, "market_cap", None),
+                bridge_verified=bool(_claims["net_debt_verified"]),
             )
             breakdown["currency_mismatch"] = currency_mismatch
+            breakdown["data_authenticity"] = {
+                "latest_financial_period_end": str(
+                    latest_financial_period_end(data) or ""
+                ),
+                "valuation_reference_date": str(
+                    _valuation_reference_date(data) or ""
+                ),
+                "market_cap": getattr(data.market, "market_cap", None),
+                "price_x_shares": price * shares,
+                "net_debt": _claims["net_debt"],
+                "net_debt_verified": _claims["net_debt_verified"],
+                "missing_bridge_inputs": _claims["missing_inputs"],
+            }
             breakdown["solved_eligibility"] = {
                 "passed": eligibility.ok,
                 "checks": eligibility.checks,
                 "failed": eligibility.failed,
+                "unverified": eligibility.unverified,
             }
             if not eligibility.ok:
                 notes.append(eligibility.note())
@@ -1461,11 +1516,29 @@ class ReverseDCFModel(ValuationModel):
                 # the question - it is the wrong question. Report the decline
                 # the registry expects (INSURANCE/REIT_NAV names forbid any
                 # solved-shaped status), not a demoted solve.
-                status = (
-                    SolverStatus.MODEL_INELIGIBLE
-                    if not applicable
-                    else SolverStatus.APPROXIMATE
+                # T357: a data-authenticity failure (stale statements or a share
+                # caliber the market does not price) is not "approximately
+                # solved" either - the number describes a different company
+                # instant. Refuse it explicitly instead of shipping a warning.
+                _authenticity_failed = any(
+                    key in eligibility.checks
+                    and eligibility.checks[key] is False
+                    for key in (
+                        "financial_period_fresh",
+                        "share_caliber_consistent",
+                        "ev_bridge_verified",
+                    )
                 )
+                if not applicable:
+                    status = SolverStatus.MODEL_INELIGIBLE
+                elif _authenticity_failed:
+                    status = SolverStatus.DATA_AUTHENTICITY_UNVERIFIED
+                    breakdown["rejected_implied_revenue_cagr"] = breakdown.get(
+                        "implied_revenue_cagr"
+                    )
+                    breakdown["implied_revenue_cagr"] = None
+                else:
+                    status = SolverStatus.APPROXIMATE
 
         if status is SolverStatus.SOLVED:
             economic_failures = self._economic_solved_gate(

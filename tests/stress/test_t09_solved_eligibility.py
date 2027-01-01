@@ -151,9 +151,29 @@ def test_missing_search_bounds_demotes():
 # --------------------------------------------------------------------------
 # Gate is additive: it only ever demotes
 # --------------------------------------------------------------------------
-def test_gate_never_upgrades_and_reports_all_ten_checks():
+def test_gate_never_upgrades_and_reports_every_clause():
+    """T357 added two data-authenticity clauses (11, 12) to the original ten.
+
+    The contract this test protects is that the gate reports *every* clause it
+    evaluates - so the assertion names them instead of counting to a constant
+    that silently drifts when a clause is added or removed.
+    """
     r = check_solved_eligibility(**_kwargs())
-    assert len(r.checks) == 10, f"expected 10 clauses, got {len(r.checks)}: {list(r.checks)}"
+    assert set(r.checks) == {
+        "finite_price_and_shares",
+        "finite_target_wacc_tg",
+        "projection_inputs_ok",
+        "model_applicable",
+        "no_blocking_data_quality",
+        "solver_converged",
+        "root_independently_recomputed",
+        "residual_within_tolerance",
+        "outputs_finite",
+        "band_and_root_recorded",
+        "financial_period_fresh",
+        "share_caliber_consistent",
+        "ev_bridge_verified",
+    }, f"unexpected clause set: {sorted(r.checks)}"
 
 
 def test_multiple_failures_all_reported():

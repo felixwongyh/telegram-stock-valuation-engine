@@ -51,6 +51,12 @@ _MODEL_STATUS_LABELS: Dict[str, str] = {
     SolverStatus.NON_FINITE_PROJECTION.value: "数据异常（投影非有限数值）",
     SolverStatus.EVIDENCE_MISMATCH.value: "证据不一致（摘要/证明/来源身份/绑定输入不一致）",
     SolverStatus.DEBT_CASH_SOURCE_UNVERIFIED.value: "债务/现金来源未核实（无已对账的 SEC 资产负债表）",
+    # T357: data authenticity — the statements and the quote describe different
+    # company instants (stale financials, or a share caliber the market does not
+    # price). A refusal, not an approximate solve.
+    SolverStatus.DATA_AUTHENTICITY_UNVERIFIED.value: (
+        "不适用（财务数据过旧 / 股数口径或净债务不一致）"
+    ),
 }
 
 #: Neutral label for a driver whose status could not be classified safely.
