@@ -175,6 +175,8 @@ def test_gate_never_upgrades_and_reports_every_clause():
         "ev_bridge_verified",
         "ttm_construction_genuine",
         "ttm_window_integrity",
+        # T360 / F-2: the denominator is verified against the source statements.
+        "share_count_value_verified",
     }, f"unexpected clause set: {sorted(r.checks)}"
 
 

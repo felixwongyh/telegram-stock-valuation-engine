@@ -24,6 +24,7 @@ needs to report every problem in a window, not stop at the first.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -248,21 +249,44 @@ PRODUCTION_TTM_FIELDS = (
 _QUARTERLY_TTM_PERIOD = re.compile(r"^TTM\(\d{4}-\d{2}-\d{2}\)$")
 _ANY_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
+#: Derivation method stamped by ``FinancialNormalizer.compute_ttm_from_quarters``.
+TTM_QUARTER_SUM_METHOD = "TTM_SUM_4Q"
+#: Derivation method stamped when the TTM is a copy of the latest annual report.
+TTM_ANNUAL_METHODS = frozenset({"TTM_FROM_LATEST_ANNUAL"})
 
-def ttm_construction_provenance(ttm: Any) -> Dict[str, Any]:
-    """Say *how* a TTM figure was built, from the record itself.
+#: Tight tolerance for "the consumed share count is the one the source states".
+#: Wide enough for rounding between a filing's rounded share count and the
+#: vendor's copy, far too narrow for a different denominator (a 10% substitution
+#: is 0.0909 relative, nine times this bound).
+SHARE_VALUE_TOL = 0.01
 
-    Two constructions are distinguishable after serialisation, without trusting
-    any caller-supplied flag:
 
-    * ``compute_ttm_from_quarters`` stamps ``derivation_method="TTM_SUM_4Q"`` and
-      a ``period_end`` of the form ``TTM(YYYY-MM-DD)``;
-    * the provider's annual fallback writes ``TTM(approx from YYYY-MM-DD)`` - an
-      annual statement, not a trailing-twelve-month sum.
+def ttm_construction_provenance(
+    ttm: Any,
+    *,
+    verified_against_quarters: Any = None,
+) -> Dict[str, Any]:
+    """Say *how* a TTM figure was built, from evidence rather than from a label.
 
-    Anything else is ``unknown``. An annual fallback is never TTM, however
-    plausible the number: it is up to a year stale and it carries a full-year
-    figure against a quarter-end price.
+    ``period_end`` is a string a record can be relabelled with, so it is never
+    allowed to *establish* anything. Three kinds of evidence are distinguished:
+
+    * **annual evidence** - the provider's fallback marker in the label
+      (``TTM(approx from ...)``), the ``TTM_FROM_LATEST_ANNUAL`` derivation
+      method, or an ``ESTIMATED`` origin on a consumed field. Any one of them
+      makes the figure an annual statement in disguise, and it dominates: a
+      relabelled ``TTM(2026-09-30)`` that still carries the annual stamps is
+      refused (T360 / F-1).
+    * **arithmetic** - ``verified_against_quarters`` is ``True`` only when the
+      caller recomputed the figure from the quarterly source rows and it matched
+      (``verify_ttm_against_quarters``). This is the authority: it is derived
+      from the source statements, not from metadata the caller can write.
+    * **the label and the ``TTM_SUM_4Q`` stamp** - disclosure only. Both are
+      caller-writable, so neither can mint construction authority on its own.
+
+    ``verified_against_quarters`` must be exactly ``True`` to qualify; ``None``
+    (nothing to compare with), ``False`` (the arithmetic disagrees) and any
+    malformed value all leave the construction unproven.
     """
     from data.provenance import DataOriginType
 
@@ -270,19 +294,53 @@ def ttm_construction_provenance(ttm: Any) -> Dict[str, Any]:
     provenance = getattr(ttm, "field_provenance", None) or {}
     methods = set()
     imputed: List[str] = []
+    estimated: List[str] = []
     for name, prov in provenance.items():
         method = getattr(prov, "derivation_method", None)
         if method:
             methods.add(str(method))
-        if getattr(prov, "origin_type", None) is DataOriginType.IMPUTED:
+        origin = getattr(prov, "origin_type", None)
+        if origin is DataOriginType.IMPUTED:
             imputed.append(str(name))
+        elif origin is DataOriginType.ESTIMATED and name in PRODUCTION_TTM_FIELDS:
+            # The annual fallback stamps every copied field ESTIMATED; the
+            # quarter sum stamps DERIVED (complete) or IMPUTED (partial).
+            estimated.append(str(name))
+
     lowered = end.lower()
+    label_is_quarterly = bool(_QUARTERLY_TTM_PERIOD.match(end))
+    stamped_sum = TTM_QUARTER_SUM_METHOD in methods
+    verified = (
+        True if verified_against_quarters is True
+        else False if verified_against_quarters is False
+        else None
+    )
+
+    annual_evidence: List[str] = []
     if "approx" in lowered:
+        annual_evidence.append("period_label")
+    if methods & TTM_ANNUAL_METHODS:
+        annual_evidence.append("derivation_method")
+    if estimated:
+        annual_evidence.append("estimated_origin")
+
+    if annual_evidence:
         kind = TTM_PROVENANCE_ANNUAL_FALLBACK
-    elif "TTM_SUM_4Q" in methods or _QUARTERLY_TTM_PERIOD.match(end):
+        evidence = "annual:" + "+".join(sorted(annual_evidence))
+    elif verified is True:
         kind = TTM_PROVENANCE_QUARTERLY_SUM
+        evidence = "derivation_method+recompute" if stamped_sum else "recompute"
     else:
         kind = TTM_PROVENANCE_UNKNOWN
+        if stamped_sum:
+            # A derivation stamp is caller-writable metadata; without the
+            # arithmetic it proves nothing, so it is recorded as such.
+            evidence = "stamp_only"
+        elif label_is_quarterly:
+            evidence = "label_only"
+        else:
+            evidence = "none"
+
     match = _ANY_DATE.search(end)
     return {
         "kind": kind,
@@ -290,6 +348,14 @@ def ttm_construction_provenance(ttm: Any) -> Dict[str, Any]:
         "window_end": match.group(1) if match else None,
         "derivation_methods": sorted(methods),
         "imputed_fields": sorted(imputed),
+        "estimated_fields": sorted(estimated),
+        "verified_against_quarters": verified,
+        "annual_evidence": sorted(annual_evidence),
+        "construction_evidence": evidence,
+        "label_is_quarterly": label_is_quarterly,
+        # A label claiming four-quarter construction with no arithmetic behind
+        # it. Recorded so a reader can see the claim was made and rejected.
+        "label_only": label_is_quarterly and not stamped_sum,
     }
 
 
@@ -302,11 +368,16 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
     from source data; if it does not, the figure is not that sum whatever the
     label says. Returns ``matches=None`` when there is nothing to compare with.
     """
+    # A dated row that carries none of the summed fields is a placeholder, not a
+    # statement: including it would make the window unverifiable for a reason
+    # that has nothing to do with the figure (T360 / F-3).
     rows = [
-        stmt for stmt in (getattr(data, "quarterly_income", None) or [])
-        if _parse(getattr(stmt, "period_end", None)) is not None
+        stmt for stmt in _dated_rows(data)
+        if any(
+            getattr(stmt, name, None) is not None
+            for name in ("revenue", "operating_cash_flow", "capex", "free_cash_flow")
+        )
     ]
-    rows.sort(key=lambda stmt: _parse(getattr(stmt, "period_end", None)))
     window = rows[-4:]
     result: Dict[str, Any] = {
         "available": len(window) == 4,
@@ -338,6 +409,167 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
     return result
 
 
+def _dated_rows(data: Any) -> List[Any]:
+    """Quarterly statements with a parseable period end, oldest first."""
+    rows = [
+        stmt for stmt in (getattr(data, "quarterly_income", None) or [])
+        if _parse(getattr(stmt, "period_end", None)) is not None
+    ]
+    rows.sort(key=lambda stmt: _parse(getattr(stmt, "period_end", None)))
+    return rows
+
+
+def _positive(value: Any) -> Optional[float]:
+    """A finite, strictly positive float, or ``None``."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
+def verify_share_count_value(
+    data: Any,
+    ttm: Any = None,
+    *,
+    shares: Any = None,
+    tol: float = SHARE_VALUE_TOL,
+) -> Dict[str, Any]:
+    """Check the consumed share count against the source statements (T360 / F-2).
+
+    Shares outstanding is a *stock*, not a flow: a TTM share count is the latest
+    period's count, never the sum of four quarters. Summing them would multiply
+    the denominator by four, and substituting a different count would reprice
+    every per-share figure. Neither is caught by the market-cap check
+    (``price x shares`` vs ``market_cap``), because the provider often derives
+    that market cap from the same share count it publishes - the comparison is
+    circular, and its 25% band is wide enough to hide a 10% substitution.
+
+    So the consumed value is compared with the *source statements*:
+
+    * the newest quarterly statement's ``shares_outstanding`` (period-end
+      caliber - the value the TTM should carry);
+    * the newest annual statement's count, when no quarter carries one;
+    * ``market.sec_period_end_shares`` when the SEC share engine populated it.
+
+    Weighted-average counts (basic/diluted) are recorded as *non-comparable*:
+    they are a different caliber and a legitimate difference of several percent
+    from a period-end count is normal. They are never used to fail the check,
+    and never to pass it either.
+
+    ``verified`` is ``True`` only when at least one authoritative candidate
+    matches within ``tol``; ``False`` when candidates exist and none matches;
+    ``None`` when there is nothing authoritative to compare with. Only ``True``
+    may support a SOLVED claim.
+    """
+    market = getattr(data, "market", None)
+    if ttm is None:
+        ttm = getattr(data, "ttm", None)
+    consumed_raw = shares if shares is not None else getattr(ttm, "shares_outstanding", None)
+    consumed = _positive(consumed_raw)
+
+    candidates: List[Dict[str, Any]] = []
+
+    def _record(
+        source: str,
+        caliber: str,
+        value: Any,
+        period_end: Any = None,
+        *,
+        authoritative: bool,
+    ) -> None:
+        number = _positive(value)
+        if number is None:
+            return
+        deviation = None
+        if consumed is not None:
+            deviation = abs(consumed - number) / number
+        candidates.append({
+            "source": source,
+            "caliber": caliber,
+            "value": number,
+            "period_end": str(period_end or ""),
+            "authoritative": authoritative,
+            "relative_deviation": deviation,
+        })
+
+    # Period-end counts from the statements the TTM was built from.
+    for stmt in reversed(_dated_rows(data)):
+        if _positive(getattr(stmt, "shares_outstanding", None)) is not None:
+            _record(
+                "quarterly_income[newest]",
+                "period_end_statement",
+                getattr(stmt, "shares_outstanding"),
+                getattr(stmt, "period_end", None),
+                authoritative=True,
+            )
+            break
+    for stmt in list(getattr(data, "annual_income", None) or [])[:1]:
+        _record(
+            "annual_income[newest]",
+            "period_end_annual",
+            getattr(stmt, "shares_outstanding", None),
+            getattr(stmt, "period_end", None),
+            authoritative=True,
+        )
+    _record(
+        "market.sec_period_end_shares",
+        "period_end_sec",
+        getattr(market, "sec_period_end_shares", None),
+        getattr(market, "sec_shares_period_end", None),
+        authoritative=True,
+    )
+    # Different calibers: recorded, never used to decide.
+    _record(
+        "market.sec_weighted_avg_diluted",
+        "weighted_avg_diluted",
+        getattr(market, "sec_weighted_avg_diluted", None),
+        getattr(market, "sec_shares_period_end", None),
+        authoritative=False,
+    )
+    _record(
+        "market.shares_outstanding",
+        "market_implied",
+        getattr(market, "shares_outstanding", None),
+        None,
+        authoritative=False,
+    )
+
+    authoritative = [c for c in candidates if c["authoritative"]]
+    matched = [
+        c for c in authoritative
+        if c["relative_deviation"] is not None and c["relative_deviation"] <= tol
+    ]
+    if consumed is None:
+        verified: Optional[bool] = False
+    elif matched:
+        verified = True
+    elif authoritative:
+        verified = False
+    else:
+        verified = None
+    deviations = [
+        c["relative_deviation"] for c in authoritative
+        if c["relative_deviation"] is not None
+    ]
+    return {
+        "consumed": consumed,
+        "verified": verified,
+        "tolerance": tol,
+        "matched_source": matched[0]["source"] if matched else None,
+        "max_relative_deviation": max(deviations) if deviations else None,
+        "authoritative_sources": [c["source"] for c in authoritative],
+        "non_comparable": [
+            {"source": c["source"], "caliber": c["caliber"], "value": c["value"],
+             "relative_deviation": c["relative_deviation"]}
+            for c in candidates if not c["authoritative"]
+        ],
+        "candidates": candidates,
+    }
+
+
 def check_production_ttm(
     data: Any,
     ttm: Any = None,
@@ -348,10 +580,28 @@ def check_production_ttm(
 
     Returns a structured verdict; it never raises on bad data. ``blocking`` lists
     the findings that make a SOLVED claim unsupportable: window errors, a
-    cumulative-YTD shape, and any field whose four quarters include a missing
-    value (the sum then covers fewer than twelve months while looking ordinary).
+    cumulative-YTD shape, any field whose four quarters include a missing value
+    (the sum then covers fewer than twelve months while looking ordinary), and a
+    window that ends before a newer eligible quarter the dataset already carries
+    (``TTM_STALE_WINDOW`` - pricing a stale year at today's quote is the defect).
     """
     rows = list(getattr(data, "quarterly_income", None) or [])
+    # A dated row with no value in any consumed field is not a statement: it
+    # cannot be summed into a TTM, so it is *unavailable* data rather than an
+    # omitted quarter (T360 / F-3). Such rows are disclosed and excluded from the
+    # audit; a row that carries some fields but not others is a real defect and
+    # stays in, where ``PARTIAL_SOURCE_FIELD`` catches it.
+    auditable: List[Any] = []
+    unavailable: List[str] = []
+    for stmt in rows:
+        parsed = _parse(getattr(stmt, "period_end", None))
+        if parsed is None:
+            continue
+        if any(getattr(stmt, name, None) is not None for name in fields):
+            auditable.append(stmt)
+        else:
+            unavailable.append(parsed.isoformat())
+
     reports: Dict[str, WindowReport] = {}
     blocking: List[Dict[str, Any]] = []
     for name in fields:
@@ -361,7 +611,7 @@ def check_production_ttm(
                 "value": getattr(stmt, name, None),
                 "period_type": getattr(stmt, "period_type", None),
             }
-            for stmt in rows
+            for stmt in auditable
         ]
         report = check_window(name, field_rows)
         reports[name] = report
@@ -390,7 +640,7 @@ def check_production_ttm(
 
     window_ends = {r.quarters[-1] for r in reports.values() if r.quarters}
     newest_quarter = None
-    for stmt in rows:
+    for stmt in auditable:
         parsed = _parse(getattr(stmt, "period_end", None))
         if parsed and (newest_quarter is None or parsed > newest_quarter):
             newest_quarter = parsed
@@ -409,15 +659,39 @@ def check_production_ttm(
         window_end = ttm_end
     # A row newer than the audited window means the TTM stops short of the
     # data that exists - a day threshold would miss a single skipped quarter.
-    lags_latest = bool(
-        window_end and newest_quarter and newest_quarter > window_end
-    )
+    # Which newer quarters were skipped? Only rows that carry data can make the
+    # window stale; a row with none of the consumed fields is unavailable input
+    # (disclosed separately), so its absence is arithmetic rather than staleness.
+    omitted: List[str] = []
+    if window_end is not None:
+        for stmt in auditable:
+            parsed = _parse(getattr(stmt, "period_end", None))
+            if parsed is None or parsed <= window_end:
+                continue
+            period_type = str(getattr(stmt, "period_type", "") or "").lower()
+            if period_type in ("", "quarterly", "quarter"):
+                omitted.append(parsed.isoformat())
+    lags_latest = bool(omitted)
+    if omitted:
+        blocking.append({
+            "field": "*",
+            "code": "TTM_STALE_WINDOW",
+            "severity": "error",
+            "message": "the TTM window ends before a newer eligible quarter "
+                       "that the same dataset already carries",
+            "detail": {
+                "ttm_window_end": window_end.isoformat() if window_end else None,
+                "omitted_quarters": sorted(omitted),
+            },
+        })
     return {
         "fields": list(fields),
         "quarters_available": len(rows),
         "window_end": window_end.isoformat() if window_end else None,
         "latest_quarter_end": newest_quarter.isoformat() if newest_quarter else None,
         "lags_latest_quarter": lags_latest,
+        "omitted_quarters": sorted(omitted),
+        "unavailable_quarters": sorted(unavailable),
         "usable": not blocking,
         "blocking": blocking,
         "blocking_codes": sorted({b["code"] for b in blocking}),

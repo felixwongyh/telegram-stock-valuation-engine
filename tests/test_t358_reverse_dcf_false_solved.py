@@ -31,8 +31,10 @@ from data.models import FinancialStatement
 from data.ttm_integrity import (
     TTM_PROVENANCE_ANNUAL_FALLBACK,
     TTM_PROVENANCE_QUARTERLY_SUM,
+    TTM_PROVENANCE_UNKNOWN,
     check_production_ttm,
     ttm_construction_provenance,
+    verify_ttm_against_quarters,
 )
 from models.reverse_dcf import ReverseDCFModel
 from models.solved_eligibility import AUTHENTICITY_CLAUSES
@@ -166,8 +168,19 @@ def test_b1_provenance_is_read_from_the_record_not_a_flag(base_data):
     d.ttm.period_end = "TTM(approx from 2026-09-30)"
     assert ttm_construction_provenance(d.ttm)["kind"] == TTM_PROVENANCE_ANNUAL_FALLBACK
 
+    # T360 / F-1: a quarterly-looking label is not evidence. The construction is
+    # only established when the caller passes the *recomputation* verdict.
     genuine = _with_quarters(base_data)
-    assert ttm_construction_provenance(genuine.ttm)["kind"] == TTM_PROVENANCE_QUARTERLY_SUM
+    recomputed = verify_ttm_against_quarters(genuine, genuine.ttm)["matches"]
+    assert recomputed is True
+    assert (
+        ttm_construction_provenance(
+            genuine.ttm, verified_against_quarters=recomputed
+        )["kind"]
+        == TTM_PROVENANCE_QUARTERLY_SUM
+    )
+    # Same record, label only, no arithmetic: not a proven construction.
+    assert ttm_construction_provenance(genuine.ttm)["kind"] == TTM_PROVENANCE_UNKNOWN
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +296,27 @@ def _facts(**over):
         "currency_mismatch": [],
         "rd_solved_eligibility": {
             "passed": True,
+            # T360 / F-4: the gate re-reads the evidence behind the booleans.
+            "evidence": {
+                "ttm_provenance": {
+                    "kind": "quarterly_sum",
+                    "period_end": "TTM(2026-09-30)",
+                    "window_end": "2026-09-30",
+                    "verified_against_quarters": True,
+                    "imputed_fields": [],
+                    "annual_evidence": [],
+                },
+                "ttm_window": {
+                    "quarters_available": 4,
+                    "window_end": "2026-09-30",
+                    "latest_quarter_end": "2026-09-30",
+                    "lags_latest_quarter": False,
+                    "omitted_quarters": [],
+                    "blocking_codes": [],
+                },
+                "ttm_recompute": {"matches": True, "window_end": "2026-09-30"},
+                "share_count": {"verified": True, "consumed": 100.0},
+            },
             "checks": {
                 "finite_price_and_shares": True,
                 "finite_target_wacc_tg": True,
@@ -367,7 +401,11 @@ def test_ttm_reported_figure_must_match_its_quarters(base_data, profile):
 
 
 def test_window_lagging_the_newest_quarter_is_disclosed(base_data, profile):
-    """A genuine but older window is disclosed, not silently passed as current."""
+    """A window that omits a newer usable quarter is refused, not just noted.
+
+    T360 / F-3: the TTM is genuine but no longer current. Pricing a stale
+    trailing year at today's quote is the defect, so the lag is blocking.
+    """
     d = _with_quarters(base_data)
     # A newer quarter exists and is contiguous, but the carried TTM stops short
     # of it: the window is genuine, just not current.
@@ -376,9 +414,12 @@ def test_window_lagging_the_newest_quarter_is_disclosed(base_data, profile):
 
     result = _run(d, profile)
 
-    unverified = " ".join(_eligibility(result)["unverified"])
-    assert "ttm_window_integrity:lags_latest_quarter" in unverified
-    assert result.breakdown["data_authenticity"]["ttm_window"]["lags_latest_quarter"] is True
+    window = result.breakdown["data_authenticity"]["ttm_window"]
+    assert window["lags_latest_quarter"] is True
+    assert window["omitted_quarters"] == ["2026-12-31"]
+    assert "TTM_STALE_WINDOW" in window["blocking_codes"]
+    assert _eligibility(result)["checks"]["ttm_window_integrity"] is False
+    assert result.status is SolverStatus.DATA_AUTHENTICITY_UNVERIFIED
 
 
 def test_synthetic_fixture_is_recorded_as_unverified_not_failed(base_data, profile):

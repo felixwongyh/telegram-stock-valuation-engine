@@ -47,17 +47,22 @@ from datetime import date, datetime
 from typing import Any, Callable, Optional
 
 from config import GrowthBandVerdict
-from data.ttm_integrity import PRODUCTION_TTM_FIELDS
+from data.ttm_integrity import (
+    PRODUCTION_TTM_FIELDS,
+    TTM_PROVENANCE_ANNUAL_FALLBACK,
+    TTM_PROVENANCE_QUARTERLY_SUM,
+)
 
 #: Clauses that establish the *authenticity of the data* a solve rests on, as
 #: opposed to the arithmetic of the solve. Serialized records must carry all of
-#: them before a downstream gate may trust a SOLVED claim (T358 / B3).
+#: them before a downstream gate may trust a SOLVED claim (T358 / B3, T360).
 AUTHENTICITY_CLAUSES: tuple[str, ...] = (
     "financial_period_fresh",
     "share_caliber_consistent",
     "ev_bridge_verified",
     "ttm_construction_genuine",
     "ttm_window_integrity",
+    "share_count_value_verified",
 )
 
 
@@ -198,11 +203,18 @@ def _ttm_construction_ok(
 ) -> tuple[bool, Optional[str]]:
     """Clause 14. Returns ``(ok, unverified_reason)``.
 
-    An annual statement relabelled as TTM is refused outright: it is a
-    full-year figure up to twelve months older than the price it is divided
-    into. Unknown provenance is refused unless the caller explicitly declares
-    that the record cannot carry provenance (frozen demo fixtures), in which
-    case it is recorded as unverified rather than silently passed.
+    The construction is proven by *arithmetic*, not by a label (T360 / F-1):
+
+    * annual evidence (an ``approx`` label, the annual derivation method, an
+      ``ESTIMATED`` origin on a consumed field) is a refusal, whatever the
+      ``period_end`` string now says;
+    * four-quarter construction needs ``verified_against_quarters is True`` -
+      the figure was recomputed from the quarterly source rows and matched.
+      ``False``, ``None``, a missing key or a malformed value all refuse: the
+      claim "this is a four-quarter sum" without the sum is just a claim;
+    * an unknown construction is refused unless the caller declares that the
+      record cannot carry provenance (frozen demo fixtures), and is then
+      recorded as unverified rather than passed.
     """
     if not provenance:
         # The caller did not evaluate construction provenance. That is not a
@@ -211,48 +223,62 @@ def _ttm_construction_ok(
         # unverified rather than reported as evidence.
         return True, "ttm_construction_genuine:not_evaluated"
     kind = provenance.get("kind")
-    if kind == "annual_fallback":
+    if kind == TTM_PROVENANCE_ANNUAL_FALLBACK:
         return False, None
-    if kind != "quarterly_sum":
-        # Unknown label: when the quarterly rows exist the TTM was recomputed
-        # from them, so the construction is verified from data rather than from
-        # a label. No rows to recompute from -> nothing can be verified.
-        matches = provenance.get("verified_against_quarters")
-        if matches is True:
-            return True, None
-        if matches is False:
+    if kind == TTM_PROVENANCE_QUARTERLY_SUM:
+        if provenance.get("verified_against_quarters") is not True:
+            # A serialized record can claim the kind without the arithmetic.
             return False, None
-        if allow_unknown:
-            return True, "ttm_construction_genuine:unknown_provenance"
-        return False, None
-    imputed = [
-        name for name in (provenance.get("imputed_fields") or [])
-        if name in PRODUCTION_TTM_FIELDS
-    ]
-    if imputed:
-        return False, None
-    # The label says "summed from four quarters"; the recomputation says
-    # whether the *figure* is that sum. A label without the arithmetic is a
-    # claim, not evidence.
-    if provenance.get("verified_against_quarters") is False:
-        return False, None
-    return True, None
+        imputed = [
+            name for name in (provenance.get("imputed_fields") or [])
+            if name in PRODUCTION_TTM_FIELDS
+        ]
+        if imputed:
+            # A partial sum: the "year" covers fewer than twelve months.
+            return False, None
+        return True, None
+    if allow_unknown:
+        return True, "ttm_construction_genuine:unknown_provenance"
+    return False, None
 
 
 def _ttm_window_ok(integrity: Optional[dict]) -> tuple[bool, Optional[str]]:
     """Clause 15. Returns ``(ok, unverified_reason)``.
 
     With no quarterly rows there is no window to audit; clause 14 then carries
-    the decision. A lag behind the newest available quarter is disclosed rather
-    than treated as corruption - the window is still a genuine twelve months.
+    the decision. A window that omits a newer *usable* quarter is a refusal
+    (T360 / F-3): the model would price a stale trailing year at today's quote.
+    A newer quarter that cannot be summed (no values, wrong period type) is a
+    different fact - it is disclosed as unverified, because the window is still
+    a genuine, current-as-possible twelve months.
     """
     if not integrity or not integrity.get("quarters_available"):
         return True, "ttm_window_integrity:no_quarterly_rows"
     if not integrity.get("usable"):
         return False, None
+    if integrity.get("omitted_quarters"):
+        return False, None
     if integrity.get("lags_latest_quarter"):
-        return True, "ttm_window_integrity:lags_latest_quarter"
+        return True, "ttm_window_integrity:newer_quarter_unusable"
     return True, None
+
+
+def _share_count_value_ok(audit: Optional[dict]) -> tuple[bool, Optional[str]]:
+    """Clause 16. Returns ``(ok, unverified_reason)``.
+
+    The consumed share count must equal a source statement's count (T360 / F-2).
+    ``None`` (nothing authoritative to compare with) and ``False`` both refuse:
+    an unverifiable denominator is exactly what a substitution attack needs.
+
+    A caller that does not evaluate the clause at all is disclosed as
+    ``not_evaluated`` - the same convention as clauses 14 and 15 - but that is a
+    *disclosure*, never an authorization: the final qualification gate requires
+    the serialized audit to say ``verified is True`` and refuses a record whose
+    evidence block is missing (``SHARE_COUNT_EVIDENCE_MISSING``).
+    """
+    if not audit:
+        return True, "share_count_value_verified:not_evaluated"
+    return (True, None) if audit.get("verified") is True else (False, None)
 
 
 def _share_caliber_consistent(
@@ -299,6 +325,7 @@ def check_solved_eligibility(
     ttm_provenance: Optional[dict] = None,
     ttm_integrity: Optional[dict] = None,
     allow_unknown_ttm_provenance: bool = False,
+    share_count_audit: Optional[dict] = None,
 ) -> EligibilityResult:
     """Evaluate the ten SOLVED conditions.
 
@@ -369,13 +396,20 @@ def check_solved_eligibility(
         ttm_provenance, allow_unknown=allow_unknown_ttm_provenance
     )
     window_ok, window_unverified = _ttm_window_ok(ttm_integrity)
+    # Condition 16: the denominator the model divides by must be the count a
+    # source statement reports, not merely one the market cap tolerates
+    # (T360 / F-2).
+    shares_ok, shares_unverified = _share_count_value_ok(share_count_audit)
     checks["ttm_construction_genuine"] = ttm_ok
     checks["ttm_window_integrity"] = window_ok
+    checks["share_count_value_verified"] = shares_ok
     unverified: list[str] = []
     if ttm_unverified:
         unverified.append(ttm_unverified)
     if window_unverified:
         unverified.append(window_unverified)
+    if shares_unverified:
+        unverified.append(shares_unverified)
     if fresh_unverified:
         unverified.append(fresh_unverified)
     if caliber_unverified:
@@ -401,6 +435,14 @@ def check_solved_eligibility(
         "ttm_window_integrity": (
             "15 四季度窗口未通过完整性校验（"
             f"{None if not ttm_integrity else ttm_integrity.get('blocking_codes')}）"
+        ),
+        "share_count_value_verified": (
+            "16 所用股数未与来源报表核对一致（"
+            f"consumed={None if not share_count_audit else share_count_audit.get('consumed')}, "
+            "偏差="
+            f"{None if not share_count_audit else share_count_audit.get('max_relative_deviation')}, "
+            "来源="
+            f"{None if not share_count_audit else share_count_audit.get('authoritative_sources')}）"
         ),
         "finite_price_and_shares": "1 价格/股数非有限正数",
         "finite_target_wacc_tg": "2 目标EV/WACC/终值增长非有限",

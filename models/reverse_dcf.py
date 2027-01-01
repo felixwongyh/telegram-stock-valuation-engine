@@ -30,6 +30,7 @@ from data.fcf_utils import resolve_ttm_fcf, resolve_ttm_fcf_normalized
 from data.ttm_integrity import (
     check_production_ttm,
     ttm_construction_provenance,
+    verify_share_count_value,
     verify_ttm_against_quarters,
 )
 from data.models import FinancialData
@@ -1483,15 +1484,26 @@ class ReverseDCFModel(ValuationModel):
             # ``calculate()``, a future router change) would report SOLVED for a
             # model that says it does not apply. Ask the model itself.
             applicable, _na_reasons = self.applicability_check(data, profile)
-            _ttm_provenance = ttm_construction_provenance(ttm)
-            _ttm_provenance["verified_against_quarters"] = (
-                verify_ttm_against_quarters(data, ttm).get("matches")
+            # T360 / F-1: construction authority is the *recomputation* of the
+            # TTM from the quarterly source rows, not the period label and not
+            # the (caller-writable) derivation stamps. The provenance record
+            # receives that verdict rather than deciding the question itself.
+            _ttm_recompute = verify_ttm_against_quarters(data, ttm)
+            _ttm_provenance = ttm_construction_provenance(
+                ttm, verified_against_quarters=_ttm_recompute.get("matches")
             )
             _ttm_integrity = check_production_ttm(data, ttm)
+            # T360 / F-2: the denominator is verified against the source
+            # statements, not against a market cap derived from it.
+            _share_audit = verify_share_count_value(data, ttm, shares=shares)
             # Frozen demo fixtures carry no construction provenance (their TTM
             # is a documented annual clone) and are not production inputs, so
             # the clause is recorded as unverified rather than failed.
             _synthetic_source = _is_synthetic_source(data)
+            # Only a frozen demo fixture may carry no construction provenance.
+            # The policy is serialized with the evidence so the final gate can
+            # re-read the *decision* instead of inferring it from the booleans.
+            _ttm_provenance["unknown_provenance_allowed"] = bool(_synthetic_source)
             eligibility = check_solved_eligibility(
                 price=price,
                 shares=shares,
@@ -1525,6 +1537,7 @@ class ReverseDCFModel(ValuationModel):
                 ttm_provenance=_ttm_provenance,
                 ttm_integrity=_ttm_integrity,
                 allow_unknown_ttm_provenance=_synthetic_source,
+                share_count_audit=_share_audit,
             )
             breakdown["currency_mismatch"] = currency_mismatch
             breakdown["data_authenticity"] = {
@@ -1545,6 +1558,7 @@ class ReverseDCFModel(ValuationModel):
                     "window_end": _ttm_integrity["window_end"],
                     "latest_quarter_end": _ttm_integrity["latest_quarter_end"],
                     "lags_latest_quarter": _ttm_integrity["lags_latest_quarter"],
+                    "omitted_quarters": _ttm_integrity["omitted_quarters"],
                     "blocking_codes": _ttm_integrity["blocking_codes"],
                 },
             }
@@ -1553,6 +1567,27 @@ class ReverseDCFModel(ValuationModel):
                 "checks": eligibility.checks,
                 "failed": eligibility.failed,
                 "unverified": eligibility.unverified,
+                # T360 / F-4: the evidence behind the authenticity booleans, so
+                # a downstream gate can re-read it instead of trusting the
+                # booleans. Serialized as one block because the final
+                # qualification gate receives this dict verbatim.
+                "evidence": {
+                    "ttm_provenance": _ttm_provenance,
+                    "ttm_window": {
+                        "quarters_available": _ttm_integrity["quarters_available"],
+                        "window_end": _ttm_integrity["window_end"],
+                        "latest_quarter_end": _ttm_integrity["latest_quarter_end"],
+                        "lags_latest_quarter": _ttm_integrity["lags_latest_quarter"],
+                        "omitted_quarters": _ttm_integrity["omitted_quarters"],
+                        "blocking_codes": _ttm_integrity["blocking_codes"],
+                    },
+                    "ttm_recompute": {
+                        "matches": _ttm_recompute.get("matches"),
+                        "window_end": _ttm_recompute.get("window_end"),
+                        "field_gaps": _ttm_recompute.get("field_gaps"),
+                    },
+                    "share_count": _share_audit,
+                },
             }
             if not eligibility.ok:
                 notes.append(eligibility.note())
@@ -1573,6 +1608,7 @@ class ReverseDCFModel(ValuationModel):
                         "ev_bridge_verified",
                         "ttm_construction_genuine",
                         "ttm_window_integrity",
+                        "share_count_value_verified",
                     )
                 )
                 if not applicable:

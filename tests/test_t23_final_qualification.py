@@ -39,6 +39,37 @@ _CHECKS = {
     "ev_bridge_verified": True,
     "ttm_construction_genuine": True,
     "ttm_window_integrity": True,
+    # T360 / F-2: the denominator must be verified against the source statements.
+    "share_count_value_verified": True,
+}
+
+#: T360 / F-4: the authenticity booleans are backed by serialized evidence; the
+#: gate re-reads it, so a fully-qualified record must carry a consistent block.
+_EVIDENCE = {
+    "ttm_provenance": {
+        "kind": "quarterly_sum",
+        "period_end": "TTM(2026-09-30)",
+        "window_end": "2026-09-30",
+        "verified_against_quarters": True,
+        "imputed_fields": [],
+        "annual_evidence": [],
+        "construction_evidence": "derivation_method+recompute",
+    },
+    "ttm_window": {
+        "quarters_available": 4,
+        "window_end": "2026-09-30",
+        "latest_quarter_end": "2026-09-30",
+        "lags_latest_quarter": False,
+        "omitted_quarters": [],
+        "blocking_codes": [],
+    },
+    "ttm_recompute": {"matches": True, "window_end": "2026-09-30", "field_gaps": {}},
+    "share_count": {
+        "consumed": 100.0,
+        "verified": True,
+        "matched_source": "quarterly_income[newest]",
+        "max_relative_deviation": 0.0,
+    },
 }
 
 
@@ -63,7 +94,11 @@ def _facts(**over):
         "currency_mismatch": [],
         "qualification_contract_version": FINAL_QUALIFICATION_SCHEMA,
         "rd_economic_validity": {"passed": True, "failed": []},
-        "rd_solved_eligibility": {"passed": True, "checks": _CHECKS},
+        "rd_solved_eligibility": {
+            "passed": True,
+            "checks": _CHECKS,
+            "evidence": _EVIDENCE,
+        },
         "rd_evidence_qualification": {"status": "QUALIFIED", "ok": True},
         "price_qualification": "qualified",
     }

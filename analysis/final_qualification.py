@@ -682,6 +682,128 @@ def _economic_gate(facts: Any) -> GateResult:
     )
 
 
+def _authenticity_evidence_problem(raw: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
+    """Validate the evidence behind the authenticity booleans (T360 / F-4).
+
+    The authenticity clauses are only as good as the data they summarise. A
+    serialized record can carry ``{"ttm_construction_genuine": true}`` while its
+    own provenance block says the TTM was copied from an annual statement - or
+    carry no provenance at all. Neither may reach SOLVED, so the evidence is
+    re-read here instead of being trusted through the booleans.
+
+    The gate checks *agreement*, not policy: a four-quarter construction must
+    show its arithmetic and a clean window; a construction the model explicitly
+    declared unauditable (frozen demo fixtures cannot carry provenance) must
+    carry that declaration and must not be contradicted by a failed
+    recomputation. An annual fallback is refused unconditionally.
+
+    Returns ``(code, detail)`` for the first contradiction, or ``None``.
+    """
+    # Imported here, not at module scope: ``data.ttm_integrity`` pulls in
+    # ``data.provenance``, and importing it while this module is still
+    # initialising perturbs the evidence-context builder's import order.
+    from data.ttm_integrity import (
+        TTM_PROVENANCE_ANNUAL_FALLBACK,
+        TTM_PROVENANCE_QUARTERLY_SUM,
+    )
+
+    evidence = _mapping(raw.get("evidence"))
+    if evidence is None:
+        return (
+            "TTM_EVIDENCE_MISSING",
+            "serialized eligibility carries no authenticity evidence block; "
+            "the booleans cannot be verified",
+        )
+    provenance = _mapping(evidence.get("ttm_provenance"))
+    if provenance is None:
+        return ("TTM_EVIDENCE_MISSING", "no serialized TTM construction provenance")
+    kind = provenance.get("kind")
+    if kind == TTM_PROVENANCE_ANNUAL_FALLBACK:
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            "ttm_construction_genuine claims true but the provenance records an "
+            "annual fallback",
+        )
+
+    share = _mapping(evidence.get("share_count"))
+    if share is None:
+        return (
+            "SHARE_COUNT_EVIDENCE_MISSING",
+            "no serialized share-count verification",
+        )
+    if share.get("verified") is not True:
+        return (
+            "SHARE_COUNT_EVIDENCE_CONTRADICTED",
+            "share_count_value_verified claims true but the audit verdict is "
+            f"{share.get('verified')!r}",
+        )
+
+    if kind != TTM_PROVENANCE_QUARTERLY_SUM:
+        allowed = provenance.get("unknown_provenance_allowed") is True
+        contradicted = provenance.get("verified_against_quarters") is False
+        if not allowed or contradicted:
+            return (
+                "TTM_EVIDENCE_CONTRADICTED",
+                f"ttm_construction_genuine claims true but provenance kind={kind!r}"
+                f" (declared_unauditable={allowed}, contradicted={contradicted})",
+            )
+        # Declared-unauditable construction: there is no window to audit, and
+        # clause 14/15 recorded it as unverified. Nothing further to reconcile.
+        return None
+
+    if provenance.get("verified_against_quarters") is not True:
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            "provenance claims four-quarter construction without a successful "
+            "recomputation (verified_against_quarters="
+            f"{provenance.get('verified_against_quarters')!r})",
+        )
+    recompute = _mapping(evidence.get("ttm_recompute"))
+    if recompute is None or recompute.get("matches") is not True:
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            "recomputation of the four quarters does not confirm the figure "
+            f"(matches={None if recompute is None else recompute.get('matches')!r})",
+        )
+    window = _mapping(evidence.get("ttm_window"))
+    if window is None:
+        return (
+            "TTM_EVIDENCE_MISSING",
+            "no serialized TTM window audit",
+        )
+    blocking = list(window.get("blocking_codes") or [])
+    if blocking:
+        return (
+            "TTM_WINDOW_BLOCKING",
+            f"window audit carries blocking findings {blocking}",
+        )
+    omitted = list(window.get("omitted_quarters") or [])
+    if omitted:
+        return (
+            "TTM_WINDOW_STALE",
+            f"window omits newer available quarters {omitted}",
+        )
+    if int(window.get("quarters_available") or 0) < 4:
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            "four-quarter construction claimed with "
+            f"{window.get('quarters_available')!r} quarters available",
+        )
+    window_end = window.get("window_end")
+    provenance_end = provenance.get("window_end")
+    if (
+        window_end is not None
+        and provenance_end is not None
+        and window_end != provenance_end
+    ):
+        return (
+            "TTM_EVIDENCE_CONTRADICTED",
+            f"window end {window_end!r} disagrees with provenance window end "
+            f"{provenance_end!r}",
+        )
+    return None
+
+
 def _numerical_gate(facts: Any) -> GateResult:
     raw = _mapping(_get(facts, "rd_solved_eligibility")) or _mapping(
         _get(facts, "solved_eligibility")
@@ -795,6 +917,16 @@ def _numerical_gate(facts: Any) -> GateResult:
     # these clauses existed cannot pass on the strength of the older ten.
     missing = [k for k in required if checks.get(k) is not True]
     if passed is True and not missing:
+        # T360 / F-4: the booleans are a claim; the evidence behind them is
+        # what the claim rests on. Re-read the serialized provenance and window
+        # audit and require them to agree with the booleans. A record whose
+        # authenticity flags are all True while its own evidence says "annual
+        # fallback" (or carries a blocking window finding, or omits the
+        # provenance altogether) is a forged record, not a solved one.
+        evidence_problem = _authenticity_evidence_problem(raw)
+        if evidence_problem is not None:
+            code, detail = evidence_problem
+            return _gate("numerical", False, code, detail=detail)
         return _gate(
             "numerical",
             True,
