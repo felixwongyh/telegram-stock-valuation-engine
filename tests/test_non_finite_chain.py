@@ -340,7 +340,11 @@ def test_solved_result_records_the_gate_verdict(base) -> None:
     audit = r.breakdown.get("solved_eligibility")
     assert audit is not None
     assert audit["passed"] is True
-    assert len(audit["checks"]) == 10
+    # T357 added clauses 11-13 (freshness, share caliber, net-debt bridge); the
+    # contract is that every evaluated clause is recorded, not a fixed count.
+    assert {"financial_period_fresh", "share_caliber_consistent",
+            "ev_bridge_verified"} <= set(audit["checks"])
+    assert set(audit) >= {"passed", "checks", "failed", "unverified"}
     assert audit["failed"] == []
 
 
