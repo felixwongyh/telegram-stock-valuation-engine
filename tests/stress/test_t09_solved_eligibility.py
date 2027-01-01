@@ -173,6 +173,8 @@ def test_gate_never_upgrades_and_reports_every_clause():
         "financial_period_fresh",
         "share_caliber_consistent",
         "ev_bridge_verified",
+        "ttm_construction_genuine",
+        "ttm_window_integrity",
     }, f"unexpected clause set: {sorted(r.checks)}"
 
 

@@ -48,7 +48,14 @@ EXPECTED = {
     "Solved": 21,
     "No Solution In Range": 9,
     "FCF Reconciliation Uncertainty (Projection vs Reported)": 7,
-    "Negative Base FCF (CapEx/Investment Cycle)": 3,
+    # T358 / B2: ORCL's snapshot carries *cumulative year-to-date* operating
+    # cash flow in its quarterly rows (2.07 -> 7.15 -> 14.62 -> 23.10 $B). The
+    # four rows sum to ~47B, roughly twice the year's true OCF, so the base FCF
+    # it produced was wrong. The window audit now refuses it, and the refusal is
+    # honest: it is a data defect, not a valuation judgement. Nothing moved out
+    # of Solved - the figure was already refused, just for the wrong reason.
+    "Negative Base FCF (CapEx/Investment Cycle)": 2,
+    "Data Authenticity Unverified (Financials, Share Caliber, Net Debt or TTM Construction)": 1,
 }
 #: ticker -> substring the recorded failure must contain.
 KNOWN_MISSING = {

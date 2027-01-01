@@ -17,7 +17,7 @@ timestamp is recorded as *unverified* rather than either passed or fabricated.
 from __future__ import annotations
 
 import copy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -51,14 +51,58 @@ def profile(base_data):
     return BusinessClassifier().classify(base_data)
 
 
+_QUARTER_ENDS = ("2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")
+_SUMMED = (
+    "revenue", "gross_profit", "operating_income", "ebit", "ebitda", "net_income",
+    "depreciation_amortization", "capex", "operating_cash_flow", "free_cash_flow",
+    "interest_expense", "income_tax", "stock_based_compensation",
+)
+
+
+def _with_genuine_ttm(d, quarter_ends=_QUARTER_ENDS):
+    """Give the dataset a real four-quarter TTM, the way production always does.
+
+    T358 made TTM construction provenance part of SOLVED eligibility, so a
+    production-shaped fixture must be production-shaped: four contiguous
+    quarterly rows whose sum *is* the TTM, built by the same normalizer the
+    provider uses.
+    """
+    from data.models import FinancialStatement
+
+    quarters = []
+    for end in quarter_ends:
+        stmt = FinancialStatement(
+            period_end=end, period_type="quarterly", currency=d.ttm.currency,
+            shares_outstanding=d.ttm.shares_outstanding,
+        )
+        for name in _SUMMED:
+            value = getattr(d.ttm, name, None)
+            setattr(stmt, name, None if value is None else float(value) / 4.0)
+        quarters.append(stmt)
+    d.quarterly_income = quarters
+    rebuilt = FinancialNormalizer.compute_ttm_from_quarters(quarters)
+    assert rebuilt is not None
+    d.ttm = rebuilt
+    return d
+
+
 def _as_live(data, *, period_end: str = "2026-09-30"):
     """A production-shaped dataset: real source, dated quote, dated statements."""
     d = copy.deepcopy(data)
     d.source = DataSource.YAHOO_FINANCE
     d.market.price_timestamp = QUOTE_INSTANT
-    for stmt in list(d.annual_income) + [d.ttm]:
+    for stmt in d.annual_income:
         stmt.period_end = period_end
-    return d
+    # Move the quarterly window with the annual period so a stale fixture is
+    # stale in *both* the statements and the TTM that was summed from them.
+    shift = (
+        date.fromisoformat(period_end) - date.fromisoformat("2026-09-30")
+    ).days
+    ends = [
+        (date.fromisoformat(end) + timedelta(days=shift)).isoformat()
+        for end in _QUARTER_ENDS
+    ]
+    return _with_genuine_ttm(d, ends)
 
 
 def _run(data, profile):
@@ -251,7 +295,7 @@ def test_implied_fcf_growth_reconciles_with_its_projection_anchors(base_data, pr
 # ---------------------------------------------------------------------------
 def test_new_status_is_mapped_and_never_qualifies(base_data, profile):
     assert (
-        _STATUS_MAP["Data Authenticity Unverified (Stale Financials, Share Caliber or Net Debt)"]
+        _STATUS_MAP["Data Authenticity Unverified (Financials, Share Caliber, Net Debt or TTM Construction)"]
         == "DATA_ERROR"
     )
     stale = _as_live(base_data, period_end="2023-09-30")

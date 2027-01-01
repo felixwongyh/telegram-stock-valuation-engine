@@ -28,7 +28,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from config import DEFAULT_REVERSE_DCF_CONFIG, GrowthBandVerdict
+from config import DEFAULT_REVERSE_DCF_CONFIG, GrowthBandVerdict, SolverStatus
+from models.solved_eligibility import AUTHENTICITY_CLAUSES
 from analysis.valuation_input_identity import (
     IdentityError,
     canonical_json,
@@ -746,14 +747,14 @@ def _numerical_gate(facts: Any) -> GateResult:
     # Recompute the material numerical inputs from the current facts. A
     # serialized eligibility map is diagnostic; it cannot stand in for missing
     # price/shares/revenue/solver state.
-    for field in ("price", "shares_ttm", "revenue"):
-        value = _get(facts, field)
+    for input_name in ("price", "shares_ttm", "revenue"):
+        value = _get(facts, input_name)
         if not _finite_number(value) or float(value) <= 0:
             return _gate(
                 "numerical",
                 False,
-                f"NUMERICAL_INPUT_MISSING:{field}",
-                detail=f"{field}={value!r}",
+                f"NUMERICAL_INPUT_MISSING:{input_name}",
+                detail=f"{input_name}={value!r}",
             )
     band = _get(facts, "rd_growth_band_verdict")
     if band not in {
@@ -787,7 +788,11 @@ def _numerical_gate(facts: Any) -> GateResult:
         "outputs_finite",
         "band_and_root_recorded",
         "root_independently_recomputed",
-    )
+    ) + AUTHENTICITY_CLAUSES
+    # T358 / B3: a record whose ten arithmetic clauses are true is not thereby
+    # authentic. The data-authenticity clauses must be present *and* true: an
+    # absent key is refused rather than skipped, so a record serialized before
+    # these clauses existed cannot pass on the strength of the older ten.
     missing = [k for k in required if checks.get(k) is not True]
     if passed is True and not missing:
         return _gate(
@@ -1145,6 +1150,12 @@ def evaluate_final_qualification(
     elif status in ("Share Basis Unverified", "Price Basis Unverified"):
         final = FinalStatus.SHARE_BASIS_BLOCKED.value
         blockers.append(f"SHARE_BASIS_BLOCKED({status})")
+    elif status == SolverStatus.DATA_AUTHENTICITY_UNVERIFIED.value:
+        # T357 / T358: the statements, the share count, the bridge, or the TTM
+        # they were summed into cannot support the solve. A data failure with a
+        # name - never an unknown status.
+        final = FinalStatus.DATA_ERROR.value
+        blockers.append("DATA_AUTHENTICITY_UNVERIFIED")
     elif status in _DATA_ERROR_SOLVER_STATUSES:
         final = FinalStatus.DATA_ERROR.value
         blockers.append(f"SOLVER_DATA_ERROR({status})")
@@ -1259,7 +1270,7 @@ def evaluate_final_qualification(
 
     try:
         fingerprint = qualification_input_fingerprint(facts)
-    except IdentityError as exc:
+    except IdentityError:
         # A non-finite or unsupported material input cannot be represented,
         # so it cannot be qualified. Fail closed rather than raising out of the
         # report/status layer.

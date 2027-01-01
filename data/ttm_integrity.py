@@ -24,6 +24,7 @@ needs to report every problem in a window, not stop at the first.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence
@@ -171,7 +172,7 @@ def check_window(
 
     # ---- 52/53-week fiscal calendar ---------------------------------------
     off_calendar = [d for d, _, _ in window
-                    if not (d.month, d.day) in ((3, 31), (6, 30), (9, 30),
+                    if (d.month, d.day) not in ((3, 31), (6, 30), (9, 30),
                                                 (12, 31))]
     if len(off_calendar) == len(window):
         report.add("OFF_CALENDAR_QUARTER_ENDS", "info",
@@ -222,6 +223,206 @@ def check_fiscal_year_end_change(
                  "to": ends[i].isoformat(), "gap_days": gap},
             ))
     return findings
+
+
+# ---------------------------------------------------------------------------
+# Production TTM provenance and window integrity (T358 / B1 + B2)
+# ---------------------------------------------------------------------------
+#: The TTM was summed from four contiguous *quarterly* statements.
+TTM_PROVENANCE_QUARTERLY_SUM = "quarterly_sum"
+#: The TTM is an annual statement relabelled as trailing twelve months.
+TTM_PROVENANCE_ANNUAL_FALLBACK = "annual_fallback"
+#: Nothing in the record says how the TTM was built.
+TTM_PROVENANCE_UNKNOWN = "unknown"
+
+#: Fields the reverse DCF actually consumes from the TTM window.
+PRODUCTION_TTM_FIELDS = (
+    "revenue",
+    "operating_cash_flow",
+    "capex",
+    "free_cash_flow",
+    "shares_outstanding",
+)
+
+#: The only ``period_end`` shape ``compute_ttm_from_quarters`` produces.
+_QUARTERLY_TTM_PERIOD = re.compile(r"^TTM\(\d{4}-\d{2}-\d{2}\)$")
+_ANY_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def ttm_construction_provenance(ttm: Any) -> Dict[str, Any]:
+    """Say *how* a TTM figure was built, from the record itself.
+
+    Two constructions are distinguishable after serialisation, without trusting
+    any caller-supplied flag:
+
+    * ``compute_ttm_from_quarters`` stamps ``derivation_method="TTM_SUM_4Q"`` and
+      a ``period_end`` of the form ``TTM(YYYY-MM-DD)``;
+    * the provider's annual fallback writes ``TTM(approx from YYYY-MM-DD)`` - an
+      annual statement, not a trailing-twelve-month sum.
+
+    Anything else is ``unknown``. An annual fallback is never TTM, however
+    plausible the number: it is up to a year stale and it carries a full-year
+    figure against a quarter-end price.
+    """
+    from data.provenance import DataOriginType
+
+    end = str(getattr(ttm, "period_end", "") or "")
+    provenance = getattr(ttm, "field_provenance", None) or {}
+    methods = set()
+    imputed: List[str] = []
+    for name, prov in provenance.items():
+        method = getattr(prov, "derivation_method", None)
+        if method:
+            methods.add(str(method))
+        if getattr(prov, "origin_type", None) is DataOriginType.IMPUTED:
+            imputed.append(str(name))
+    lowered = end.lower()
+    if "approx" in lowered:
+        kind = TTM_PROVENANCE_ANNUAL_FALLBACK
+    elif "TTM_SUM_4Q" in methods or _QUARTERLY_TTM_PERIOD.match(end):
+        kind = TTM_PROVENANCE_QUARTERLY_SUM
+    else:
+        kind = TTM_PROVENANCE_UNKNOWN
+    match = _ANY_DATE.search(end)
+    return {
+        "kind": kind,
+        "period_end": end,
+        "window_end": match.group(1) if match else None,
+        "derivation_methods": sorted(methods),
+        "imputed_fields": sorted(imputed),
+    }
+
+
+def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
+    """Derive - rather than trust - whether a TTM equals its four quarters.
+
+    ``period_end`` is a label a record can lose or mis-state. When the quarterly
+    rows are present, the TTM can be *recomputed* from them: if the reported
+    figure matches the contiguous four-quarter sum, the construction is verified
+    from source data; if it does not, the figure is not that sum whatever the
+    label says. Returns ``matches=None`` when there is nothing to compare with.
+    """
+    rows = [
+        stmt for stmt in (getattr(data, "quarterly_income", None) or [])
+        if _parse(getattr(stmt, "period_end", None)) is not None
+    ]
+    rows.sort(key=lambda stmt: _parse(getattr(stmt, "period_end", None)))
+    window = rows[-4:]
+    result: Dict[str, Any] = {
+        "available": len(window) == 4,
+        "matches": None,
+        "window_end": (
+            _parse(getattr(window[-1], "period_end", None)).isoformat()
+            if window else None
+        ),
+        "field_gaps": {},
+    }
+    if len(window) != 4:
+        return result
+    gaps: Dict[str, float] = {}
+    for name in ("revenue", "operating_cash_flow", "capex", "free_cash_flow"):
+        values = [getattr(stmt, name, None) for stmt in window]
+        reported = getattr(ttm, name, None)
+        if reported is None or any(v is None for v in values):
+            continue
+        try:
+            total = float(sum(float(v) for v in values))
+            reported_f = float(reported)
+        except (TypeError, ValueError):
+            continue
+        scale = max(abs(reported_f), abs(total), 1e-9)
+        gaps[name] = abs(reported_f - total) / scale
+    result["field_gaps"] = gaps
+    if gaps:
+        result["matches"] = max(gaps.values()) <= 1e-3
+    return result
+
+
+def check_production_ttm(
+    data: Any,
+    ttm: Any = None,
+    *,
+    fields: Sequence[str] = PRODUCTION_TTM_FIELDS,
+) -> Dict[str, Any]:
+    """Run the window checks over the fields the reverse DCF consumes.
+
+    Returns a structured verdict; it never raises on bad data. ``blocking`` lists
+    the findings that make a SOLVED claim unsupportable: window errors, a
+    cumulative-YTD shape, and any field whose four quarters include a missing
+    value (the sum then covers fewer than twelve months while looking ordinary).
+    """
+    rows = list(getattr(data, "quarterly_income", None) or [])
+    reports: Dict[str, WindowReport] = {}
+    blocking: List[Dict[str, Any]] = []
+    for name in fields:
+        field_rows = [
+            {
+                "period_end": getattr(stmt, "period_end", None),
+                "value": getattr(stmt, name, None),
+                "period_type": getattr(stmt, "period_type", None),
+            }
+            for stmt in rows
+        ]
+        report = check_window(name, field_rows)
+        reports[name] = report
+        for finding in report.errors:
+            blocking.append({"field": name, **finding.as_dict()})
+        for finding in report.warnings:
+            if finding.code == "SUSPECT_CUMULATIVE_YTD":
+                blocking.append({"field": name, **finding.as_dict()})
+        # A quarter with no value for a summed field silently shortens the year.
+        if name != "shares_outstanding":
+            usable = [
+                r for r in field_rows
+                if _parse(r.get("period_end")) is not None
+            ]
+            usable.sort(key=lambda r: _parse(r.get("period_end")))
+            window = usable[-4:]
+            if len(window) == 4 and any(r.get("value") is None for r in window):
+                blocking.append({
+                    "field": name,
+                    "code": "PARTIAL_SOURCE_FIELD",
+                    "severity": "error",
+                    "message": "one of the four quarters has no value for this "
+                               "field; the sum covers fewer than twelve months",
+                    "detail": {"quarters": [r["period_end"] for r in window]},
+                })
+
+    window_ends = {r.quarters[-1] for r in reports.values() if r.quarters}
+    newest_quarter = None
+    for stmt in rows:
+        parsed = _parse(getattr(stmt, "period_end", None))
+        if parsed and (newest_quarter is None or parsed > newest_quarter):
+            newest_quarter = parsed
+    window_end = None
+    if window_ends:
+        parsed_ends = sorted(d for d in (_parse(x) for x in window_ends) if d)
+        window_end = parsed_ends[-1] if parsed_ends else None
+    # The audited rows can be newer than the TTM the model actually consumes;
+    # the lag that matters is against the TTM's own window end.
+    ttm_end = None
+    if ttm is not None:
+        # ``period_end`` may be "TTM(2026-09-30)" - take the date inside it.
+        match = _ANY_DATE.search(str(getattr(ttm, "period_end", "") or ""))
+        ttm_end = _parse(match.group(1)) if match else None
+    if ttm_end is not None:
+        window_end = ttm_end
+    # A row newer than the audited window means the TTM stops short of the
+    # data that exists - a day threshold would miss a single skipped quarter.
+    lags_latest = bool(
+        window_end and newest_quarter and newest_quarter > window_end
+    )
+    return {
+        "fields": list(fields),
+        "quarters_available": len(rows),
+        "window_end": window_end.isoformat() if window_end else None,
+        "latest_quarter_end": newest_quarter.isoformat() if newest_quarter else None,
+        "lags_latest_quarter": lags_latest,
+        "usable": not blocking,
+        "blocking": blocking,
+        "blocking_codes": sorted({b["code"] for b in blocking}),
+        "reports": {name: report.as_dict() for name, report in reports.items()},
+    }
 
 
 def summarise(reports: Sequence[WindowReport]) -> Dict[str, Any]:

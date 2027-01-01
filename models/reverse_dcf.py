@@ -27,6 +27,11 @@ from config import (
     reverse_dcf_search_bounds,
 )
 from data.fcf_utils import resolve_ttm_fcf, resolve_ttm_fcf_normalized
+from data.ttm_integrity import (
+    check_production_ttm,
+    ttm_construction_provenance,
+    verify_ttm_against_quarters,
+)
 from data.models import FinancialData
 from forecasts.fcf_projection import (
     _anchor_jump_dominates,
@@ -249,6 +254,20 @@ def _non_finite_outputs(
             bad.append(f"{key}={val!r}")
     return bad
 
+
+
+def _is_synthetic_source(data: Any) -> bool:
+    """True for the frozen demo fixtures, whose dates and provenance are fixed.
+
+    Synthetic data is not a production input: it is a documented annual clone
+    whose TTM carries ``period_end="TTM"``. Treating its missing construction
+    provenance as a defect would refuse every demo solve; treating *production*
+    missing provenance as a defect is the whole point of clause 14, so the two
+    are separated here instead of being guessed inside the gate.
+    """
+    source = getattr(data, "source", None)
+    value = str(getattr(source, "value", source) or "")
+    return value.strip().lower() == "synthetic demo data"
 
 
 def _valuation_reference_date(data: Any) -> Any:
@@ -1464,6 +1483,15 @@ class ReverseDCFModel(ValuationModel):
             # ``calculate()``, a future router change) would report SOLVED for a
             # model that says it does not apply. Ask the model itself.
             applicable, _na_reasons = self.applicability_check(data, profile)
+            _ttm_provenance = ttm_construction_provenance(ttm)
+            _ttm_provenance["verified_against_quarters"] = (
+                verify_ttm_against_quarters(data, ttm).get("matches")
+            )
+            _ttm_integrity = check_production_ttm(data, ttm)
+            # Frozen demo fixtures carry no construction provenance (their TTM
+            # is a documented annual clone) and are not production inputs, so
+            # the clause is recorded as unverified rather than failed.
+            _synthetic_source = _is_synthetic_source(data)
             eligibility = check_solved_eligibility(
                 price=price,
                 shares=shares,
@@ -1489,6 +1517,14 @@ class ReverseDCFModel(ValuationModel):
                 latest_period_end=latest_financial_period_end(data),
                 market_cap=getattr(data.market, "market_cap", None),
                 bridge_verified=bool(_claims["net_debt_verified"]),
+                # T358 / B1 + B2: a TTM is only a trailing-twelve-month figure if
+                # it was summed from four quarters, and only usable if that
+                # window is a real, complete quarter run. An annual statement
+                # relabelled "TTM" is refused outright; a window that cannot be
+                # audited (no quarterly rows) falls to clause 14.
+                ttm_provenance=_ttm_provenance,
+                ttm_integrity=_ttm_integrity,
+                allow_unknown_ttm_provenance=_synthetic_source,
             )
             breakdown["currency_mismatch"] = currency_mismatch
             breakdown["data_authenticity"] = {
@@ -1503,6 +1539,14 @@ class ReverseDCFModel(ValuationModel):
                 "net_debt": _claims["net_debt"],
                 "net_debt_verified": _claims["net_debt_verified"],
                 "missing_bridge_inputs": _claims["missing_inputs"],
+                "ttm_provenance": _ttm_provenance,
+                "ttm_window": {
+                    "quarters_available": _ttm_integrity["quarters_available"],
+                    "window_end": _ttm_integrity["window_end"],
+                    "latest_quarter_end": _ttm_integrity["latest_quarter_end"],
+                    "lags_latest_quarter": _ttm_integrity["lags_latest_quarter"],
+                    "blocking_codes": _ttm_integrity["blocking_codes"],
+                },
             }
             breakdown["solved_eligibility"] = {
                 "passed": eligibility.ok,
@@ -1527,6 +1571,8 @@ class ReverseDCFModel(ValuationModel):
                         "financial_period_fresh",
                         "share_caliber_consistent",
                         "ev_bridge_verified",
+                        "ttm_construction_genuine",
+                        "ttm_window_integrity",
                     )
                 )
                 if not applicable:

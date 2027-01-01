@@ -842,7 +842,7 @@ class SolverStatus(str, Enum):
     #: answers a question about a different company, so this is a refusal rather
     #: than an approximate solve. (T357)
     DATA_AUTHENTICITY_UNVERIFIED = (
-        "Data Authenticity Unverified (Stale Financials, Share Caliber or Net Debt)"
+        "Data Authenticity Unverified (Financials, Share Caliber, Net Debt or TTM Construction)"
     )
 
 

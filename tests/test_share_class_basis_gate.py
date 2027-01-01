@@ -15,7 +15,6 @@ suite runs.
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -564,7 +563,11 @@ class TestGateReachesEveryModelEntryPoint:
         for _, obj in inspect.getmembers(models, inspect.isclass):
             if obj is ValuationModel or not issubclass(obj, ValuationModel):
                 continue
-            if "run" in obj.__dict__:
+            # Presence alone is not an override: several tests stub ``run`` and
+            # restore it with ``Class.run = original``, which leaves the *base*
+            # function in the subclass ``__dict__``. Only a different callable
+            # bypasses the gate.
+            if "run" in obj.__dict__ and obj.__dict__["run"] is not ValuationModel.run:
                 offenders.append(obj.__name__)
         assert offenders == [], f"subclasses override run() and skip the gate: {offenders}"
 

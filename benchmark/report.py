@@ -88,7 +88,7 @@ _STATUS_MAP = {
     # T357: statements and quote describe different company instants (stale
     # financials, or a share caliber the market does not price). A data failure:
     # never a solve, and never "no root in range".
-    "Data Authenticity Unverified (Stale Financials, Share Caliber or Net Debt)": DATA_ERROR,
+    "Data Authenticity Unverified (Financials, Share Caliber, Net Debt or TTM Construction)": DATA_ERROR,
     "Multiple Roots In Range": MULTIPLE_ROOTS,
     "Non-Monotonic Objective": NON_CONVERGENT,
     "Flat Objective (No Sensitivity)": NON_CONVERGENT,

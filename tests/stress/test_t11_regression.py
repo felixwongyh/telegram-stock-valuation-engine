@@ -83,6 +83,11 @@ def test_data_errors_are_explained_by_the_economic_gate(report):
         and "Data Quality Error" not in (e.get("final_status_reason") or "")
         and "FCF Reconciliation Uncertainty" not in (e.get("final_status_reason") or "")
         and "Negative Base FCF" not in (e.get("final_status_reason") or "")
+        # T358: a TTM built from an annual fallback or from cumulative-YTD rows
+        # is refused as a data-authenticity failure. The reason names the cause,
+        # so it is explained rather than unexplained.
+        and "DATA_AUTHENTICITY_UNVERIFIED"
+        not in (e.get("final_status_reason") or "")
     ]
     assert not unexplained, f"unexplained DATA_ERROR on {unexplained}"
 

@@ -32,6 +32,13 @@ _CHECKS = {
     "outputs_finite": True,
     "band_and_root_recorded": True,
     "root_independently_recomputed": True,
+    # T358 / B3: the gate now also requires the data-authenticity clauses; a
+    # fully-qualified record carries them as true.
+    "financial_period_fresh": True,
+    "share_caliber_consistent": True,
+    "ev_bridge_verified": True,
+    "ttm_construction_genuine": True,
+    "ttm_window_integrity": True,
 }
 
 
@@ -270,7 +277,6 @@ def test_run_accepts_qualification_context_without_forwarding(aapl_data, aapl_pr
 
 def test_live_model_with_valid_context_is_trusted_solved():
     """The only route to SOLVED: a real model execution with valid M1–M5 context."""
-    from datetime import datetime, timezone
     from analysis.final_qualification import verify_final_qualification_dict
     from models.reverse_dcf import ReverseDCFModel
     from tests.audit import test_t18_a04_valuation_qualification as t18
@@ -290,7 +296,6 @@ def test_live_model_with_valid_context_is_trusted_solved():
 
 
 def test_mutating_material_inputs_invalidates_the_trusted_proof():
-    from datetime import datetime, timezone
     from analysis.final_qualification import evaluate_final_qualification
     from models.reverse_dcf import ReverseDCFModel
     from tests.audit import test_t18_a04_valuation_qualification as t18

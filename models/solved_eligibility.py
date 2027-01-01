@@ -23,14 +23,19 @@ Conditions (all must hold):
 11. the financial statements are not stale relative to the valuation date
 12. the share count used is consistent with the market capitalisation
 13. the equity→EV bridge did not assume an unverified net debt
+14. the TTM was summed from four quarterly statements (not an annual fallback,
+    and no consumed field summed over fewer than four quarters)
+15. the four-quarter window passes the TTM integrity checks (no duplicate,
+    missing or short quarters; no cumulative-YTD rows passed off as quarters)
 
-Clauses 11 and 12 are *data-authenticity* conditions (T357). A converged root of
-the right model on a three-year-old income statement, or on a share count the
-market is not pricing, answers the wrong question: it produces a confident
-implied growth for a company that no longer exists. When the evidence a clause
-needs is absent (no quote instant, no market cap) the clause is recorded as
-``unverified`` instead of being silently passed - absence is visible, never
-invented.
+Clauses 11-15 are *data-authenticity* conditions. A converged root of the right
+model on a three-year-old income statement, on a share count the market is not
+pricing, on a bridge that assumed a zero net debt, or on an annual statement
+relabelled "TTM", answers the wrong question: it produces a confident implied
+growth for a company that no longer exists, or for a year that is not the last
+twelve months. When the evidence a clause needs is absent (no quote instant, no
+market cap, no quarterly rows) the clause is recorded as ``unverified`` instead
+of being silently passed - absence is visible, never invented.
 """
 
 from __future__ import annotations
@@ -42,6 +47,18 @@ from datetime import date, datetime
 from typing import Any, Callable, Optional
 
 from config import GrowthBandVerdict
+from data.ttm_integrity import PRODUCTION_TTM_FIELDS
+
+#: Clauses that establish the *authenticity of the data* a solve rests on, as
+#: opposed to the arithmetic of the solve. Serialized records must carry all of
+#: them before a downstream gate may trust a SOLVED claim (T358 / B3).
+AUTHENTICITY_CLAUSES: tuple[str, ...] = (
+    "financial_period_fresh",
+    "share_caliber_consistent",
+    "ev_bridge_verified",
+    "ttm_construction_genuine",
+    "ttm_window_integrity",
+)
 
 
 @dataclass
@@ -174,6 +191,70 @@ def _financial_period_fresh(
     return age <= max_age_days, None, age
 
 
+def _ttm_construction_ok(
+    provenance: Optional[dict],
+    *,
+    allow_unknown: bool,
+) -> tuple[bool, Optional[str]]:
+    """Clause 14. Returns ``(ok, unverified_reason)``.
+
+    An annual statement relabelled as TTM is refused outright: it is a
+    full-year figure up to twelve months older than the price it is divided
+    into. Unknown provenance is refused unless the caller explicitly declares
+    that the record cannot carry provenance (frozen demo fixtures), in which
+    case it is recorded as unverified rather than silently passed.
+    """
+    if not provenance:
+        # The caller did not evaluate construction provenance. That is not a
+        # pass: the only production call site always supplies it, so a missing
+        # record means the check was skipped, and a skipped check is recorded as
+        # unverified rather than reported as evidence.
+        return True, "ttm_construction_genuine:not_evaluated"
+    kind = provenance.get("kind")
+    if kind == "annual_fallback":
+        return False, None
+    if kind != "quarterly_sum":
+        # Unknown label: when the quarterly rows exist the TTM was recomputed
+        # from them, so the construction is verified from data rather than from
+        # a label. No rows to recompute from -> nothing can be verified.
+        matches = provenance.get("verified_against_quarters")
+        if matches is True:
+            return True, None
+        if matches is False:
+            return False, None
+        if allow_unknown:
+            return True, "ttm_construction_genuine:unknown_provenance"
+        return False, None
+    imputed = [
+        name for name in (provenance.get("imputed_fields") or [])
+        if name in PRODUCTION_TTM_FIELDS
+    ]
+    if imputed:
+        return False, None
+    # The label says "summed from four quarters"; the recomputation says
+    # whether the *figure* is that sum. A label without the arithmetic is a
+    # claim, not evidence.
+    if provenance.get("verified_against_quarters") is False:
+        return False, None
+    return True, None
+
+
+def _ttm_window_ok(integrity: Optional[dict]) -> tuple[bool, Optional[str]]:
+    """Clause 15. Returns ``(ok, unverified_reason)``.
+
+    With no quarterly rows there is no window to audit; clause 14 then carries
+    the decision. A lag behind the newest available quarter is disclosed rather
+    than treated as corruption - the window is still a genuine twelve months.
+    """
+    if not integrity or not integrity.get("quarters_available"):
+        return True, "ttm_window_integrity:no_quarterly_rows"
+    if not integrity.get("usable"):
+        return False, None
+    if integrity.get("lags_latest_quarter"):
+        return True, "ttm_window_integrity:lags_latest_quarter"
+    return True, None
+
+
 def _share_caliber_consistent(
     price: Any,
     shares: Any,
@@ -215,6 +296,9 @@ def check_solved_eligibility(
     market_cap: Any = None,
     share_caliber_tol: float = SHARE_CALIBER_TOL,
     bridge_verified: bool = True,
+    ttm_provenance: Optional[dict] = None,
+    ttm_integrity: Optional[dict] = None,
+    allow_unknown_ttm_provenance: bool = False,
 ) -> EligibilityResult:
     """Evaluate the ten SOLVED conditions.
 
@@ -279,7 +363,19 @@ def check_solved_eligibility(
     # Condition 13: when debt/cash are absent the bridge silently uses a zero
     # net debt; the target EV is then an assumption, not an observation.
     checks["ev_bridge_verified"] = bool(bridge_verified)
+    # Condition 14/15: what the TTM figure actually is, and whether its window
+    # is a real four-quarter run (T358 / B1 + B2).
+    ttm_ok, ttm_unverified = _ttm_construction_ok(
+        ttm_provenance, allow_unknown=allow_unknown_ttm_provenance
+    )
+    window_ok, window_unverified = _ttm_window_ok(ttm_integrity)
+    checks["ttm_construction_genuine"] = ttm_ok
+    checks["ttm_window_integrity"] = window_ok
     unverified: list[str] = []
+    if ttm_unverified:
+        unverified.append(ttm_unverified)
+    if window_unverified:
+        unverified.append(window_unverified)
     if fresh_unverified:
         unverified.append(fresh_unverified)
     if caliber_unverified:
@@ -297,6 +393,15 @@ def check_solved_eligibility(
             f"市值={market_cap}, 偏差={caliber_dev}）"
         ),
         "ev_bridge_verified": "13 企业价值桥接的净债务未验证（债务/现金缺失，按 0 处理）",
+        "ttm_construction_genuine": (
+            "14 TTM 非四季度求和（年度回退或含缺失季度），不能作为十二个月口径"
+            f"（provenance={None if not ttm_provenance else ttm_provenance.get('kind')}, "
+            f"imputed={None if not ttm_provenance else ttm_provenance.get('imputed_fields')}）"
+        ),
+        "ttm_window_integrity": (
+            "15 四季度窗口未通过完整性校验（"
+            f"{None if not ttm_integrity else ttm_integrity.get('blocking_codes')}）"
+        ),
         "finite_price_and_shares": "1 价格/股数非有限正数",
         "finite_target_wacc_tg": "2 目标EV/WACC/终值增长非有限",
         "projection_inputs_ok": "3 投影输入不可用",
