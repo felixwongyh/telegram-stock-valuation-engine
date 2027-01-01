@@ -19,6 +19,7 @@ only where the *absence* of an identifier is the property under test.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import datetime
 
@@ -329,6 +330,32 @@ class TestDemoInputHasNoAuthority:
         assert result.status is SolverStatus.APPROXIMATE
         assert result.status is not SolverStatus.SOLVED
 
+    def test_provider_synthetic_fallback_cannot_solve(self, base_data, profile, monkeypatch):
+        """The earliest production boundary: Yahoo failing over to a fixture.
+
+        ``YAHOO_ALLOW_SYNTHETIC_FALLBACK`` is the path a real run takes when the
+        vendor is down. The record it returns must carry the demo marker from the
+        provider itself - not from anything a caller supplies - and it must not
+        reach SOLVED.
+        """
+        from data.providers import YahooFinanceProvider
+
+        provider = YahooFinanceProvider(use_fallback=True, cache_enabled=False)
+
+        def _vendor_down(ticker):
+            raise RuntimeError("vendor unavailable")
+
+        monkeypatch.setattr(provider, "_get_financial_data_sync", _vendor_down)
+        data = asyncio.run(provider.get_financial_data("AAPL"))
+
+        assert data.source is DataSource.SYNTHETIC
+        assert any("SYNTHETIC" in note for note in data.notes)
+
+        result = ReverseDCFModel().calculate(data, profile)
+
+        assert result.status is not SolverStatus.SOLVED
+        assert _eligibility(result)["evidence"]["demo_input"] is True
+
 
 # ---------------------------------------------------------------------------
 # F-4: no caller boolean can authorise unknown provenance
@@ -497,6 +524,44 @@ class TestFinalGateRejectsUnprovenAuthority:
         problem = _gate(_genuine_evidence(share_count={"verified": None}))
 
         assert problem is not None and problem[0] == "SHARE_COUNT_EVIDENCE_CONTRADICTED"
+
+    @pytest.mark.parametrize("bad", ["quarterly_sum", ["kind"], 42, None])
+    def test_malformed_evidence_block_fails_closed(self, bad):
+        """A non-mapping evidence block is missing evidence, not a pass."""
+        from analysis.final_qualification import _authenticity_evidence_problem
+
+        problem = _authenticity_evidence_problem({"evidence": bad})
+
+        assert problem is not None and problem[0] == "TTM_EVIDENCE_MISSING"
+
+    @pytest.mark.parametrize("bad", ["quarterly_sum", ["kind"], 7])
+    def test_malformed_provenance_block_fails_closed(self, bad):
+        evidence = _genuine_evidence()
+        evidence["ttm_provenance"] = bad
+
+        problem = _gate(evidence)
+
+        assert problem is not None and problem[0] == "TTM_EVIDENCE_MISSING"
+
+    def test_a_production_looking_source_claim_confers_no_authority(self):
+        """``source="yahoo"`` plus the old boolean still cannot authorise.
+
+        The gate reads provenance structure, never a label: a serialized record
+        that says it came from Yahoo, allows unknown provenance and admits it
+        does not know how the TTM was built is refused.
+        """
+        evidence = _genuine_evidence()
+        evidence["source"] = "yahoo"
+        evidence["ttm_provenance"] = {
+            "kind": "unknown",
+            "source": "yahoo",
+            "unknown_provenance_allowed": True,
+            "annual_evidence": [],
+        }
+
+        problem = _gate(evidence)
+
+        assert problem is not None and problem[0] == "TTM_EVIDENCE_CONTRADICTED"
 
     def test_ambiguous_newer_row_is_refused(self):
         evidence = _genuine_evidence()

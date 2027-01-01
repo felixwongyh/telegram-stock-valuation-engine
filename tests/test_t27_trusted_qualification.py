@@ -70,7 +70,10 @@ def _mutate(data, result, field):
     elif field == "capex":
         data.ttm.capex = float(data.ttm.capex or 0) + 1.0
     elif field == "capex_sign":
-        data.ttm.capex = -abs(float(data.ttm.capex or 1.0))
+        # Capex is stored as a negative cash outflow, so the old
+        # ``-abs(capex)`` was a no-op and the test never mutated anything.
+        # Flipping the sign to positive is the mutation this case means.
+        data.ttm.capex = abs(float(data.ttm.capex or 1.0))
     elif field == "fcf":
         data.ttm.free_cash_flow = float(data.ttm.free_cash_flow or 0) + 1.0
     elif field == "operating_income":

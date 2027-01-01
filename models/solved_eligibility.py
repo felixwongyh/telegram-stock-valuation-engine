@@ -245,9 +245,16 @@ def _ttm_window_ok(integrity: Optional[dict]) -> tuple[bool, Optional[str]]:
     With no quarterly rows there is no window to audit; clause 14 then carries
     the decision. A window that omits a newer *usable* quarter is a refusal
     (T360 / F-3): the model would price a stale trailing year at today's quote.
-    A newer quarter that cannot be summed (no values, wrong period type) is a
-    different fact - it is disclosed as unverified, because the window is still
-    a genuine, current-as-possible twelve months.
+
+    Two neighbouring cases must not be confused (T362 / F-3):
+
+    * a newer row with **no consumed value at all** is unavailable data. It is
+      disclosed (``unavailable_quarters``) and does not block, because there is
+      no statement to sum;
+    * a newer row that **carries consumed values** but whose period type cannot
+      be read as a quarter is an ambiguous statement. Whether the window is
+      current cannot be established, so it refuses
+      (``ambiguous_period_rows``); it is not downgraded to a warning.
     """
     if not integrity or not integrity.get("quarters_available"):
         return True, "ttm_window_integrity:no_quarterly_rows"
