@@ -495,6 +495,13 @@ class ValuationPipeline:
 
         data = FinancialNormalizer.normalize_all(data)
         data = DataValidator.validate(data)
+        # T366 / F-4.1: sealing happens here, at the end of the trusted
+        # data-preparation path, because normalization and validation rewrite the
+        # record the provider handed over. The sealed fingerprint is what makes
+        # any later change to these values revoke the acquisition authority.
+        from data.acquisition import finalize as _finalize_acquisition
+
+        _finalize_acquisition(data)
 
         # A cash-flow valuation only means something for an operating business.
         # ETFs / funds / crypto / indexes carry no revenue, margin or

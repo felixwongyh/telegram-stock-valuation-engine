@@ -37,7 +37,10 @@ from data.ttm_integrity import (
     verify_ttm_against_quarters,
 )
 from models.reverse_dcf import ReverseDCFModel
-from tests._production_shape import as_provider_record, genuine_evidence
+from tests._production_shape import (
+    as_provider_record,
+    genuine_evidence,
+)
 from models.solved_eligibility import AUTHENTICITY_CLAUSES
 
 QUOTE_INSTANT = datetime(2027, 1, 1)
@@ -68,10 +71,9 @@ def _live(data):
     d.market.price_timestamp = QUOTE_INSTANT
     for stmt in d.annual_income:
         stmt.period_end = "2026-09-30"
-    # T364 / F-4: a provider stand-in registers its acquisition; the negative
-    # cases below show that even a registered record is refused when its own
-    # evidence (annual-only TTM, forged label) contradicts a solve.
-    return as_provider_record(d, detail="t358-live")
+    # T366: sealing is bound to the exact data, so it happens at the point of
+    # use (``_run``) rather than here - the tests mutate this record afterwards.
+    return d
 
 
 def _quarter(end, ttm, *, scale=0.25, revenue=None):
@@ -123,7 +125,15 @@ def _with_bad_window(data, ends):
     return d
 
 
-def _run(data, profile):
+def _run(data, profile, *, live: bool = True):
+    """Value ``data``.
+
+    ``live=True`` declares this exact record as the provider's response (sealed
+    at the point of use, after the test's own mutations). ``live=False`` keeps a
+    demo record's origin, which is what the demo-authority tests exercise.
+    """
+    if live:
+        as_provider_record(data, detail="t358-live")
     return ReverseDCFModel().calculate(data, profile)
 
 
@@ -417,7 +427,7 @@ def test_synthetic_fixture_is_refused_and_capped_at_approximate(base_data, profi
     clause fails, the record is marked as demo input, and the best status it can
     reach is APPROXIMATE (display only).
     """
-    result = _run(copy.deepcopy(base_data), profile)
+    result = _run(copy.deepcopy(base_data), profile, live=False)
     checks = _eligibility(result)["checks"]
     assert checks["ttm_construction_genuine"] is False
     assert _eligibility(result)["evidence"]["demo_input"] is True

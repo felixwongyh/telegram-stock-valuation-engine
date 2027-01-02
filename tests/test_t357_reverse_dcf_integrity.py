@@ -28,11 +28,10 @@ from config import DataSource, SolverStatus
 from data import DataValidator, FinancialNormalizer, SyntheticDataProvider
 from data.reconciliation import share_count_evidence
 from models.reverse_dcf import ReverseDCFModel
-from data.acquisition import (
-    ACQUISITION_PROVIDER,
-    AcquisitionRecord,
+from tests._production_shape import (
+    as_provider_record,
+    sealed_acquisition_record,
 )
-from tests._production_shape import as_provider_record
 from models.solved_eligibility import (
     MAX_FINANCIAL_AGE_DAYS,
     SHARE_CALIBER_TOL,
@@ -107,11 +106,20 @@ def _as_live(data, *, period_end: str = "2026-09-30"):
         (date.fromisoformat(end) + timedelta(days=shift)).isoformat()
         for end in _QUARTER_ENDS
     ]
-    # T364 / F-4: the fixture stands in for a provider response.
-    return as_provider_record(_with_genuine_ttm(d, ends), detail="t357-live")
+    # T366: the seal is bound to the exact data, so it happens at the point of
+    # use (``_run``) - after the test's own mutations, which are the subject.
+    return _with_genuine_ttm(d, ends)
 
 
-def _run(data, profile):
+def _run(data, profile, *, live: bool = True):
+    """Value ``data``.
+
+    ``live=True`` declares this exact record as the provider's response (sealed
+    at the point of use, after the test's own mutations). ``live=False`` keeps a
+    demo record's origin, which is what the demo-authority tests exercise.
+    """
+    if live:
+        as_provider_record(data, detail="t357-live")
     return ReverseDCFModel().calculate(data, profile)
 
 
@@ -260,7 +268,7 @@ def test_undated_period_is_recorded_not_passed(base_data):
                        "blocking_codes": [], "omitted_quarters": [],
                        "ambiguous_period_rows": [], "lags_latest_quarter": False},
         share_count_audit={"verified": True},
-        acquisition=AcquisitionRecord(kind=ACQUISITION_PROVIDER, provider="test"),
+        acquisition=sealed_acquisition_record(),
     )
 
     assert result.ok is True

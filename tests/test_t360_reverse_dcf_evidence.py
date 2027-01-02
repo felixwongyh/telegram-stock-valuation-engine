@@ -44,7 +44,10 @@ from data.ttm_integrity import (
 )
 from data.provenance import DataOriginType, stamp
 from models.reverse_dcf import ReverseDCFModel
-from tests._production_shape import as_provider_record, genuine_evidence
+from tests._production_shape import (
+    as_provider_record,
+    genuine_evidence,
+)
 from models.solved_eligibility import (
     AUTHENTICITY_CLAUSES,
     check_solved_eligibility,
@@ -81,8 +84,9 @@ def _live(data):
     d.market.price_timestamp = QUOTE_INSTANT
     for stmt in d.annual_income:
         stmt.period_end = "2026-09-30"
-    # T364 / F-4: provider stand-in.
-    return as_provider_record(d, detail="t360-live")
+    # T366: sealing is bound to the exact data, so it happens at the point of
+    # use (``_run``) rather than here - the tests mutate this record afterwards.
+    return d
 
 
 def _quarter(end, ttm, *, scale=0.25, shares=None):
@@ -109,7 +113,15 @@ def _genuine(data, ends=QUARTER_ENDS):
     return d
 
 
-def _run(data, profile):
+def _run(data, profile, *, live: bool = True):
+    """Value ``data``.
+
+    ``live=True`` declares this exact record as the provider's response (sealed
+    at the point of use, after the test's own mutations). ``live=False`` keeps a
+    demo record's origin, which is what the demo-authority tests exercise.
+    """
+    if live:
+        as_provider_record(data, detail="t360-live")
     return ReverseDCFModel().calculate(data, profile)
 
 

@@ -12,9 +12,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from config import DEFAULT_DCF_CONFIG, YAHOO_ALLOW_SYNTHETIC_FALLBACK, DataSource, get_logger
 from data.acquisition import (
-    ACQUISITION_PROVIDER,
-    ACQUISITION_SYNTHETIC,
-    register_acquisition,
+    PROVIDER_CAPABILITY,
+    adopt_declared_snapshot,
+    adopt_roundtrip,
+    claim,
+    record_synthetic,
 )
 from data.bank_registry import BANK_HOLDING_COMPANIES
 from data.errors import (
@@ -991,12 +993,11 @@ class SyntheticDataProvider:
             template_ticker = "AAPL"
             params["name"] = f"{ticker_u} (Synthetic Demo — AAPL template)"
         data = self._build(ticker_u, params)
-        # T364 / F-4: demo provenance is recorded at the provider boundary, so it
-        # survives every later relabel, copy-avoidance and TTM rebuild. A record
-        # the registry does not know cannot reach a production SOLVED.
-        register_acquisition(
+        # T364 / T366: demo provenance is recorded at the provider boundary, so it
+        # survives every later relabel, copy and TTM rebuild. Synthetic records
+        # never carry production authority, whatever they are relabelled to.
+        record_synthetic(
             data,
-            kind=ACQUISITION_SYNTHETIC,
             provider="synthetic",
             detail="fixture" if template_ticker is None else f"{template_ticker} template",
         )
@@ -1341,6 +1342,36 @@ class YahooFinanceProvider:
             "1", "true", "yes", "on"
         )
 
+    #: Operator declaration that a frozen snapshot directory is theirs. It is a
+    #: configuration trust anchor, not authentication: nothing in the cache
+    #: contents can supply it.
+    _TRUSTED_SNAPSHOT_ENV = "UVE_TRUST_FROZEN_SNAPSHOT"
+
+    @classmethod
+    def _trusted_frozen_snapshot(cls) -> bool:
+        return (
+            cls._cache_frozen()
+            and os.environ.get(cls._TRUSTED_SNAPSHOT_ENV, "").strip().lower()
+            in ("1", "true", "yes", "on")
+        )
+
+    def _adopt_cached_record(self, data: FinancialData, ticker_u: str) -> bool:
+        """Re-establish authority for a cache read, or refuse (T366 / F-4.2).
+
+        Two ways only: the data is byte-identical to something this process
+        genuinely acquired (a same-process round-trip), or the operator declared
+        this frozen snapshot trusted out of band. A digest stored in the cache
+        file is never consulted - it would be supplied by the same party that
+        wrote the data.
+        """
+        if adopt_roundtrip(data, provider="yahoo", detail="cache:process-roundtrip"):
+            return True
+        if self._trusted_frozen_snapshot() and adopt_declared_snapshot(
+            data, provider="yahoo", detail="frozen-snapshot:operator-declared"
+        ):
+            return True
+        return False
+
     def __init__(
         self,
         use_fallback: Optional[bool] = None,
@@ -1490,16 +1521,11 @@ class YahooFinanceProvider:
         if not isinstance(decoded, FinancialData):
             return None
         _backfill_legacy_provenance(decoded)
-        # T364 / F-4: this is the provider reading back a record *it* wrote (its
-        # own on-disk cache, or a frozen snapshot it produced). It is still an
-        # acquisition, so it registers like any other provider return; a record
-        # that never passed through a provider stays unknown.
-        register_acquisition(
-            decoded,
-            kind=ACQUISITION_PROVIDER,
-            provider="provider-cache",
-            detail="json-roundtrip",
-        )
+        # T366 / F-4.2: decoding is not acquiring. A JSON blob - cached, copied or
+        # hand-written - proves nothing about where the data came from, so the
+        # decoder attaches no authority at all. Callers that legitimately re-read
+        # data this process acquired re-establish it explicitly (see
+        # ``_cache_read``); everything else stays unknown.
         return decoded
 
     def _suppress_bank_operating_income(self, data: FinancialData) -> FinancialData:
@@ -1601,11 +1627,34 @@ class YahooFinanceProvider:
                     return None
                 log.debug(f"Yahoo cache hit for {ticker_u} (age={age/60:.1f}min)")
                 suppressed = self._suppress_bank_operating_income(data)
-                register_acquisition(
-                    suppressed,
-                    kind=ACQUISITION_PROVIDER,
-                    provider="yahoo",
-                    detail="cache",
+                if self._adopt_cached_record(suppressed, ticker_u):
+                    # Re-open as a pending claim: normalisation and validation
+                    # rewrite quality/reconciliation fields, and the seal has to
+                    # bind the data the model actually reads. It seals on first
+                    # read, or when the trusted preparation path finalises it.
+                    claim(
+                        PROVIDER_CAPABILITY,
+                        suppressed,
+                        provider="yahoo",
+                        detail="cache:adopted",
+                    )
+                    return suppressed
+                if not self._cache_frozen():
+                    # T366 / F-4.2: an unattributable cache entry is not evidence.
+                    # Refetch live and let the provider re-acquire it properly.
+                    log.debug(
+                        f"Yahoo cache for {ticker_u} carries no verifiable "
+                        "acquisition; refetching"
+                    )
+                    return None
+                # Frozen: the snapshot cannot be re-acquired, so return it without
+                # authority. Downstream caps at APPROXIMATE and says why.
+                log.warning(
+                    "frozen snapshot for %s is not a declared trusted snapshot; "
+                    "it will not support a production SOLVED claim "
+                    "(set %s=1 to declare it)",
+                    ticker_u,
+                    self._TRUSTED_SNAPSHOT_ENV,
                 )
                 return suppressed
         except Exception as e:
@@ -1673,9 +1722,8 @@ class YahooFinanceProvider:
                 f"no synthetic fixture — {e}",
                 kind="provider_unavailable",
             ) from e
-        register_acquisition(
+        record_synthetic(
             data,
-            kind=ACQUISITION_SYNTHETIC,
             provider="synthetic",
             detail=f"fallback from yahoo ({reason})",
         )
@@ -3116,9 +3164,12 @@ class YahooFinanceProvider:
                 log.debug(f"SEC share count engine failed for {ticker_u}: {_safe_err(_sec_err)}")
 
             suppressed = self._suppress_bank_operating_income(data)
-            register_acquisition(
+            # T366 / F-4.1: the provider boundary claims the record it just built.
+            # The claim is sealed to a canonical fingerprint once the engine has
+            # finished normalising and validating it.
+            claim(
+                PROVIDER_CAPABILITY,
                 suppressed,
-                kind=ACQUISITION_PROVIDER,
                 provider="yahoo",
                 detail="live",
             )

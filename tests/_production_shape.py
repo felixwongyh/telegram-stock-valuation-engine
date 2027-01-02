@@ -24,8 +24,11 @@ from typing import Iterable, Sequence
 from config import DataSource
 from data.acquisition import (
     ACQUISITION_PROVIDER,
-    AcquisitionRecord,
-    register_acquisition,
+    ACQUISITION_SYNTHETIC,
+    PROVIDER_CAPABILITY,
+    claim,
+    finalize,
+    record_synthetic,
 )
 from data.models import FinancialStatement
 
@@ -81,18 +84,13 @@ def production_shaped(
     rebuilt = FinancialNormalizer.compute_ttm_from_quarters(quarters)
     assert rebuilt is not None
     d.ttm = rebuilt
-    # T364 / F-4: production authority is acquisition, not a label. A deep copy
-    # loses whatever the provider registered, so this helper - which stands in
-    # for a provider response - must register the record the provider would have
-    # registered. Tests that are *not* simulating a provider must not call this:
-    # that asymmetry is the boundary the negative tests exercise.
+    # T364 / T366: production authority is acquisition, not a label. This helper
+    # stands in for a provider response, so it makes the same *claim* a provider
+    # makes; the claim seals on first read, which is after the test's own
+    # mutations. Tests that need a record sealed at this exact instant call
+    # ``as_provider_record`` explicitly.
     if register:
-        register_acquisition(
-            d,
-            kind=ACQUISITION_PROVIDER,
-            provider="test-fixture",
-            detail="production_shaped",
-        )
+        claim(PROVIDER_CAPABILITY, d, provider="test-fixture", detail="production_shaped")
     return d
 
 
@@ -119,7 +117,7 @@ def eligibility_evidence():
             "lags_latest_quarter": False,
         },
         share_count_audit={"verified": True},
-        acquisition=AcquisitionRecord(kind=ACQUISITION_PROVIDER, provider="test"),
+        acquisition=sealed_acquisition_record(),
     )
 
 
@@ -150,8 +148,12 @@ def genuine_evidence(
     reported = {name: value * 4 for name, value in values.items()}
     return {
         "demo_input": False,
-        "acquisition": {"kind": acquisition_kind, "provider": "test-fixture",
-                        "detail": "genuine-evidence"},
+        # T366: a serialized record must be authentic (MAC over the sealed
+        # fingerprint), not merely carry ``kind="provider"``. Tests that want a
+        # forged record pass ``tamper=...`` to ``serialized_acquisition``.
+        "acquisition": serialized_acquisition(
+            kind=acquisition_kind, detail="genuine-evidence"
+        ),
         "ttm_provenance": {
             "kind": "quarterly_sum",
             "period_end": f"TTM({window_end})",
@@ -208,17 +210,85 @@ def genuine_evidence(
 
 
 def as_provider_record(data, *, detail: str = "test-fixture"):
-    """Stand in for a provider response: register a production acquisition.
+    """Stand in for a provider response: claim and seal a production acquisition.
 
-    A test that means "the provider handed us this record" must say so through
-    the acquisition registry; a test that means "a caller built this" must not.
-    The difference between the two calls is exactly the boundary T364 / F-4
-    establishes, so tests have to be explicit about which one they are.
+    This is the provider *seam*: it performs the same ``claim`` + ``finalize``
+    pair ``YahooFinanceProvider`` performs, so a test can say "the provider
+    handed us this record". A test that means "a caller built this" must not call
+    it - that asymmetry is the boundary the negative tests exercise.
+
+    Note that a claim seals the data **as it is now**: call this after any
+    fixture surgery, never before, or the authority is bound to the wrong values.
     """
-    register_acquisition(
-        data, kind=ACQUISITION_PROVIDER, provider="test-fixture", detail=detail
-    )
+    claim(PROVIDER_CAPABILITY, data, provider="test-fixture", detail=detail)
+    seal = finalize(data)
+    assert seal is not None and not seal.pending, "provider seam produced no seal"
     return data
+
+
+def seal_if_production(data, *, detail: str = "test-run"):
+    """Seal a shaped record at the point of use, unless it is demo data.
+
+    Modules whose subject is *not* acquisition shape a fixture and then mutate it
+    (net debt, period ends, quarter rows). Since T366 the seal is bound to the
+    exact data, so it has to happen after the last mutation - this helper is
+    called immediately before the model runs. A demo record keeps its synthetic
+    origin and stays refused.
+    """
+    from data.acquisition import ACQUISITION_SYNTHETIC, acquisition_of
+
+    if acquisition_of(data).kind == ACQUISITION_SYNTHETIC:
+        return data
+    return as_provider_record(data, detail=detail)
+
+
+def as_synthetic_record(data, *, detail: str = "test-fixture"):
+    """Mark a record as demo data (no production authority, by construction)."""
+    record_synthetic(data, provider="test-fixture", detail=detail)
+    finalize(data)
+    return data
+
+
+def _stub_data():
+    """A minimal fingerprintable object for records that outlive their data."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(ticker="TEST-FIXTURE")
+
+
+def sealed_acquisition_record(*, detail: str = "serialized-acquisition"):
+    """An authentic sealed ``AcquisitionRecord`` for evidence arguments."""
+    stub = _stub_data()
+    claim(PROVIDER_CAPABILITY, stub, provider="test-fixture", detail=detail)
+    record = finalize(stub)
+    assert record is not None
+    return record
+
+
+def serialized_acquisition(
+    *,
+    kind: str = ACQUISITION_PROVIDER,
+    detail: str = "serialized-acquisition",
+    tamper: dict | None = None,
+):
+    """A serialized acquisition record for final-gate evidence fixtures.
+
+    ``tamper`` mutates the serialized fields *after* signing, which is exactly
+    what a caller forging evidence would be able to do - and which must not
+    verify.
+    """
+    stub = _stub_data()
+    if kind == ACQUISITION_SYNTHETIC:
+        record_synthetic(stub, provider="test-fixture", detail=detail)
+        record = finalize(stub)
+    else:
+        claim(PROVIDER_CAPABILITY, stub, provider="test-fixture", detail=detail)
+        record = finalize(stub)
+    assert record is not None
+    payload = record.as_dict()
+    if tamper:
+        payload.update(tamper)
+    return payload
 
 
 def rebuild_after(data, mutate):

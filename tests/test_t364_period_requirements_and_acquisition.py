@@ -30,7 +30,6 @@ from data import FinancialNormalizer, SyntheticDataProvider
 from data.acquisition import (
     ACQUISITION_PROVIDER,
     ACQUISITION_SYNTHETIC,
-    AcquisitionRecord,
     acquisition_of,
     is_production_acquisition,
 )
@@ -43,6 +42,7 @@ from tests._production_shape import (
     genuine_evidence,
     production_shaped,
     quarter_row,
+    sealed_acquisition_record,
 )
 
 QUOTE = datetime(2027, 1, 1)
@@ -324,7 +324,7 @@ class TestPublicApiFailsClosed:
                            "blocking_codes": [], "omitted_quarters": [],
                            "ambiguous_period_rows": [], "lags_latest_quarter": False},
             share_count_audit={"verified": True},
-            acquisition=AcquisitionRecord(kind=ACQUISITION_PROVIDER, provider="test"),
+            acquisition=sealed_acquisition_record(),
         )
         return kwargs
 

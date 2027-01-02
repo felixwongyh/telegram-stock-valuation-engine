@@ -19,7 +19,7 @@ from analysis.final_qualification import (
     evaluate_final_qualification,
 )
 from benchmark.report import build_report
-from tests._production_shape import genuine_evidence
+from tests._production_shape import as_provider_record, genuine_evidence
 from config import GrowthBandVerdict
 
 _CHECKS = {
@@ -297,6 +297,9 @@ def test_live_model_with_valid_context_is_trusted_solved():
     data = t18._model_data()
     data.market.price_timestamp = t18.CUTOFF
     data.market.as_of = t18.CUTOFF
+    # T366: the acquisition seal binds the exact data, so it is taken after this
+    # module's own mutation of the quote timestamps.
+    as_provider_record(data, detail="t23-final-qualification")
     result = ReverseDCFModel().run(
         data,
         t18._profile(),
@@ -317,6 +320,7 @@ def test_mutating_material_inputs_invalidates_the_trusted_proof():
     cutoff = t18.CUTOFF
     data.market.price_timestamp = cutoff
     data.market.as_of = cutoff
+    as_provider_record(data, detail="t23-final-qualification")
     result = ReverseDCFModel().run(
         data,
         t18._profile(),

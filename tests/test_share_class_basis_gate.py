@@ -32,10 +32,16 @@ FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "frozen_20261123" /
 
 
 def _load(ticker: str):
+    from data.acquisition import adopt_declared_snapshot
     from data.providers import YahooFinanceProvider
 
     path = FIXTURE_DIR / f"{ticker}_20261123.json"
-    return YahooFinanceProvider._data_from_jsonable(json.loads(path.read_text()))
+    data = YahooFinanceProvider._data_from_jsonable(json.loads(path.read_text()))
+    # T366 / F-4.2: these pinned fixtures are read off disk rather than acquired
+    # here, so the module declares them as its inputs (it already pins the
+    # snapshot). Without the declaration the data is inert and cannot SOLVE.
+    adopt_declared_snapshot(data, provider="yahoo", detail="frozen-fixture")
+    return data
 
 
 def _profile(data):

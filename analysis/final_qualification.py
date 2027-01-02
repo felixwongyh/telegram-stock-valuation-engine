@@ -967,13 +967,15 @@ def _authenticity_evidence_problem(
             "serialized evidence carries no acquisition record; production "
             "authority cannot be established",
         )
-    if acquisition.get("kind") != "provider":
-        return (
-            "ACQUISITION_NOT_PRODUCTION",
-            "the input was not acquired through a production provider "
-            f"(acquisition={acquisition.get('kind')!r}, "
-            f"provider={acquisition.get('provider')!r})",
-        )
+    # T366 / F-4.3: ``kind == "provider"`` is a string anyone can write. The
+    # record must be one this process's provider boundary issued (MAC over
+    # kind/provider/detail/fingerprint) and it must be sealed to the exact data
+    # it was bound to - not merely claim to be.
+    from data.acquisition import verify_serialized
+
+    acquisition_problem = verify_serialized(acquisition)
+    if acquisition_problem is not None:
+        return acquisition_problem
 
     share = _mapping(evidence.get("share_count"))
     if share is None:

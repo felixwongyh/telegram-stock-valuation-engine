@@ -37,7 +37,10 @@ from data.ttm_integrity import (
 )
 from models.reverse_dcf import ReverseDCFModel
 from models.solved_eligibility import check_solved_eligibility
-from tests._production_shape import as_provider_record, genuine_evidence
+from tests._production_shape import (
+    as_provider_record,
+    genuine_evidence,
+)
 
 QUOTE_INSTANT = datetime(2027, 1, 1)
 QUARTER_ENDS = ("2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")
@@ -88,14 +91,20 @@ def _production(data, ends=QUARTER_ENDS):
     rebuilt = FinancialNormalizer.compute_ttm_from_quarters(quarters)
     assert rebuilt is not None
     d.ttm = rebuilt
-    # T364 / F-4: the record stands in for a provider response, so it must carry
-    # the acquisition the provider would have registered. A deep copy alone no
-    # longer qualifies, which is what the negative tests rely on.
-    as_provider_record(d, detail="t362-production")
+    # T366: sealing is bound to the exact data, so it happens at the point of
+    # use (``_run``) rather than here - the tests mutate this record afterwards.
     return d
 
 
-def _run(data, profile):
+def _run(data, profile, *, live: bool = True):
+    """Value ``data``.
+
+    ``live=True`` declares this exact record as the provider's response (sealed
+    at the point of use, after the test's own mutations). ``live=False`` keeps a
+    demo record's origin, which is what the demo-authority tests exercise.
+    """
+    if live:
+        as_provider_record(data, detail="t362-production")
     return ReverseDCFModel().calculate(data, profile)
 
 
@@ -320,7 +329,7 @@ class TestDemoInputHasNoAuthority:
         data = copy.deepcopy(base_data)
         data.source = DataSource.YAHOO_FINANCE
 
-        result = _run(data, profile)
+        result = _run(data, profile, live=False)
 
         assert result.status is not SolverStatus.SOLVED
         assert _eligibility(result)["checks"]["ttm_construction_genuine"] is False
@@ -330,7 +339,7 @@ class TestDemoInputHasNoAuthority:
         d = _production(base_data)
         d.source = DataSource.SYNTHETIC
 
-        result = _run(d, profile)
+        result = _run(d, profile, live=False)
 
         assert result.status is SolverStatus.APPROXIMATE
         assert result.status is not SolverStatus.SOLVED

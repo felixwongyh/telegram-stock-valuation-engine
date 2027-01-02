@@ -4,6 +4,7 @@ Builds Bear/Base/Bull forecasts from historical data.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import (
@@ -199,11 +200,19 @@ class ForecastEngine:
         periods = [
             str(getattr(s, "period_end", "") or "") for s in annuals
         ]
+        # T366 / F-4: never write an inferred value back into the caller's data.
+        # ``marginal_nwc_ratio`` needs the inferred working-capital change, so the
+        # periods that lack one are shadowed instead: mutating the input made the
+        # acquisition fingerprint of a genuine record drift the moment a model ran
+        # on it, which is indistinguishable from a caller rewriting the data.
+        nwc_periods = []
         for s in annuals:
             if s.change_in_nwc is None:
                 inferred = resolve_change_in_nwc(s)
                 if inferred is not None:
-                    s.change_in_nwc = inferred
+                    nwc_periods.append(replace(s, change_in_nwc=inferred))
+                    continue
+            nwc_periods.append(s)
 
         fb = DEFAULT_FORECAST_HISTORY
         if len(annuals) < 2:
@@ -293,7 +302,7 @@ class ForecastEngine:
         capex_ratio = _safe_avg("capex", "revenue")
         capex_ratio = abs(capex_ratio) if capex_ratio else fb.capex_to_revenue
 
-        nwc_ratio, _nwc_method = marginal_nwc_ratio(annuals)
+        nwc_ratio, _nwc_method = marginal_nwc_ratio(nwc_periods)
         nwc_ratio = adjust_marginal_nwc_for_business_type(nwc_ratio, self.business_type)
 
         tax_ratios = []

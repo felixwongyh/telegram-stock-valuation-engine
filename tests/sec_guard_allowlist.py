@@ -151,7 +151,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=541,
+        line=543,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -160,7 +160,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=557,
+        line=559,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -169,7 +169,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=1767,
+        line=1815,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -178,7 +178,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=1793,
+        line=1841,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -187,7 +187,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=1866,
+        line=1914,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -196,7 +196,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=2036,
+        line=2084,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,
@@ -205,7 +205,7 @@ ALLOWLIST: Tuple[AllowEntry, ...] = (
     AllowEntry(
         path='data/providers.py',
         call='client.get',
-        line=2159,
+        line=2207,
         reason='Yahoo Finance / U.S. Treasury non-SEC endpoints only. The client is the validated external wrapper, which refuses any SEC-looking URL.',
         owner='T347',
         test_only=False,

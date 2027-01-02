@@ -275,6 +275,12 @@ class TestCacheSchemaVersionEnforced:
             ticker="AAPL",
             market=MarketData(current_price=100.0, instrument_type="EQUITY"),
         )
+        # T366 / F-4.2: a cache entry this process acquired reads back with
+        # authority; an unattributable one is refused, so the fixture is acquired.
+        from data.acquisition import PROVIDER_CAPABILITY, claim, finalize
+
+        claim(PROVIDER_CAPABILITY, data, provider="yahoo", detail="test-fixture")
+        finalize(data)
         provider._cache_write("AAPL", data)
         restored = provider._cache_read("AAPL")
         assert restored is not None

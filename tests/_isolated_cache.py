@@ -44,6 +44,10 @@ def isolated_frozen_cache() -> Iterator[Path]:
     try:
         mp.setenv("UVE_SNAPSHOT_ID", SNAPSHOT_ID)
         mp.setenv(YahooFinanceProvider._FREEZE_ENV, "1")
+        # T366 / F-4.2: the committed fixtures are read off disk, not acquired in
+        # this process, so the suite declares them as its inputs - the same
+        # out-of-band statement an operator makes for a frozen benchmark.
+        mp.setenv(YahooFinanceProvider._TRUSTED_SNAPSHOT_ENV, "1")
         mp.setenv(CACHE_ENV, str(cache))
 
         orig_init = YahooFinanceProvider.__init__
