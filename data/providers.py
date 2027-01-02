@@ -11,11 +11,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import DEFAULT_DCF_CONFIG, YAHOO_ALLOW_SYNTHETIC_FALLBACK, DataSource, get_logger
+from data._provider_authority import open_claim
 from data.acquisition import (
-    PROVIDER_CAPABILITY,
+    TRUSTED_SNAPSHOT_ENV,
     adopt_declared_snapshot,
     adopt_roundtrip,
-    claim,
+    operator_snapshot_trusted,
     record_synthetic,
 )
 from data.bank_registry import BANK_HOLDING_COMPANIES
@@ -1345,15 +1346,17 @@ class YahooFinanceProvider:
     #: Operator declaration that a frozen snapshot directory is theirs. It is a
     #: configuration trust anchor, not authentication: nothing in the cache
     #: contents can supply it.
-    _TRUSTED_SNAPSHOT_ENV = "UVE_TRUST_FROZEN_SNAPSHOT"
+    _TRUSTED_SNAPSHOT_ENV = TRUSTED_SNAPSHOT_ENV
 
     @classmethod
     def _trusted_frozen_snapshot(cls) -> bool:
-        return (
-            cls._cache_frozen()
-            and os.environ.get(cls._TRUSTED_SNAPSHOT_ENV, "").strip().lower()
-            in ("1", "true", "yes", "on")
-        )
+        """Whether the operator declared this frozen snapshot trusted.
+
+        T368 / T367-2: the decision lives in ``data.acquisition`` and is enforced
+        inside the operation that grants authority, so this wrapper cannot be
+        bypassed by calling ``adopt_declared_snapshot`` directly.
+        """
+        return operator_snapshot_trusted()
 
     def _adopt_cached_record(self, data: FinancialData, ticker_u: str) -> bool:
         """Re-establish authority for a cache read, or refuse (T366 / F-4.2).
@@ -1632,12 +1635,7 @@ class YahooFinanceProvider:
                     # rewrite quality/reconciliation fields, and the seal has to
                     # bind the data the model actually reads. It seals on first
                     # read, or when the trusted preparation path finalises it.
-                    claim(
-                        PROVIDER_CAPABILITY,
-                        suppressed,
-                        provider="yahoo",
-                        detail="cache:adopted",
-                    )
+                    open_claim(suppressed, provider="yahoo", detail="cache:adopted")
                     return suppressed
                 if not self._cache_frozen():
                     # T366 / F-4.2: an unattributable cache entry is not evidence.
@@ -3167,12 +3165,7 @@ class YahooFinanceProvider:
             # T366 / F-4.1: the provider boundary claims the record it just built.
             # The claim is sealed to a canonical fingerprint once the engine has
             # finished normalising and validating it.
-            claim(
-                PROVIDER_CAPABILITY,
-                suppressed,
-                provider="yahoo",
-                detail="live",
-            )
+            open_claim(suppressed, provider="yahoo", detail="live")
             return suppressed
         except Exception as e:
             log.error(

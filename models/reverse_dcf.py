@@ -9,6 +9,8 @@ of each while holding every other assumption at its base case.
 """
 from __future__ import annotations
 
+import json
+
 import math
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
@@ -266,6 +268,21 @@ def _non_finite_outputs(
 #: round-tripped through JSON (which turns the enum into its string) is still
 #: recognised; the enum identity is checked first.
 _DEMO_SOURCE_VALUE = "synthetic demo data"
+
+
+def _qualification_facts_of(record: Any) -> Any:
+    """The sealed qualification-facts projection carried by ``record``.
+
+    ``None`` when the record binds none: the gate refuses that, which is the
+    intended outcome for a record that cannot say what it was issued for.
+    """
+    text = getattr(record, "facts_json", "") or ""
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:  # noqa: BLE001 - unreadable facts are unbound facts
+        return None
 
 
 def _is_demo_input(data: Any) -> bool:
@@ -1612,6 +1629,13 @@ class ReverseDCFModel(ValuationModel):
                 # qualification gate receives this dict verbatim.
                 "evidence": {
                     "demo_input": bool(_demo_input),
+                    # T368 / T367-5: the qualification facts the acquisition
+                    # record was sealed to. The gate recomputes the digest of
+                    # this block and requires it to equal the record's MAC'd
+                    # facts fingerprint, then cross-checks it against the TTM
+                    # rows and share count below - so a record issued for one
+                    # dataset cannot authorise evidence about another.
+                    "qualification_facts": _qualification_facts_of(_acquisition),
                     # What the provider boundary recorded for this object. The
                     # gate refuses anything that is not a live acquisition.
                     "acquisition": _acquisition.as_dict(),

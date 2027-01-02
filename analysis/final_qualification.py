@@ -698,6 +698,64 @@ def _numbers(values: Any) -> Optional[list]:
     return out
 
 
+def _facts_binding_problem(
+    bound_facts: Mapping[str, Any],
+    recompute: Mapping[str, Any],
+    share: Mapping[str, Any],
+) -> Optional[Tuple[str, str]]:
+    """Compare the evidence's own facts with the acquisition-sealed projection.
+
+    The projection was produced from the statements at seal time (the same
+    ``verify_ttm_against_quarters`` helper the model uses). The TTM rows, the
+    consumed figures and the share count in the evidence therefore have to be the
+    same numbers; anything else means the record and the evidence describe
+    different datasets (T368 / T367-5).
+    """
+    from analysis.valuation_input_identity import IdentityError, canonical_json
+
+    def _same(left: Any, right: Any) -> bool:
+        if left is None and right is None:
+            return True
+        try:
+            return canonical_json(left) == canonical_json(right)
+        except IdentityError:
+            return False
+
+    if not _same(bound_facts.get("quarters"), recompute.get("rows")):
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            "the TTM source rows in the evidence are not the rows the "
+            "acquisition record was sealed to",
+        )
+    if not _same(bound_facts.get("ttm"), recompute.get("reported")):
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            "the consumed TTM figures in the evidence are not the ones the "
+            "acquisition record was sealed to",
+        )
+    bound_shares = bound_facts.get("shares")
+    consumed = share.get("consumed")
+    if bound_shares is None or consumed is None:
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            "the acquisition record and the evidence do not both carry a share "
+            f"count (bound={bound_shares!r}, evidence={consumed!r})",
+        )
+    if not (_finite_number(bound_shares) and _finite_number(consumed)):
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            "the bound or the evidenced share count is not a finite number",
+        )
+    scale = max(abs(float(bound_shares)), abs(float(consumed)), 1e-9)
+    if abs(float(bound_shares) - float(consumed)) / scale > _EVIDENCE_REL_TOL:
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            f"the evidence prices {consumed!r} shares but the acquisition record "
+            f"was sealed to {bound_shares!r}",
+        )
+    return None
+
+
 def _recompute_evidence_problem(
     recompute: Mapping[str, Any], facts: Any = None
 ) -> Optional[Tuple[str, str]]:
@@ -971,11 +1029,34 @@ def _authenticity_evidence_problem(
     # record must be one this process's provider boundary issued (MAC over
     # kind/provider/detail/fingerprint) and it must be sealed to the exact data
     # it was bound to - not merely claim to be.
-    from data.acquisition import verify_serialized
+    from data.acquisition import facts_fingerprint, verify_serialized
 
     acquisition_problem = verify_serialized(acquisition)
     if acquisition_problem is not None:
         return acquisition_problem
+    # T368 / T367-5: a valid MAC proves *this process* issued a record; it does
+    # not prove the record was issued for *this* evidence. The record carries a
+    # MAC'd fingerprint of the qualification facts it was sealed to, and the
+    # evidence carries the projection. Recomputed here, so a record issued for
+    # dataset A cannot authorise evidence about dataset B, and a replayed record
+    # or a caller-written acquisition dict fails closed.
+    bound_facts = _mapping(evidence.get("qualification_facts"))
+    if bound_facts is None:
+        return (
+            "ACQUISITION_FACTS_MISSING",
+            "the evidence carries no qualification-facts projection, so the "
+            "acquisition record cannot be tied to it",
+        )
+    recomputed = facts_fingerprint(bound_facts)
+    bound = acquisition.get("facts_fingerprint")
+    if not recomputed or not isinstance(bound, str) or not hmac.compare_digest(
+        recomputed, bound
+    ):
+        return (
+            "ACQUISITION_FACTS_MISMATCH",
+            "the qualification facts in the evidence are not the ones the "
+            "acquisition record was sealed to",
+        )
 
     share = _mapping(evidence.get("share_count"))
     if share is None:
@@ -1070,6 +1151,13 @@ def _authenticity_evidence_problem(
             f"window end {window_end!r} disagrees with provenance window end "
             f"{provenance_end!r}",
         )
+    # T368 / T367-5: the facts block hashed correctly, but the *evidence* must
+    # also describe those facts. Comparing the window rows and the consumed
+    # figures against the sealed projection is what stops a genuine record for
+    # dataset A travelling with self-consistent fabricated rows from dataset B.
+    facts_problem = _facts_binding_problem(bound_facts, recompute, share)
+    if facts_problem is not None:
+        return facts_problem
     # T364 / C: last, so the clause that first contradicts a record keeps its
     # code. The comparison itself is re-derived from the candidates rather than
     # read from ``verified``.

@@ -22,11 +22,11 @@ from datetime import datetime
 from typing import Iterable, Sequence
 
 from config import DataSource
+from data._provider_authority import open_claim, open_claim_with_facts
 from data.acquisition import (
     ACQUISITION_PROVIDER,
     ACQUISITION_SYNTHETIC,
-    PROVIDER_CAPABILITY,
-    claim,
+    QUALIFICATION_FACTS_SCHEMA,
     finalize,
     record_synthetic,
 )
@@ -90,7 +90,7 @@ def production_shaped(
     # mutations. Tests that need a record sealed at this exact instant call
     # ``as_provider_record`` explicitly.
     if register:
-        claim(PROVIDER_CAPABILITY, d, provider="test-fixture", detail="production_shaped")
+        open_claim(d, provider="test-fixture", detail="production_shaped")
     return d
 
 
@@ -146,14 +146,17 @@ def genuine_evidence(
         for end in QUARTER_ENDS
     ]
     reported = {name: value * 4 for name, value in values.items()}
+    bound_facts = qualification_facts(rows=rows, reported=reported, shares=shares)
     return {
         "demo_input": False,
         # T366: a serialized record must be authentic (MAC over the sealed
         # fingerprint), not merely carry ``kind="provider"``. Tests that want a
         # forged record pass ``tamper=...`` to ``serialized_acquisition``.
+        # T368: it must also be sealed to the facts below.
         "acquisition": serialized_acquisition(
-            kind=acquisition_kind, detail="genuine-evidence"
+            kind=acquisition_kind, detail="genuine-evidence", facts=bound_facts
         ),
+        "qualification_facts": bound_facts,
         "ttm_provenance": {
             "kind": "quarterly_sum",
             "period_end": f"TTM({window_end})",
@@ -220,7 +223,7 @@ def as_provider_record(data, *, detail: str = "test-fixture"):
     Note that a claim seals the data **as it is now**: call this after any
     fixture surgery, never before, or the authority is bound to the wrong values.
     """
-    claim(PROVIDER_CAPABILITY, data, provider="test-fixture", detail=detail)
+    open_claim(data, provider="test-fixture", detail=detail)
     seal = finalize(data)
     assert seal is not None and not seal.pending, "provider seam produced no seal"
     return data
@@ -256,11 +259,38 @@ def _stub_data():
     return SimpleNamespace(ticker="TEST-FIXTURE")
 
 
-def sealed_acquisition_record(*, detail: str = "serialized-acquisition"):
+def qualification_facts(
+    *,
+    rows: Sequence[dict],
+    reported: dict,
+    shares: float,
+) -> dict:
+    """The qualification-facts projection a record is sealed to (T368).
+
+    Shaped exactly like ``data.acquisition.qualification_facts`` output, which is
+    what lets a fixture record bind the facts its evidence carries.
+    """
+    return {
+        "schema": QUALIFICATION_FACTS_SCHEMA,
+        "quarters": [
+            {
+                "period_end": str(row.get("period_end") or ""),
+                "period_type": row.get("period_type"),
+                "values": {name: row.get("values", {}).get(name) for name in reported},
+            }
+            for row in rows
+        ],
+        "ttm": dict(reported),
+        "shares": shares,
+    }
+
+
+def sealed_acquisition_record(
+    *, detail: str = "serialized-acquisition", facts: dict | None = None
+):
     """An authentic sealed ``AcquisitionRecord`` for evidence arguments."""
     stub = _stub_data()
-    claim(PROVIDER_CAPABILITY, stub, provider="test-fixture", detail=detail)
-    record = finalize(stub)
+    record = open_claim_with_facts(stub, provider="test-fixture", detail=detail, facts=facts)
     assert record is not None
     return record
 
@@ -270,20 +300,23 @@ def serialized_acquisition(
     kind: str = ACQUISITION_PROVIDER,
     detail: str = "serialized-acquisition",
     tamper: dict | None = None,
+    facts: dict | None = None,
 ):
     """A serialized acquisition record for final-gate evidence fixtures.
 
     ``tamper`` mutates the serialized fields *after* signing, which is exactly
     what a caller forging evidence would be able to do - and which must not
-    verify.
+    verify. ``facts`` binds the record to the qualification facts the evidence
+    will carry (T368 / T367-5); omit it and the gate refuses the mismatch.
     """
     stub = _stub_data()
     if kind == ACQUISITION_SYNTHETIC:
         record_synthetic(stub, provider="test-fixture", detail=detail)
         record = finalize(stub)
     else:
-        claim(PROVIDER_CAPABILITY, stub, provider="test-fixture", detail=detail)
-        record = finalize(stub)
+        record = open_claim_with_facts(
+            stub, provider="test-fixture", detail=detail, facts=facts
+        )
     assert record is not None
     payload = record.as_dict()
     if tamper:

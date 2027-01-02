@@ -34,12 +34,12 @@ import pytest
 
 from config import DataSource, SolverStatus
 from data import SyntheticDataProvider
+from data import acquisition
 from data.acquisition import (
     ACQUISITION_PROVIDER,
     ACQUISITION_SYNTHETIC,
     AcquisitionRecord,
     acquisition_of,
-    claim,
     finalize,
     is_production_acquisition,
     record_synthetic,
@@ -158,8 +158,11 @@ class TestNoPublicIssuance:
         assert acquisition_of(data).kind == ACQUISITION_SYNTHETIC
         assert acquisition_of(data).is_production is False
         assert _value(data).status is not SolverStatus.SOLVED
-        with pytest.raises(PermissionError):
-            claim(object(), data, provider="yahoo")
+        # T368 / T367-1: the public module no longer offers a claim at all, so
+        # the old capability check has nothing to raise from - the boundary moved
+        # to "the name does not exist".
+        assert not hasattr(acquisition, "claim")
+        assert not hasattr(acquisition, "PROVIDER_CAPABILITY")
 
     def test_eligibility_api_rejects_a_boolean_shaped_acquisition(self):
         """The serialized record must verify; ``kind="provider"`` is not evidence."""
@@ -333,7 +336,24 @@ class TestPositiveControl:
         record = acquisition_of(genuine_record).as_dict()
 
         assert verify_serialized(record) is None
-        assert _gate(dict(genuine_evidence(), acquisition=record)) is None
+        # T368 / T367-5: the record is bound to its own data's qualification
+        # facts, so the evidence it travels with has to describe the same
+        # dataset. ``genuine_evidence()`` seals its record to the rows and share
+        # count it carries - that pairing is the one a real run produces.
+        evidence = genuine_evidence()
+        assert _gate(evidence) is None
+
+    def test_a_record_for_another_dataset_does_not_authorise_this_evidence(
+        self, genuine_record
+    ):
+        """T368 / T367-5: data A's record cannot authorise data B's evidence."""
+        record = acquisition_of(genuine_record).as_dict()
+
+        evidence = dict(genuine_evidence(), acquisition=record)
+        assert verify_serialized(record) is None  # the MAC is genuine
+        code, detail = _gate(evidence)
+        assert code == "ACQUISITION_FACTS_MISMATCH"
+        assert "facts" in detail or "sealed" in detail
 
     def test_record_is_bound_to_its_own_data(self):
         """Two different datasets produce different seals; neither transfers."""

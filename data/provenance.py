@@ -406,6 +406,50 @@ def drifted_fields(stmt: Any, *, tolerance: float = 0.0) -> List[Dict[str, Any]]
     return out
 
 
+_BACKFILL_NUMERIC = (
+    "revenue", "cost_of_revenue", "gross_profit", "operating_income",
+    "ebit", "ebitda", "net_income", "depreciation_amortization", "capex",
+    "operating_cash_flow", "free_cash_flow", "change_in_nwc",
+    "interest_expense", "income_tax", "shares_outstanding", "eps",
+    "stock_based_compensation",
+)
+
+
+def backfill_legacy_provenance(data: Any, *, source_provider: Optional[str] = None) -> None:
+    """Fill un-stamped numbers with an explicit ``UNKNOWN_LEGACY`` record.
+
+    Called when a record is claimed (T368): every statement a provider hands over
+    must carry the same sidecar whether it is read live or decoded from cache,
+    otherwise the acquisition identity would change on a legitimate round trip.
+    ``source_provider`` stays ``None`` by default so the stamp does not depend on
+    which path wrote it.
+
+    Existing entries are never touched, so a real origin (COMPANY_REPORTED,
+    ESTIMATED, bank-suppression stamps) survives.
+    """
+    for stmt in [
+        getattr(data, "ttm", None),
+        *(getattr(data, "annual_income", None) or []),
+        *(getattr(data, "quarterly_income", None) or []),
+    ]:
+        if stmt is None:
+            continue
+        prov_map = getattr(stmt, "field_provenance", None)
+        if prov_map is None:
+            prov_map = {}
+            stmt.field_provenance = prov_map
+        for name in _BACKFILL_NUMERIC:
+            if name in prov_map:
+                continue
+            if getattr(stmt, name, None) is None:
+                continue
+            prov_map[name] = FieldProvenance(
+                availability=DataAvailability.AVAILABLE,
+                origin_type=DataOriginType.UNKNOWN_LEGACY,
+                source_provider=source_provider,
+            )
+
+
 class ProvenanceError(RuntimeError):
     """Raised when a provenance rule is violated at write time."""
 

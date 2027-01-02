@@ -413,9 +413,9 @@ def _model_data(revenue=383_285_000_000.0, shares=15_200_000_000.0):
     # set their own cutoffs - because since T366 the seal is bound to the exact
     # data. A caller that merely relabels a synthetic record still cannot reach
     # SOLVED: it holds no claim at all (see test_t364 / test_t366).
-    from data.acquisition import PROVIDER_CAPABILITY, claim
+    from data._provider_authority import open_claim
 
-    claim(PROVIDER_CAPABILITY, data, provider="test-fixture", detail="t18-model-data")
+    open_claim(data, provider="test-fixture", detail="t18-model-data")
     return data
 
 

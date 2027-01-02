@@ -277,9 +277,10 @@ class TestCacheSchemaVersionEnforced:
         )
         # T366 / F-4.2: a cache entry this process acquired reads back with
         # authority; an unattributable one is refused, so the fixture is acquired.
-        from data.acquisition import PROVIDER_CAPABILITY, claim, finalize
+        from data._provider_authority import open_claim
+        from data.acquisition import finalize
 
-        claim(PROVIDER_CAPABILITY, data, provider="yahoo", detail="test-fixture")
+        open_claim(data, provider="yahoo", detail="test-fixture")
         finalize(data)
         provider._cache_write("AAPL", data)
         restored = provider._cache_read("AAPL")
