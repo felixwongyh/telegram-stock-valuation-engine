@@ -1670,6 +1670,11 @@ class ReverseDCFModel(ValuationModel):
                         "window_end": _ttm_recompute.get("window_end"),
                         "field_gaps": _ttm_recompute.get("field_gaps"),
                         "fields": _ttm_recompute.get("fields"),
+                        # T370: every field the TTM is built from travels with
+                        # the recomputation, so the gate can rebuild the facts
+                        # projection from these inputs instead of trusting a
+                        # serialized projection.
+                        "values_fields": _ttm_recompute.get("values_fields"),
                         "rows": _ttm_recompute.get("rows"),
                         "reported": _ttm_recompute.get("reported"),
                         "totals": _ttm_recompute.get("totals"),

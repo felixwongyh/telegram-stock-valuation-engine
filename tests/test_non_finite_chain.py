@@ -54,11 +54,28 @@ def base():
     return production_shaped(d), BusinessClassifier().classify(d)
 
 
+def _claim(data):
+    """T370: a pending claim seals the data it was opened for.
+
+    These fixtures deep-copy the production-shaped record and then mutate the
+    copy, so the copy no longer matches the claim the helper opened. The claim
+    is re-opened on the copy after the mutation - the same "claim as late as
+    possible" rule the provider seam follows (T366). Without it the record is
+    simply not production-shaped, and every case would fail on provenance
+    instead of on the economic gate it is meant to test.
+    """
+    from data._provider_authority import open_claim
+
+    open_claim(data, provider="test-fixture", detail="t370-reclaimed")
+    return data
+
+
 def _calc(base, mutate=None):
     data, profile = base
     d = copy.deepcopy(data)
     if mutate:
         mutate(d)
+    _claim(d)
     return ReverseDCFModel().calculate(d, profile)
 
 

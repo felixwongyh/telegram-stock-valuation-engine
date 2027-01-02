@@ -26,7 +26,6 @@ from data._provider_authority import open_claim, open_claim_with_facts
 from data.acquisition import (
     ACQUISITION_PROVIDER,
     ACQUISITION_SYNTHETIC,
-    QUALIFICATION_FACTS_SCHEMA,
     finalize,
     record_synthetic,
 )
@@ -270,19 +269,14 @@ def qualification_facts(
     Shaped exactly like ``data.acquisition.qualification_facts`` output, which is
     what lets a fixture record bind the facts its evidence carries.
     """
-    return {
-        "schema": QUALIFICATION_FACTS_SCHEMA,
-        "quarters": [
-            {
-                "period_end": str(row.get("period_end") or ""),
-                "period_type": row.get("period_type"),
-                "values": {name: row.get("values", {}).get(name) for name in reported},
-            }
-            for row in rows
-        ],
-        "ttm": dict(reported),
-        "shares": shares,
-    }
+    from data.acquisition import project_facts
+
+    return project_facts(
+        rows=rows,
+        reported=reported,
+        shares=shares,
+        window_end=str(rows[-1].get("period_end") or "") if rows else None,
+    )
 
 
 def sealed_acquisition_record(
@@ -339,4 +333,10 @@ def rebuild_after(data, mutate):
     rebuilt = FinancialNormalizer.compute_ttm_from_quarters(list(data.quarterly_income))
     assert rebuilt is not None
     data.ttm = rebuilt
+    # T370: a pending claim seals the data it was opened for, so a fixture that
+    # mutates a copy re-opens the claim afterwards - the same "claim as late as
+    # possible" rule the provider seam follows (T366). Otherwise the record is
+    # simply not production-shaped and the case would fail on provenance rather
+    # than on the gate it is meant to exercise.
+    open_claim(data, provider="test-fixture", detail="rebuild_after")
     return data

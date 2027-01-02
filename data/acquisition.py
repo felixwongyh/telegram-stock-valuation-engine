@@ -98,12 +98,14 @@ _KINDS = frozenset({ACQUISITION_PROVIDER, ACQUISITION_SYNTHETIC})
 # one.
 _KEY = secrets.token_bytes(32)
 
-#: Bumped when the record layout or the meaning of the MAC changes (v3 / T368:
-#: the record also binds a fingerprint of the qualification facts).
-RECORD_SCHEMA = "t368-acquisition-record-v3"
+#: Bumped when the record layout or the meaning of the MAC changes (v4 / T370:
+#: pending claims carry a sealing ticket; the facts projection covers every field
+#: TTM construction consumes).
+RECORD_SCHEMA = "t370-acquisition-record-v4"
 
-#: Schema of the qualification-facts projection the record binds (T367-5).
-QUALIFICATION_FACTS_SCHEMA = "t368-qualification-facts-v1"
+#: Schema of the qualification-facts projection the record binds (T367-5, widened
+#: in T370 to every field TTM construction consumes).
+QUALIFICATION_FACTS_SCHEMA = "t370-qualification-facts-v2"
 
 
 #: Operator declaration that a frozen snapshot directory is theirs (T367-2).
@@ -163,6 +165,12 @@ class AcquisitionRecord:
     #: from dataset A cannot authorise evidence from dataset B (T367-5).
     facts_json: str = ""
     facts_fingerprint: str = ""
+    #: One-shot routing token for a *pending* claim. ``finalize`` only seals a
+    #: pending claim whose ticket this process registered for **that** object,
+    #: so a fabricated or copied pending record cannot be turned into authority
+    #: (T370). Deliberately outside the MAC payload: it authorises sealing, not
+    #: the sealed record.
+    ticket: str = ""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         raise TypeError(
@@ -235,6 +243,7 @@ def _build(
     identity_json: str = "",
     facts_json: str = "",
     facts_fingerprint: str = "",
+    ticket: str = "",
 ) -> AcquisitionRecord:
     record = object.__new__(AcquisitionRecord)
     object.__setattr__(record, "kind", kind)
@@ -245,6 +254,7 @@ def _build(
     object.__setattr__(record, "identity_json", identity_json)
     object.__setattr__(record, "facts_json", facts_json)
     object.__setattr__(record, "facts_fingerprint", facts_fingerprint)
+    object.__setattr__(record, "ticket", ticket)
     object.__setattr__(
         record,
         "mac",
@@ -434,9 +444,83 @@ def _digest(identity_json: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# qualification facts (T367-5)
+# qualification facts (T367-5, widened by T370 / F-4.1)
 # ---------------------------------------------------------------------------
-_FACTS_RECOMPUTE_FIELDS = ("revenue", "operating_cash_flow", "capex", "free_cash_flow")
+#: Derived (not summed) TTM values the valuation path consumes.
+FACTS_TTM_ONLY_FIELDS = ("eps",)
+
+
+def _facts_fields() -> Tuple[str, ...]:
+    """The values the projection binds: exactly what a TTM is built from."""
+    from data.ttm_integrity import TTM_SUMMED_FIELDS
+
+    return TTM_SUMMED_FIELDS
+
+
+def _norm_number(value: Any) -> Any:
+    """Numbers are bound as floats so int/float spellings cannot split a record.
+
+    The seal reads ``ttm.shares_outstanding`` (an ``int`` for many fixtures) while
+    the evidence carries the consumed share count (a ``float``). The identity
+    digest is type-tagged, so without normalisation the two sides of the same
+    fact would hash apart and every genuine record would be refused.
+    """
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return float(value)
+    return value
+
+
+def project_facts(
+    *,
+    rows: Any,
+    reported: Any,
+    shares: Any,
+    window_end: Any = None,
+) -> Dict[str, Any]:
+    """Canonical qualification-facts projection from raw inputs.
+
+    This is the single definition of "the facts a record is sealed to". It takes
+    only plain values, so the *gate* can rebuild it from the evidence it is
+    validating instead of trusting a serialized projection (T370), and
+    :func:`qualification_facts` builds it from the statements through the same
+    TTM helper the model uses - the two sides cannot drift.
+
+    Coverage: every field ``FinancialNormalizer.compute_ttm_from_quarters`` sums
+    (revenue, gross profit, operating income, EBIT, EBITDA, net income, D&A,
+    capex, operating cash flow, free cash flow, change in NWC, interest, tax,
+    stock compensation), the derived EPS, each window row's ``period_end`` and
+    ``period_type``, the audited window end, and the share count. Missing values
+    stay ``None`` - a missing state is a fact and is bound as one.
+    """
+    fields = _facts_fields()
+    ttm_values: Dict[str, Any] = {}
+    if isinstance(reported, dict):
+        for name in (*fields, *FACTS_TTM_ONLY_FIELDS):
+            if name in reported:
+                ttm_values[name] = _norm_number(reported.get(name))
+    quarters = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        values = row.get("values") or {}
+        quarters.append(
+            {
+                "period_end": str(row.get("period_end") or ""),
+                "period_type": row.get("period_type"),
+                "values": {
+                    name: _norm_number(values.get(name)) for name in fields
+                },
+            }
+        )
+    return {
+        "schema": QUALIFICATION_FACTS_SCHEMA,
+        "window_end": window_end,
+        "quarters": quarters,
+        "ttm": ttm_values,
+        "shares": _norm_number(shares),
+    }
 
 
 def qualification_facts(data: Any) -> Dict[str, Any]:
@@ -454,34 +538,18 @@ def qualification_facts(data: Any) -> Dict[str, Any]:
     from data.ttm_integrity import verify_ttm_against_quarters
 
     ttm = getattr(data, "ttm", None)
-    facts: Dict[str, Any] = {
-        "schema": QUALIFICATION_FACTS_SCHEMA,
-        "quarters": [],
-        "ttm": {},
-        "shares": getattr(ttm, "shares_outstanding", None),
-    }
     if ttm is None:
-        return facts
+        return project_facts(rows=[], reported={}, shares=None)
     try:
         recompute = verify_ttm_against_quarters(data, ttm)
     except Exception:  # noqa: BLE001 - unverifiable facts project as empty
-        return facts
-    facts["quarters"] = [
-        {
-            "period_end": str(row.get("period_end") or ""),
-            "period_type": row.get("period_type"),
-            "values": {
-                name: row.get("values", {}).get(name)
-                for name in _FACTS_RECOMPUTE_FIELDS
-            },
-        }
-        for row in (recompute.get("rows") or [])
-    ]
-    facts["ttm"] = {
-        name: (recompute.get("reported") or {}).get(name)
-        for name in _FACTS_RECOMPUTE_FIELDS
-    }
-    return facts
+        return project_facts(rows=[], reported={}, shares=None)
+    return project_facts(
+        rows=recompute.get("rows") or [],
+        reported=recompute.get("reported") or {},
+        shares=getattr(ttm, "shares_outstanding", None),
+        window_end=recompute.get("window_end"),
+    )
 
 
 def _facts_json_and_digest(projection: Any) -> Tuple[str, str]:
@@ -577,9 +645,16 @@ def _stored(data: Any) -> Optional[AcquisitionRecord]:
     return None
 
 
+#: Tickets for the pending claims this process issued, keyed by ``id(data)``.
+#: The object is pinned in ``_STRONG`` while the claim is pending, so its id
+#: cannot be reused. ``finalize`` consumes the entry: one claim, one seal.
+_PENDING_TICKETS: Dict[int, "tuple[Any, str, Optional[str]]"] = {}
+
+
 def _drop(data: Any) -> None:
     _REGISTRY.pop(id(data), None)
     _STRONG.pop(id(data), None)
+    _PENDING_TICKETS.pop(id(data), None)
     try:
         object.__delattr__(data, _RECORD_ATTR)
     except Exception:  # noqa: BLE001
@@ -589,15 +664,33 @@ def _drop(data: Any) -> None:
 # ---------------------------------------------------------------------------
 # issuance
 # ---------------------------------------------------------------------------
-def open_pending_claim(
-    data: Any, *, provider: str, detail: str = "", kind: str = ACQUISITION_PROVIDER
+def _issue_pending(
+    data: Any,
+    *,
+    provider: str,
+    detail: str = "",
+    kind: str = ACQUISITION_PROVIDER,
+    capability: Any = None,
 ) -> Optional[AcquisitionRecord]:
-    """Open a *pending* claim. Internal to the data layer.
+    """Open a *pending* claim. The issuance point, and the only one.
 
-    Called only by ``data._provider_authority`` (the provider seam). It is not
-    exported from this module and not re-exported anywhere public; see the module
-    docstring for what that boundary does and does not promise.
+    T370 / F-4.1: this function is absent from the module's public surface (no
+    ``__all__`` entry, private name) **and** it refuses to run without the
+    issuer capability, which only ``data._provider_authority`` holds. The check
+    lives here - where a claim comes into existence - rather than in a
+    caller-facing wrapper, so deleting the wrapper cannot open a second door.
+
+    Removing the public function is not, on its own, the guarantee: ``finalize``
+    also refuses to seal a pending claim whose ticket this process did not
+    register for that exact object (see ``_PENDING_TICKETS``).
     """
+    from data._provider_authority import is_issuer
+
+    if not is_issuer(capability):
+        raise PermissionError(
+            "production acquisition claims are issued by the provider seam "
+            "(data._provider_authority); ordinary callers cannot open one"
+        )
     if data is None:
         return None
     if kind not in _KINDS:
@@ -608,13 +701,19 @@ def open_pending_claim(
     from data.provenance import backfill_legacy_provenance
 
     backfill_legacy_provenance(data)
+    ticket = secrets.token_hex(16)
+    claimed_identity = data_identity(data)
     record = _build(
         kind=kind,
         provider=str(provider or ""),
         detail=str(detail or ""),
         fingerprint="",
         pending=True,
+        ticket=ticket,
     )
+    # The owner is held strongly, so its id cannot be recycled while the claim
+    # is pending - a stale entry can never be inherited by a later object.
+    _PENDING_TICKETS[id(data)] = (data, ticket, claimed_identity)
     _store(data, record)
     return record
 
@@ -653,6 +752,49 @@ def finalize(data: Any, *, facts: Optional[Dict[str, Any]] = None) -> Optional[A
         return None
     if not stored.pending:
         return stored
+    if stored.kind == ACQUISITION_PROVIDER:
+        # T370 / F-4.1: a pending production claim may only be sealed by the
+        # process that issued it, for the object it was issued for. A caller who
+        # builds - or copies - a pending record gets nothing: the ticket is
+        # unknown here, so the claim is dropped rather than sealed.
+        ticket = getattr(stored, "ticket", "") or ""
+        if not ticket:
+            _drop(data)
+            return None
+        entry = _PENDING_TICKETS.get(id(data))
+        owner = id(data) if entry is not None and entry[0] is data else None
+        if owner is None:
+            # The claim may have travelled with a *copy* of the data (deepcopy
+            # keeps the record attribute). Find the issuance that matches the
+            # ticket; the identity check below decides whether the copy really
+            # is the same data.
+            owner = next(
+                (
+                    key
+                    for key, (_, issued_ticket, _) in _PENDING_TICKETS.items()
+                    if issued_ticket == ticket
+                ),
+                None,
+            )
+        if owner is None:
+            _drop(data)
+            return None
+        _, _, claimed_identity = _PENDING_TICKETS[owner]
+        if owner == id(data):
+            # One claim, one seal for the object it was issued to.
+            _PENDING_TICKETS.pop(owner, None)
+        else:
+            # A different object: it may only seal if it is a faithful copy of
+            # the data the claim was opened for. The issuing object itself is
+            # exempt because the provider legitimately mutates it between the
+            # claim and the seal (T366: claim as late as possible, seal at the
+            # end of preparation) - and that object is the provider's own. The
+            # ticket is *not* consumed here: a copy must not be able to spend the
+            # authority of the object it was copied from (T364 keeps the copy's
+            # acquisition, not the original's).
+            if claimed_identity is None or data_identity(data) != claimed_identity:
+                _drop(data)
+                return None
     identity_json = data_identity(data)
     if not identity_json:
         if stored.kind == ACQUISITION_SYNTHETIC:
@@ -913,11 +1055,11 @@ __all__ = [
     "data_identity",
     "describe",
     "facts_fingerprint",
+    "project_facts",
     "finalize",
     "is_authentic",
     "is_production_acquisition",
     "is_trusted_fingerprint",
-    "open_pending_claim",
     "operator_snapshot_trusted",
     "qualification_facts",
     "record_synthetic",

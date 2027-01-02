@@ -149,12 +149,11 @@ def _stamp_ttm_sums(ttm, quarters, partial_fields) -> None:
     the resulting number is understated by construction and must not be read as
     a clean total (design §7.2).
     """
-    summed = (
-        "revenue", "gross_profit", "operating_income", "ebit", "ebitda",
-        "net_income", "depreciation_amortization", "capex",
-        "operating_cash_flow", "free_cash_flow", "change_in_nwc",
-        "interest_expense", "income_tax", "stock_based_compensation",
-    )
+    # Single source of truth (T370): the acquisition facts projection binds
+    # exactly these fields, so the list lives next to the recomputation.
+    from data.ttm_integrity import TTM_SUMMED_FIELDS
+
+    summed = TTM_SUMMED_FIELDS
     periods = [s.period_end for s in quarters]
     for name in summed:
         if getattr(ttm, name, None) is None:

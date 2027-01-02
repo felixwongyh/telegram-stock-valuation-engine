@@ -57,6 +57,16 @@ class _ProviderCapability:
 _CAPABILITY = _ProviderCapability(_MINT)
 
 
+def is_issuer(capability: Any) -> bool:
+    """True only for this module's own capability instance.
+
+    ``data.acquisition._issue_pending`` calls this at the moment a claim is
+    created. It is the check that makes issuance a property of *who is asking*
+    rather than of *which function was called* (T370 / F-4.1).
+    """
+    return capability is _CAPABILITY
+
+
 def open_claim(
     data: Any, *, provider: str, detail: str = ""
 ) -> Any:
@@ -67,11 +77,11 @@ def open_claim(
     first ``acquisition.acquisition_of``) seals it to the data - and, since
     T368, to the qualification facts the final gate re-derives.
     """
-    from data.acquisition import open_pending_claim
+    from data.acquisition import _issue_pending
 
-    if _CAPABILITY is None:  # pragma: no cover - the capability always exists
-        raise PermissionError("provider authority is unavailable")
-    return open_pending_claim(data, provider=provider, detail=detail)
+    return _issue_pending(
+        data, provider=provider, detail=detail, capability=_CAPABILITY
+    )
 
 
 def open_claim_with_facts(
@@ -87,9 +97,11 @@ def open_claim_with_facts(
     projection (serialized evidence fixtures). Production never needs it: a live
     provider seals through the normal preparation path.
     """
-    from data.acquisition import finalize, open_pending_claim
+    from data.acquisition import _issue_pending, finalize
 
-    record = open_pending_claim(data, provider=provider, detail=detail)
+    record = _issue_pending(
+        data, provider=provider, detail=detail, capability=_CAPABILITY
+    )
     if record is None:
         return None
     return finalize(data, facts=facts)

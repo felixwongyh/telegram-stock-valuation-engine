@@ -698,61 +698,52 @@ def _numbers(values: Any) -> Optional[list]:
     return out
 
 
-def _facts_binding_problem(
-    bound_facts: Mapping[str, Any],
+def _derive_facts_problem(
     recompute: Mapping[str, Any],
     share: Mapping[str, Any],
+    supplied: Any,
+    bound: Any,
 ) -> Optional[Tuple[str, str]]:
-    """Compare the evidence's own facts with the acquisition-sealed projection.
+    """Rebuild the qualification-facts projection from the evidence itself.
 
-    The projection was produced from the statements at seal time (the same
-    ``verify_ttm_against_quarters`` helper the model uses). The TTM rows, the
-    consumed figures and the share count in the evidence therefore have to be the
-    same numbers; anything else means the record and the evidence describe
-    different datasets (T368 / T367-5).
+    T370 / F-4.1: the gate no longer trusts the serialized projection as the
+    source of truth. It re-derives it from the raw material the evidence carries
+    (the four window rows, the consumed TTM figures, the share count and the
+    audited window end) using the same definition the record was sealed with,
+    then requires that digest to equal the MAC'd fingerprint on the record.
+
+    Coverage is every field TTM construction consumes - revenue, gross profit,
+    operating income, EBIT, EBITDA, net income, D&A, capex, operating cash flow,
+    free cash flow, change in NWC, interest, tax, stock compensation - plus the
+    derived EPS, each row's period end and period type, and the share count. A
+    record issued for one dataset therefore cannot authorise evidence about
+    another, and altering any consumed value breaks the digest.
     """
-    from analysis.valuation_input_identity import IdentityError, canonical_json
+    from data.acquisition import facts_fingerprint, project_facts
 
-    def _same(left: Any, right: Any) -> bool:
-        if left is None and right is None:
-            return True
-        try:
-            return canonical_json(left) == canonical_json(right)
-        except IdentityError:
-            return False
-
-    if not _same(bound_facts.get("quarters"), recompute.get("rows")):
+    derived = project_facts(
+        rows=recompute.get("rows") or [],
+        reported=recompute.get("reported") or {},
+        shares=share.get("consumed"),
+        window_end=recompute.get("window_end"),
+    )
+    recomputed = facts_fingerprint(derived)
+    if not recomputed or not isinstance(bound, str) or not hmac.compare_digest(
+        recomputed, bound
+    ):
         return (
             "ACQUISITION_FACTS_MISMATCH",
-            "the TTM source rows in the evidence are not the rows the "
-            "acquisition record was sealed to",
+            "the window rows, consumed TTM figures or share count in the "
+            "evidence are not the facts the acquisition record was sealed to",
         )
-    if not _same(bound_facts.get("ttm"), recompute.get("reported")):
-        return (
-            "ACQUISITION_FACTS_MISMATCH",
-            "the consumed TTM figures in the evidence are not the ones the "
-            "acquisition record was sealed to",
-        )
-    bound_shares = bound_facts.get("shares")
-    consumed = share.get("consumed")
-    if bound_shares is None or consumed is None:
-        return (
-            "ACQUISITION_FACTS_MISMATCH",
-            "the acquisition record and the evidence do not both carry a share "
-            f"count (bound={bound_shares!r}, evidence={consumed!r})",
-        )
-    if not (_finite_number(bound_shares) and _finite_number(consumed)):
-        return (
-            "ACQUISITION_FACTS_MISMATCH",
-            "the bound or the evidenced share count is not a finite number",
-        )
-    scale = max(abs(float(bound_shares)), abs(float(consumed)), 1e-9)
-    if abs(float(bound_shares) - float(consumed)) / scale > _EVIDENCE_REL_TOL:
-        return (
-            "ACQUISITION_FACTS_MISMATCH",
-            f"the evidence prices {consumed!r} shares but the acquisition record "
-            f"was sealed to {bound_shares!r}",
-        )
+    if supplied is not None:
+        supplied_digest = facts_fingerprint(supplied)
+        if not supplied_digest or not hmac.compare_digest(supplied_digest, recomputed):
+            return (
+                "ACQUISITION_FACTS_MISMATCH",
+                "the serialized qualification-facts block disagrees with the "
+                "facts re-derived from the evidence inputs",
+            )
     return None
 
 
@@ -1155,7 +1146,7 @@ def _authenticity_evidence_problem(
     # also describe those facts. Comparing the window rows and the consumed
     # figures against the sealed projection is what stops a genuine record for
     # dataset A travelling with self-consistent fabricated rows from dataset B.
-    facts_problem = _facts_binding_problem(bound_facts, recompute, share)
+    facts_problem = _derive_facts_problem(recompute, share, bound_facts, bound)
     if facts_problem is not None:
         return facts_problem
     # T364 / C: last, so the clause that first contradicts a record keeps its

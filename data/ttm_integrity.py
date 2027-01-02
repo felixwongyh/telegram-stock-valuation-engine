@@ -28,7 +28,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 #: A quarter is 91 days +/- this. 52/53-week fiscal calendars put period ends
 #: 4-7 days off the nominal calendar dates; 84-99 covers both.
@@ -387,6 +387,27 @@ def ttm_construction_provenance(
     }
 
 
+#: The statement fields ``FinancialNormalizer.compute_ttm_from_quarters`` sums.
+#: Kept here (next to the recomputation) so the integrity check and the
+#: acquisition facts projection cannot disagree about what a TTM is made of.
+TTM_SUMMED_FIELDS: Tuple[str, ...] = (
+    "revenue",
+    "gross_profit",
+    "operating_income",
+    "ebit",
+    "ebitda",
+    "net_income",
+    "depreciation_amortization",
+    "capex",
+    "operating_cash_flow",
+    "free_cash_flow",
+    "change_in_nwc",
+    "interest_expense",
+    "income_tax",
+    "stock_based_compensation",
+)
+
+
 def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
     """Derive - rather than trust - whether a TTM equals its four quarters.
 
@@ -407,7 +428,13 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
         )
     ]
     window = rows[-4:]
+    # Arithmetic verdict: the four fields whose TTM is a plain sum and whose
+    # disagreement with the window is a construction defect.
     recalculation_fields = ("revenue", "operating_cash_flow", "capex", "free_cash_flow")
+    # Values carried for downstream binding (T370): every field the TTM builder
+    # sums, plus the derived EPS. These are *carried*, not re-verified here - the
+    # acquisition facts projection binds them, and the final gate re-derives it.
+    carried_fields = TTM_SUMMED_FIELDS
     result: Dict[str, Any] = {
         "available": len(window) == 4,
         "matches": None,
@@ -420,6 +447,7 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
         # downstream gate can then recompute the sum itself instead of trusting
         # ``matches is True``, which is a serialized boolean a record can write.
         "fields": list(recalculation_fields),
+        "values_fields": list(carried_fields),
         "rows": [
             {
                 "period_end": str(getattr(stmt, "period_end", "") or ""),
@@ -428,13 +456,14 @@ def verify_ttm_against_quarters(data: Any, ttm: Any) -> Dict[str, Any]:
                     else str(getattr(stmt, "period_type"))
                 ),
                 "values": {
-                    name: getattr(stmt, name, None) for name in recalculation_fields
+                    name: getattr(stmt, name, None) for name in carried_fields
                 },
             }
             for stmt in window
         ],
         "reported": {
-            name: getattr(ttm, name, None) for name in recalculation_fields
+            **{name: getattr(ttm, name, None) for name in carried_fields},
+            "eps": getattr(ttm, "eps", None),
         },
         "totals": {},
     }
