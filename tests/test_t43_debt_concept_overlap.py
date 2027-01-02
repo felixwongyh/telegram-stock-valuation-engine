@@ -21,9 +21,7 @@ from __future__ import annotations
 import pickle
 from datetime import date
 
-import pytest
 
-from analysis.evidence_context_builder import reconcile_balance_sheet_for_context
 from analysis.final_qualification import (
     FinalStatus,
     evaluate_final_qualification,
@@ -494,7 +492,6 @@ class TestRA6SignedDebt:
             assert expected in codes
 
     def test_non_finite_provider_debt_refused(self):
-        import math
         for bad in (float("nan"), float("inf"), float("-inf")):
             data = _consistent_data(100.0)
             data.market.total_debt = bad
