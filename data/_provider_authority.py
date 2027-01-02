@@ -4,6 +4,13 @@ Private to the ``data`` package. ``data.providers`` is its only importer: the tw
 sites that open an acquisition claim (a live fetch, and a cache read that
 re-acquired data this process had already sealed) live there.
 
+Import it *inside* the method that needs it (T374). A module-level import in
+``data.providers`` - ``from data._provider_authority import open_claim`` - is an
+ordinary public attribute of a public module, so ``from data.providers import
+open_claim`` minted a fresh production claim for any object, including data the
+caller had already rewritten (T373). Keeping the import function-local leaves no
+module attribute to reach for, under any name.
+
 Why this is a separate module
 -----------------------------
 Before T368 the capability token and ``claim()`` were attributes of

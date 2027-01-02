@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import DEFAULT_DCF_CONFIG, YAHOO_ALLOW_SYNTHETIC_FALLBACK, DataSource, get_logger
-from data._provider_authority import open_claim
 from data.acquisition import (
     TRUSTED_SNAPSHOT_ENV,
     adopt_declared_snapshot,
@@ -1635,7 +1634,12 @@ class YahooFinanceProvider:
                     # rewrite quality/reconciliation fields, and the seal has to
                     # bind the data the model actually reads. It seals on first
                     # read, or when the trusted preparation path finalises it.
-                    open_claim(suppressed, provider="yahoo", detail="cache:adopted")
+                    # T374: imported here, not at module scope. A module-level
+                    # alias made `data.providers.open_claim` a public way to mint
+                    # production authority for caller-built data (T373).
+                    from data._provider_authority import open_claim as _issue_claim
+
+                    _issue_claim(suppressed, provider="yahoo", detail="cache:adopted")
                     return suppressed
                 if not self._cache_frozen():
                     # T366 / F-4.2: an unattributable cache entry is not evidence.
@@ -3165,7 +3169,10 @@ class YahooFinanceProvider:
             # T366 / F-4.1: the provider boundary claims the record it just built.
             # The claim is sealed to a canonical fingerprint once the engine has
             # finished normalising and validating it.
-            open_claim(suppressed, provider="yahoo", detail="live")
+            # T374: local import - see the cache path above.
+            from data._provider_authority import open_claim as _issue_claim
+
+            _issue_claim(suppressed, provider="yahoo", detail="live")
             return suppressed
         except Exception as e:
             log.error(
