@@ -228,6 +228,18 @@ def as_provider_record(data, *, detail: str = "test-fixture"):
     return data
 
 
+def restamp(data, *, detail: str = "test-fixture"):
+    """Re-issue the pending provider claim after fixture surgery (T372).
+
+    A provider stamps the values it vouches for *before* it hands the record
+    over. A fixture that rewrites provider-supplied fields after the claim is
+    simulating the provider, not the caller, so it must claim again - otherwise
+    ``finalize`` correctly refuses to seal data the claim never covered.
+    """
+    open_claim(data, provider="test-fixture", detail=detail)
+    return data
+
+
 def seal_if_production(data, *, detail: str = "test-run"):
     """Seal a shaped record at the point of use, unless it is demo data.
 

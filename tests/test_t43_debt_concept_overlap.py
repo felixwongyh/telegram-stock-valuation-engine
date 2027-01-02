@@ -33,6 +33,7 @@ from benchmark import report as bench_report
 from config import SolverStatus
 from reporting.dashboard import _MODEL_STATUS_LABELS
 from tests.audit import test_t18_a04_valuation_qualification as t18
+from tests._production_shape import restamp
 from tests.test_t41_debt_cash_source_qualification import _codes, _fact, _report
 
 
@@ -57,13 +58,18 @@ def _consistent_data(total_debt, cash=CASH):
     data.market.total_debt = float(total_debt)
     data.market.cash_and_equivalents = float(cash)
     data.market.net_debt = float(total_debt) - float(cash)
-    return data
+    # T372: these are provider-supplied figures, so the claim covers them.
+    return restamp(data)
 
 
 def _end_to_end(total_debt, entries, cash=CASH, **data_attrs):
     data = _consistent_data(total_debt, cash)
     for name, value in data_attrs.items():
         setattr(data.market, name, value)
+    if data_attrs:
+        # T372: `leases_in_debt` and friends are provider flags; the claim must
+        # cover them before the model runs.
+        restamp(data)
     facts = _bs(entries, cash=cash)
     ctx = t18._context(data=data, balance_sheet_facts=facts)
     return data, facts, t18._run(data, ctx)

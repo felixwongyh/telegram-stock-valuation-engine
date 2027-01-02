@@ -70,12 +70,16 @@ def test_legitimate_da_caliber_surge_is_not_labelled_corruption():
     # Inflating historical D&A mimics a content-amortization / capex-intensive
     # caliber difference (the META/NFLX pattern). The projection then diverges
     # from reported FCF, but this is a caliber statement, not "corrupted data".
+    from tests._production_shape import restamp
     from tests.audit import test_t18_a04_valuation_qualification as t18
 
     data = t18._model_data()
     for s in data.annual_income:
         if s.depreciation_amortization:
             s.depreciation_amortization *= 6
+    # T372: an inflated caliber is what the provider reported here, so the claim
+    # covers it and the FCF-caliber gate - not the acquisition gate - decides.
+    restamp(data)
     result = t18._run(data, None)
     assert result.status is SolverStatus.FCF_RECONCILIATION_UNCERTAINTY
     assert result.status is not SolverStatus.DATA_INCONSISTENT

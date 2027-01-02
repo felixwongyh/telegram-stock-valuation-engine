@@ -14,12 +14,15 @@ from analysis.final_qualification import (
 )
 from models.reverse_dcf import ReverseDCFModel
 from tests.audit import test_t18_a04_valuation_qualification as t18
+from tests._production_shape import restamp
 
 
 def _live():
     cutoff = t18.CUTOFF
     data = t18._model_data()
     data.market.price_timestamp = cutoff
+    # T372: the quote time is provider-supplied, so the claim must cover it.
+    restamp(data)
     result = ReverseDCFModel().run(
         data,
         t18._profile(),
@@ -180,8 +183,14 @@ def test_unqualified_implied_values_are_labelled_diagnostic():
     from analysis.expectation import ExpectationAnalyzer
 
     data = t18._model_data()
-    result = ReverseDCFModel().run(data, t18._profile())
-    implied = ExpectationAnalyzer().implied_expectations(data, result)
+    # The snapshot's own cutoff: with the default (now) the frozen 2024 quote is
+    # stale, and the price-basis gate pre-empts the qualification path entirely.
+    result = ReverseDCFModel().run(
+        data, t18._profile(), valuation_cutoff=t18.CUTOFF
+    )
+    implied = ExpectationAnalyzer().implied_expectations(
+        data, result, valuation_cutoff=t18.CUTOFF
+    )
     assert implied.diagnostic_only is True
     assert implied.qualified is False
     assert any("未资格化诊断值" in n for n in implied.notes)

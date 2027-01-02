@@ -404,6 +404,10 @@ def _model_data(revenue=383_285_000_000.0, shares=15_200_000_000.0):
     data.ttm.currency = "USD"
     data.market.currency = "USD"
     data.market.as_of = CUTOFF
+    # T372: the quote time is provider-supplied, so the fixture stamps the value
+    # its callers use *before* claiming. A caller that rewrites it afterwards is
+    # changing consumed data and must re-issue the claim (``restamp``).
+    data.market.price_timestamp = CUTOFF
     # T27: target issuer identity must be explicit; it is never inferred from
     # the evidence context.
     data.cik = "0000320193"
@@ -918,6 +922,14 @@ class TestDeterminism:
 _UNSET_T243 = object()
 
 
+def _reclaim(data):
+    """Re-issue the provider claim after fixture surgery (T372)."""
+    from data._provider_authority import open_claim
+
+    open_claim(data, provider="test-fixture", detail="t18-reclaim")
+    return data
+
+
 def _build_t243(data, ctx):
     return build_qualification_context(
         data, cutoff=CUTOFF, target_cik=data.cik, qualification_context=ctx
@@ -934,6 +946,9 @@ def _built_t243(*, as_of=_UNSET_T243, price_timestamp=_UNSET_T243,
             data.market.price_timestamp = price_timestamp
         if shares_period_end is not _UNSET_T243:
             data.market.sec_shares_period_end = shares_period_end
+        # T372: these are the timestamps a provider would have stamped before
+        # handing the record over, so the claim is re-issued after them.
+        _reclaim(data)
     ctx = _context(data=data)
     if after_context:
         if as_of is not _UNSET_T243:

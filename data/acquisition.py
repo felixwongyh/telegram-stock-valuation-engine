@@ -79,6 +79,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import threading
 import weakref
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Set, Tuple
@@ -340,12 +341,20 @@ _PROVENANCE_FIELDS = (
     "generated_at",
 )
 
+#: Provenance fields that record *when* a derivation ran rather than what it
+#: produced. They stay in the record's identity (a fingerprint change would move
+#: every declared-snapshot decision), but the seal comparison ignores them
+#: (T372): otherwise re-deriving the same inputs from the same snapshot looks
+#: like a mutation, and whether a legitimate record sealed depended on whether
+#: the wall clock had ticked between the two runs.
+_CLOCK_FIELDS = frozenset({"generated_at"})
+
 
 def _enum_value(value: Any) -> Any:
     return getattr(value, "value", value)
 
 
-def _provenance_entry(entry: Any) -> Dict[str, Any]:
+def _provenance_entry(entry: Any, *, bind_clock: bool = True) -> Dict[str, Any]:
     """Normalised scalar view of one ``FieldProvenance`` (or its decoded dict).
 
     Raises :class:`ValueError` for an unsupported entry: an ambiguous provenance
@@ -363,6 +372,8 @@ def _provenance_entry(entry: Any) -> Dict[str, Any]:
     for name in _PROVENANCE_FIELDS:
         if name not in source:
             continue
+        if not bind_clock and name in _CLOCK_FIELDS:
+            continue
         value = source[name]
         if isinstance(value, (list, tuple)):
             out[name] = [str(_enum_value(item)) for item in value]
@@ -375,16 +386,21 @@ def _provenance_entry(entry: Any) -> Dict[str, Any]:
     return out
 
 
-def _provenance_projection(stmt: Any) -> Optional[Dict[str, Any]]:
+def _provenance_projection(
+    stmt: Any, *, bind_clock: bool = True
+) -> Optional[Dict[str, Any]]:
     prov = getattr(stmt, "field_provenance", None)
     if prov is None:
         return None
     if not isinstance(prov, dict):
         raise ValueError("unsupported field_provenance container")
-    return {str(name): _provenance_entry(entry) for name, entry in prov.items()}
+    return {
+        str(name): _provenance_entry(entry, bind_clock=bind_clock)
+        for name, entry in prov.items()
+    }
 
 
-def _bound_fields(obj: Any) -> Any:
+def _bound_fields(obj: Any, *, bind_clock: bool = True) -> Any:
     """The bound projection of an object, or the value itself if it is not one."""
     if not hasattr(obj, "__dict__"):
         return obj
@@ -394,11 +410,11 @@ def _bound_fields(obj: Any) -> Any:
         if not name.startswith("_") and name not in _IDENTITY_EXCLUDED
     }
     if "field_provenance" in fields:
-        fields["field_provenance"] = _provenance_projection(obj)
+        fields["field_provenance"] = _provenance_projection(obj, bind_clock=bind_clock)
     return fields
 
 
-def data_identity(data: Any) -> Optional[str]:
+def data_identity(data: Any, *, bind_clock: bool = True) -> Optional[str]:
     """Canonical JSON identity of the fields a valuation actually reads.
 
     Built here rather than reusing the T27 input identity: that one binds every
@@ -408,6 +424,10 @@ def data_identity(data: Any) -> Optional[str]:
     canonicalised type-preservingly (non-finite floats and unsupported objects
     are rejected, never ``str()``-coerced). ``source`` is deliberately absent:
     the label is not evidence, and the record must not depend on it.
+
+    ``bind_clock=False`` masks the derivation timestamps (:data:`_CLOCK_FIELDS`).
+    The record is always built with them bound; the seal comparison is not, so
+    an unchanged record matches however long the preparation took (T372).
     """
     from analysis.valuation_input_identity import IdentityError, canonical_json
 
@@ -422,13 +442,16 @@ def data_identity(data: Any) -> Optional[str]:
                 payload[name] = None
             elif isinstance(value, list):
                 payload[name] = [
-                    None if item is None else _bound_fields(item) for item in value
+                    None if item is None else _bound_fields(item, bind_clock=bind_clock)
+                    for item in value
                 ]
             else:
-                payload[name] = _bound_fields(value)
+                payload[name] = _bound_fields(value, bind_clock=bind_clock)
         for name in ("market", "quality"):
             value = getattr(data, name, None)
-            payload[name] = None if value is None else _bound_fields(value)
+            payload[name] = (
+                None if value is None else _bound_fields(value, bind_clock=bind_clock)
+            )
         return canonical_json(payload)
     except IdentityError:
         return None
@@ -645,10 +668,23 @@ def _stored(data: Any) -> Optional[AcquisitionRecord]:
     return None
 
 
-#: Tickets for the pending claims this process issued, keyed by ``id(data)``.
-#: The object is pinned in ``_STRONG`` while the claim is pending, so its id
-#: cannot be reused. ``finalize`` consumes the entry: one claim, one seal.
-_PENDING_TICKETS: Dict[int, "tuple[Any, str, Optional[str]]"] = {}
+#: Tickets for the pending claims this process issued, keyed by ``id(data)``:
+#: ``(owner, ticket, identity_at_claim, snapshot_at_claim)``.
+#:
+#: * ``owner`` pins the object, so its id cannot be reused while a claim is open.
+#: * ``ticket`` is the one-shot token ``finalize`` requires (T370).
+#: * ``identity_at_claim`` is what the provider handed over.
+#: * ``snapshot_at_claim`` is a deep copy of that object, used to prove that any
+#:   later change is exactly the canonical preparation and nothing else (T372).
+#:
+#: ``finalize`` consumes the owner's entry: one claim, one seal.
+_PENDING_TICKETS: Dict[int, "tuple[Any, str, Optional[str], Optional[Any]]"] = {}
+
+#: Re-entrancy guard for the trusted preparation. Per-thread, because the
+#: provider is awaited on worker threads (``asyncio.to_thread``) and two
+#: valuations may seal at the same time: a process-wide flag would make one
+#: thread's preparation look like recursion in the other.
+_PREPARING = threading.local()
 
 
 def _drop(data: Any) -> None:
@@ -659,6 +695,55 @@ def _drop(data: Any) -> None:
         object.__delattr__(data, _RECORD_ATTR)
     except Exception:  # noqa: BLE001
         pass
+
+
+# ---------------------------------------------------------------------------
+# trusted preparation (T372)
+# ---------------------------------------------------------------------------
+def _snapshot(data: Any) -> Optional[Any]:
+    """A deep copy of the object as the provider handed it over, or ``None``.
+
+    ``None`` means "no snapshot": the claim then only seals data that is still
+    byte-identical to what was claimed, which is the fail-closed default for
+    objects that cannot be copied.
+    """
+    import copy
+
+    try:
+        return copy.deepcopy(data)
+    except Exception:  # noqa: BLE001 - an uncopyable object simply has no snapshot
+        return None
+
+
+def _prepared_identity(snapshot: Any) -> Optional[str]:
+    """Identity of the *canonical preparation* of the provider's snapshot.
+
+    This is the only transformation ``finalize`` accepts between claim and seal.
+    It runs the same two steps the application runs (``normalize_all`` then
+    ``validate``), on the provider's own copy - the caller cannot supply the
+    input, so it cannot steer the outcome. Anything the preparation does not
+    produce is a mutation the provider never vouched for.
+
+    The identity is compared with the derivation clock masked, so the answer
+    depends on the values and not on when they were recomputed (T372).
+    """
+    import copy
+
+    if snapshot is None or getattr(_PREPARING, "active", False):
+        return None
+    _PREPARING.active = True
+    try:
+        from data.normalizer import FinancialNormalizer
+        from data.validator import DataValidator
+
+        prepared = DataValidator.validate(
+            FinancialNormalizer.normalize_all(copy.deepcopy(snapshot))
+        )
+        return data_identity(prepared, bind_clock=False)
+    except Exception:  # noqa: BLE001 - an unprovable preparation is a refusal
+        return None
+    finally:
+        _PREPARING.active = False
 
 
 # ---------------------------------------------------------------------------
@@ -702,7 +787,12 @@ def _issue_pending(
 
     backfill_legacy_provenance(data)
     ticket = secrets.token_hex(16)
-    claimed_identity = data_identity(data)
+    # Clock-masked on purpose: the seal compares values, not the time the
+    # derivation ran (T372). The record's own fingerprint stays fully bound.
+    claimed_identity = data_identity(data, bind_clock=False)
+    # T372: keep the provider's own copy. `finalize` accepts a change to the data
+    # only if it is exactly the canonical preparation of *this* snapshot.
+    claimed_snapshot = _snapshot(data)
     record = _build(
         kind=kind,
         provider=str(provider or ""),
@@ -713,7 +803,7 @@ def _issue_pending(
     )
     # The owner is held strongly, so its id cannot be recycled while the claim
     # is pending - a stale entry can never be inherited by a later object.
-    _PENDING_TICKETS[id(data)] = (data, ticket, claimed_identity)
+    _PENDING_TICKETS[id(data)] = (data, ticket, claimed_identity, claimed_snapshot)
     _store(data, record)
     return record
 
@@ -771,7 +861,7 @@ def finalize(data: Any, *, facts: Optional[Dict[str, Any]] = None) -> Optional[A
             owner = next(
                 (
                     key
-                    for key, (_, issued_ticket, _) in _PENDING_TICKETS.items()
+                    for key, (_, issued_ticket, _c, _s) in _PENDING_TICKETS.items()
                     if issued_ticket == ticket
                 ),
                 None,
@@ -779,22 +869,28 @@ def finalize(data: Any, *, facts: Optional[Dict[str, Any]] = None) -> Optional[A
         if owner is None:
             _drop(data)
             return None
-        _, _, claimed_identity = _PENDING_TICKETS[owner]
+        _, _, claimed_identity, claimed_snapshot = _PENDING_TICKETS[owner]
+        # T372: the same rule for the owner and for a copy. The data may be
+        # exactly what the provider handed over, or exactly the canonical
+        # preparation of it - nothing else. The provider vouched for the first;
+        # the repository's own normalise-then-validate path produces the second
+        # from a snapshot the caller cannot supply.
+        current_identity = data_identity(data, bind_clock=False)
+        if current_identity is None:
+            _drop(data)
+            return None
+        if current_identity != claimed_identity:
+            if _prepared_identity(claimed_snapshot) != current_identity:
+                # Changed in a way the provider never vouched for: no seal, no
+                # authority. This is the T371 owner-mutation bypass.
+                _drop(data)
+                return None
         if owner == id(data):
             # One claim, one seal for the object it was issued to.
             _PENDING_TICKETS.pop(owner, None)
-        else:
-            # A different object: it may only seal if it is a faithful copy of
-            # the data the claim was opened for. The issuing object itself is
-            # exempt because the provider legitimately mutates it between the
-            # claim and the seal (T366: claim as late as possible, seal at the
-            # end of preparation) - and that object is the provider's own. The
-            # ticket is *not* consumed here: a copy must not be able to spend the
-            # authority of the object it was copied from (T364 keeps the copy's
-            # acquisition, not the original's).
-            if claimed_identity is None or data_identity(data) != claimed_identity:
-                _drop(data)
-                return None
+        # A copy does not consume the ticket: it must not be able to spend the
+        # authority of the object it was copied from (T364 keeps the copy's
+        # acquisition, not the original's).
     identity_json = data_identity(data)
     if not identity_json:
         if stored.kind == ACQUISITION_SYNTHETIC:

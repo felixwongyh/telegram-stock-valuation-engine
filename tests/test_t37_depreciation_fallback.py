@@ -7,6 +7,7 @@ reported as SOLVED.
 
 from __future__ import annotations
 
+from tests._production_shape import restamp
 from tests.audit import test_t18_a04_valuation_qualification as t18
 from config import SolverStatus
 from forecasts.forecast import ForecastEngine
@@ -20,7 +21,9 @@ def _strip_da(data, *, keep_ebitda=False):
         s.ebit = s.operating_income
         s.depreciation_amortization = None
     data.ttm.depreciation_amortization = None
-    return data
+    # T372: "the provider reported no D&A" is a provider statement, so the claim
+    # has to cover it; otherwise the seal is refused before the D&A gate runs.
+    return restamp(data)
 
 
 def test_reported_da_is_verified():
